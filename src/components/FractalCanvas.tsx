@@ -59,6 +59,16 @@ import {
   type TouchFlightInput,
   type TouchPoint,
 } from '../fractal/touch';
+import {
+  compileShader,
+  createRenderTarget,
+  createWebGL2Context,
+  destroyRenderTarget,
+  detectSoftwareGl,
+  linkProgram,
+  observeCanvasResize,
+  type RenderTarget,
+} from '../fractal/webgl';
 
 export interface CameraTelemetry {
   x: number;
@@ -208,61 +218,6 @@ interface CompiledPresentProgram {
   locExposure: WebGLUniformLocation | null;
 }
 
-interface RenderTarget {
-  fbo: WebGLFramebuffer;
-  tex: WebGLTexture;
-  width: number;
-  height: number;
-}
-
-function detectSoftwareGl(gl: WebGL2RenderingContext): boolean {
-  const ext = gl.getExtension('WEBGL_debug_renderer_info');
-  const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-  const gpu = String(gl.getParameter(param) ?? '');
-  return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-}
-
-function compileShader(
-  gl: WebGL2RenderingContext,
-  type: number,
-  source: string,
-): WebGLShader | null {
-  const shader = gl.createShader(type);
-  if (!shader) return null;
-  gl.shaderSource(shader, source);
-  gl.compileShader(shader);
-  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-    console.error('Fractal shader compile error:', gl.getShaderInfoLog(shader));
-    gl.deleteShader(shader);
-    return null;
-  }
-  return shader;
-}
-
-function linkProgram(
-  gl: WebGL2RenderingContext,
-  vertexShader: WebGLShader,
-  fragmentSource: string,
-): WebGLProgram | null {
-  const fs = compileShader(gl, gl.FRAGMENT_SHADER, fragmentSource);
-  if (!fs) return null;
-  const program = gl.createProgram();
-  if (!program) {
-    gl.deleteShader(fs);
-    return null;
-  }
-  gl.attachShader(program, vertexShader);
-  gl.attachShader(program, fs);
-  gl.linkProgram(program);
-  gl.deleteShader(fs);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    console.error('Fractal program link error:', gl.getProgramInfoLog(program));
-    gl.deleteProgram(program);
-    return null;
-  }
-  return program;
-}
-
 function buildDepthProgram(
   gl: WebGL2RenderingContext,
   vertexShader: WebGLShader,
@@ -380,48 +335,6 @@ function buildPresentProgram(
     locAccumUvMax: gl.getUniformLocation(program, 'uAccumUvMax'),
     locExposure: gl.getUniformLocation(program, 'uExposure'),
   };
-}
-
-function createRenderTarget(
-  gl: WebGL2RenderingContext,
-  width: number,
-  height: number,
-  internalFormat: number,
-  type: number,
-  filter: number,
-): RenderTarget | null {
-  const tex = gl.createTexture();
-  const fbo = gl.createFramebuffer();
-  if (!tex || !fbo) {
-    if (tex) gl.deleteTexture(tex);
-    if (fbo) gl.deleteFramebuffer(fbo);
-    return null;
-  }
-  gl.bindTexture(gl.TEXTURE_2D, tex);
-  gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, width, height, 0, gl.RGBA, type, null);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-
-  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
-  const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
-  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-  gl.bindTexture(gl.TEXTURE_2D, null);
-
-  if (status !== gl.FRAMEBUFFER_COMPLETE) {
-    gl.deleteFramebuffer(fbo);
-    gl.deleteTexture(tex);
-    return null;
-  }
-  return {fbo, tex, width, height};
-}
-
-function destroyRenderTarget(gl: WebGL2RenderingContext, target: RenderTarget | null) {
-  if (!target) return;
-  gl.deleteFramebuffer(target.fbo);
-  gl.deleteTexture(target.tex);
 }
 
 function readBrowserGamepads(): readonly (GamepadLike | null)[] {
@@ -621,14 +534,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       const canvas = canvasRef.current;
       if (!canvas) return;
 
-      const gl = canvas.getContext('webgl2', {
-        antialias: false,
-        alpha: false,
-        depth: false,
-        stencil: false,
-        powerPreference: 'high-performance',
-        preserveDrawingBuffer: false,
-      });
+      const gl = createWebGL2Context(canvas);
 
       if (!gl) {
         setWebglUnavailable(true);
@@ -828,10 +734,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         return;
       }
 
-      const resizeObserver = new ResizeObserver(() => {
-        syncFullCanvasSize();
-      });
-      resizeObserver.observe(canvas);
+      const stopObservingResize = observeCanvasResize(canvas, syncFullCanvasSize);
 
       // Keyboard, pointer, wheel, and gamepad listeners
       const isEditableTarget = (target: EventTarget | null) => {
@@ -1897,7 +1800,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         captureFnRef.current = null;
         cancelAnimationFrame(frameId);
         clearTimeout(timerId);
-        resizeObserver.disconnect();
+        stopObservingResize();
         window.removeEventListener('keydown', onKeyDown);
         window.removeEventListener('keyup', onKeyUp);
         window.removeEventListener('blur', clearInputs);

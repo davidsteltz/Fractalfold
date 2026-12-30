@@ -7,6 +7,7 @@ import {
   Gamepad2,
   HelpCircle,
   Link2,
+  Music,
   Pause,
   RotateCcw,
   Volume2,
@@ -38,6 +39,7 @@ interface HudChromeProps {
   onToggleMute: () => void;
   onResetCamera: () => void;
   onOpenShortcuts: () => void;
+  onOpenResonance?: () => void;
   onTogglePause: () => void;
   onReturnToTitle: () => void;
 }
@@ -63,6 +65,7 @@ export function HudChrome({
   onToggleMute,
   onResetCamera,
   onOpenShortcuts,
+  onOpenResonance,
   onTogglePause,
   onReturnToTitle,
 }: HudChromeProps) {
@@ -264,6 +267,23 @@ export function HudChrome({
             >
               <RotateCcw className="h-4 w-4" />
             </button>
+
+            {onOpenResonance && (
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="hud-resonance-btn"
+                aria-label="Open Resonance audio visualizer wing"
+                title="Resonance Wing — audio-reactive visualizer"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onOpenResonance();
+                }}
+                className="flex h-9 w-9 items-center justify-center rounded-sm text-[#dce3ef]/85 hover:text-white hover:bg-white/8 hover:backdrop-blur-md transition-all duration-150 cursor-pointer hud-text-shadow"
+              >
+                <Music className="h-4 w-4" />
+              </button>
+            )}
 
             <button
               type="button"

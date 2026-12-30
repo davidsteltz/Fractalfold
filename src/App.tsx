@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {ControlDock, type DockTab} from './components/ControlDock';
 import {ExhibitionFrame} from './components/ExhibitionFrame';
 import {FocusReticle, type FocusReticlePulse} from './components/FocusReticle';
@@ -38,7 +38,19 @@ import {detectCoarseTouchDevice, type TouchFlightInput} from './fractal/touch';
 import type {CuratedVista} from './fractal/vistas';
 import {fractalAudio} from './lib/audioEngine';
 
+const ResonanceWing = lazy(() => import('./resonance/ResonanceWing'));
+
 type AppMode = 'title' | 'playing' | 'paused';
+type WingRoute = 'flight' | 'resonance';
+
+function readInitialWingRoute(): WingRoute {
+  if (typeof window === 'undefined') return 'flight';
+  const path = window.location.pathname.replace(/\/+$/, '');
+  if (path === '/resonance' || path.endsWith('/resonance') || window.location.hash === '#/resonance') {
+    return 'resonance';
+  }
+  return 'flight';
+}
 
 function readInitialAutostart(): boolean {
   if (typeof window === 'undefined') return false;
@@ -63,6 +75,7 @@ export default function App() {
   }
   const initialShared = initialSharedRef.current;
 
+  const [activeWing, setActiveWing] = useState<WingRoute>(() => readInitialWingRoute());
   const [mode, setMode] = useState<AppMode>(() =>
     initialShared || readInitialAutostart() ? 'playing' : 'title',
   );
@@ -147,12 +160,41 @@ export default function App() {
     document.body.dataset.state = mode;
   }, [mode]);
 
-  // Keep procedural audio synchronized with mode, realm, and mute state
+  // Sync URL navigation with browser back/forward
+  useEffect(() => {
+    const syncWingFromLocation = () => {
+      setActiveWing(readInitialWingRoute());
+    };
+    window.addEventListener('popstate', syncWingFromLocation);
+    window.addEventListener('hashchange', syncWingFromLocation);
+    return () => {
+      window.removeEventListener('popstate', syncWingFromLocation);
+      window.removeEventListener('hashchange', syncWingFromLocation);
+    };
+  }, []);
+
+  const navigateToWing = useCallback((nextWing: WingRoute) => {
+    setActiveWing(nextWing);
+    if (typeof window !== 'undefined') {
+      const targetUrl = nextWing === 'resonance' ? '/resonance' : '/';
+      try {
+        if (window.location.protocol !== 'file:') {
+          window.history.pushState(null, '', targetUrl);
+        } else {
+          window.location.hash = nextWing === 'resonance' ? '#/resonance' : '';
+        }
+      } catch {
+        window.location.hash = nextWing === 'resonance' ? '#/resonance' : '';
+      }
+    }
+  }, []);
+
+  // Keep procedural audio synchronized with wing, mode, realm, and mute state
   useEffect(() => {
     fractalAudio.setRealm(realmId);
     fractalAudio.setMuted(muted);
-    fractalAudio.setActive(mode === 'playing');
-  }, [realmId, muted, mode]);
+    fractalAudio.setActive(activeWing === 'flight' && mode === 'playing');
+  }, [activeWing, realmId, muted, mode]);
 
   // One-time ephemeral whisper on arrival that quietly vanishes after 5.5 seconds
   useEffect(() => {
@@ -480,6 +522,7 @@ export default function App() {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
+      if (activeWing !== 'flight') return;
       if (isEditable(e.target)) return;
 
       if (mode === 'title') {
@@ -611,7 +654,9 @@ export default function App() {
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [
+    activeWing,
     mode,
+    shortcutsOpen,
     galleryMode,
     dockCollapsed,
     capturedPostcard,
@@ -620,6 +665,22 @@ export default function App() {
     handleCopyShareLink,
     handleSelectRealm,
   ]);
+
+  if (activeWing === 'resonance') {
+    return (
+      <main className="relative h-[100dvh] w-screen overflow-hidden bg-[#090b10] select-none">
+        <Suspense
+          fallback={
+            <div className="flex h-full w-full items-center justify-center bg-[#090b10] text-xs font-mono-tabular text-[#8f9bb0]">
+              Loading Resonance Wing…
+            </div>
+          }
+        >
+          <ResonanceWing onNavigateToFlight={() => navigateToWing('flight')} />
+        </Suspense>
+      </main>
+    );
+  }
 
   const autoQuiet = (isFlying || idleQuiet) && dockCollapsed && !galleryMode;
 
@@ -683,6 +744,7 @@ export default function App() {
           touchMode={touchMode}
           onSelectRealm={handleSelectRealm}
           onStartExplore={handleStartExplore}
+          onOpenResonance={() => navigateToWing('resonance')}
         />
       )}
 
@@ -715,6 +777,7 @@ export default function App() {
               canvasRef.current?.resetCamera(false);
             }}
             onOpenShortcuts={() => setShortcutsOpen(true)}
+            onOpenResonance={() => navigateToWing('resonance')}
             onTogglePause={() =>
               setMode((prev) => (prev === 'paused' ? 'playing' : 'paused'))
             }

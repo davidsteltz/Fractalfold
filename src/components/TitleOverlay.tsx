@@ -1,4 +1,4 @@
-import {ArrowRight} from 'lucide-react';
+import {ArrowRight, Music} from 'lucide-react';
 import {FRACTAL_REALMS, type FractalRealm, type RealmId} from '../fractal/realms';
 
 interface TitleOverlayProps {
@@ -9,6 +9,7 @@ interface TitleOverlayProps {
   touchMode: boolean;
   onSelectRealm: (id: RealmId) => void;
   onStartExplore: () => void;
+  onOpenResonance?: () => void;
 }
 
 export function TitleOverlay({
@@ -19,6 +20,7 @@ export function TitleOverlay({
   touchMode,
   onSelectRealm,
   onStartExplore,
+  onOpenResonance,
 }: TitleOverlayProps) {
   return (
     <div
@@ -181,7 +183,7 @@ export function TitleOverlay({
           </figure>
 
           {/* Quiet Gallery Hairline Glass CTA */}
-          <div className="mt-9 flex items-center gap-5">
+          <div className="mt-9 flex flex-wrap items-center gap-4">
             <button
               type="button"
               data-start="true"
@@ -203,6 +205,19 @@ export function TitleOverlay({
                 aria-hidden="true"
               />
             </button>
+
+            {onOpenResonance && (
+              <button
+                type="button"
+                disabled={exiting}
+                onClick={onOpenResonance}
+                className="group relative inline-flex items-center gap-2 px-4 py-3 rounded-sm text-sm font-medium tracking-[0.03em] text-[#c9d5e8] hover:text-white transition-all duration-200 whitespace-nowrap shrink-0 cursor-pointer bg-white/4 hover:bg-white/8 border border-white/10"
+                title="Open audio-reactive 2D & 3D fractal visualizer"
+              >
+                <Music className="h-3.5 w-3.5 text-[#dfb15b]" />
+                <span>Resonance Wing</span>
+              </button>
+            )}
           </div>
         </div>
       </div>
