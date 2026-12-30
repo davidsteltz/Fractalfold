@@ -35,9 +35,15 @@ export function computePostcardLayout(
   const safeW = Math.max(320, Math.round(sourceWidth));
   const safeH = Math.max(180, Math.round(sourceHeight));
 
-  // Target crisp high-resolution export (~1600px on long edge without extreme upscaling)
+  // Preserve exact native GPU pixel dimensions for lossless clean frame exports;
+  // gently lift small matte-plate captures up to ~1600px on long edge.
   const longEdge = Math.max(safeW, safeH);
-  const scale = longEdge < 1400 ? Math.min(1600 / longEdge, 2.0) : 1.0;
+  const scale =
+    style === 'clean'
+      ? 1.0
+      : longEdge < 1400
+        ? Math.min(1600 / longEdge, 2.0)
+        : 1.0;
   const artWidth = Math.round(safeW * scale);
   const artHeight = Math.round(safeH * scale);
 

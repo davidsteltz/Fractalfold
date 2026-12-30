@@ -1,4 +1,4 @@
-import {Gamepad2, RotateCcw, X} from 'lucide-react';
+import {Download, Film, Gamepad2, RotateCcw, X} from 'lucide-react';
 import type {MotionMode} from '../fractal/dive';
 import {
   ATMOSPHERE_PRESETS,
@@ -10,6 +10,8 @@ import {
   type EnvironmentSettings,
   type PalettePresetId,
 } from '../fractal/environment';
+import {DEFAULT_LOOP_DURATION_SEC, type ExportScaleChoice} from '../fractal/export';
+import {isEmbeddedPreviewContext} from '../fractal/previewSafety';
 import type {CinemaFocusState} from '../fractal/progressive';
 import {
   FRACTAL_REALMS,
@@ -103,6 +105,11 @@ interface ControlDockProps {
   onChangeMotionMode: (mode: MotionMode) => void;
   livingDrift: boolean;
   onToggleLivingDrift: () => void;
+  exportScale: ExportScaleChoice;
+  onChangeExportScale: (scale: ExportScaleChoice) => void;
+  onExportFrame: () => void;
+  loopExportSupported: boolean;
+  onStartLoopRecording: () => void;
 }
 
 export function ControlDock({
@@ -138,7 +145,13 @@ export function ControlDock({
   onChangeMotionMode,
   livingDrift,
   onToggleLivingDrift,
+  exportScale,
+  onChangeExportScale,
+  onExportFrame,
+  loopExportSupported,
+  onStartLoopRecording,
 }: ControlDockProps) {
+  const isEmbedded = isEmbeddedPreviewContext();
   const handleSelectPalette = (presetId: PalettePresetId) => {
     onChangeEnvironment(applyPalettePreset(environment, presetId));
   };
@@ -1089,6 +1102,77 @@ export function ControlDock({
                         <span>Reset</span>
                       </button>
                     </div>
+                  </div>
+
+                  {/* Quiet Archival Frame & Loop Export Row */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/8">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <span className="text-[11px] font-mono-tabular text-[#8e9ab0]">Export</span>
+                      <div
+                        role="group"
+                        aria-label="Export resolution scale"
+                        className="inline-flex items-center rounded-xs border border-white/10 bg-black/25 p-0.5 text-[11px] font-mono-tabular"
+                      >
+                        {([1, 2] as const).map((scaleVal) => {
+                          const active = (isEmbedded ? 1 : exportScale) === scaleVal;
+                          const disabled = scaleVal === 2 && isEmbedded;
+                          return (
+                            <button
+                              key={scaleVal}
+                              type="button"
+                              disabled={disabled}
+                              aria-pressed={active}
+                              title={
+                                disabled
+                                  ? 'Embedded preview caps export at 1× — open in a standalone tab for 2×'
+                                  : scaleVal === 1
+                                    ? 'Viewport resolution PNG'
+                                    : '2× progressive-stillness PNG'
+                              }
+                              onClick={() => onChangeExportScale(scaleVal)}
+                              className={`px-2 py-0.5 rounded-2xs transition-colors ${
+                                disabled
+                                  ? 'opacity-40 cursor-not-allowed text-[#78849a]'
+                                  : active
+                                    ? 'bg-white/15 text-white font-medium cursor-pointer'
+                                    : 'text-[#8e9ab0] hover:text-white cursor-pointer'
+                              }`}
+                            >
+                              {scaleVal === 1 ? '1×' : '2×'}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <button
+                        type="button"
+                        data-testid="dock-export-frame-btn"
+                        onClick={onExportFrame}
+                        className="flex items-center gap-1.5 py-1 px-2.5 rounded-xs border border-white/12 bg-white/5 hover:bg-white/10 text-xs text-[#e9eef7] transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <Download className="h-3 w-3" style={{color: accentHex}} aria-hidden="true" />
+                        <span>Export Frame</span>
+                      </button>
+
+                      {loopExportSupported && (
+                        <button
+                          type="button"
+                          data-testid="dock-record-loop-btn"
+                          onClick={onStartLoopRecording}
+                          title="Record a smooth autonomous WebM loop"
+                          className="flex items-center gap-1.5 py-1 px-2.5 rounded-xs border border-white/12 bg-white/5 hover:bg-white/10 text-xs text-[#d7dfed] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          <Film className="h-3 w-3" aria-hidden="true" />
+                          <span>Record {DEFAULT_LOOP_DURATION_SEC}s Loop</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {isEmbedded && (
+                      <span className="text-[10.5px] font-mono-tabular text-[#7d899f]">
+                        Embedded preview · 1× cap (open standalone tab for 2×)
+                      </span>
+                    )}
                   </div>
 
                   {/* Subtle Keyboard & Gamepad Reference Strip */}

@@ -40,6 +40,11 @@ import {
   DEFAULT_SCALE_CONFIG,
   stepDynamicScale,
 } from '../fractal/performance';
+import {
+  resolveExportScalePolicy,
+  type ExportScaleChoice,
+  type ExportScalePolicy,
+} from '../fractal/export';
 import {isEmbeddedPreviewContext} from '../fractal/previewSafety';
 import {
   computeAutoDof,
@@ -115,12 +120,19 @@ export interface FocusPullEvent {
   screenY: number;
 }
 
+export interface CapturedExportFrame {
+  canvas: HTMLCanvasElement;
+  policy: ExportScalePolicy;
+}
+
 export interface FractalCanvasHandle {
   resetCamera: (instant?: boolean) => void;
   glideToPose: (target: CameraPose, instant?: boolean) => void;
   getCameraPose: () => CameraPose;
   setTouchFlightInput: (input: TouchFlightInput) => void;
   captureFrame: () => HTMLCanvasElement | null;
+  captureExportFrame: (requestedScale?: ExportScaleChoice) => CapturedExportFrame | null;
+  getCanvasElement: () => HTMLCanvasElement | null;
 }
 
 interface FractalCanvasProps {
@@ -134,6 +146,7 @@ interface FractalCanvasProps {
   mode: 'title' | 'playing' | 'paused';
   motionMode: MotionMode;
   livingDrift: boolean;
+  recordingLoop?: boolean;
   onCancelMotion?: () => void;
   onTelemetry?: (telemetry: CameraTelemetry) => void;
   onFocusPull?: (event: FocusPullEvent) => void;
@@ -378,6 +391,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       mode,
       motionMode,
       livingDrift,
+      recordingLoop = false,
       onCancelMotion,
       onTelemetry,
       onFocusPull,
@@ -405,6 +419,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       mode,
       motionMode,
       livingDrift,
+      recordingLoop,
       onCancelMotion,
       onTelemetry,
       onFocusPull,
@@ -426,6 +441,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       mode,
       motionMode,
       livingDrift,
+      recordingLoop,
       onCancelMotion,
       onTelemetry,
       onFocusPull,
@@ -475,7 +491,9 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
     const diveMixRef = useRef<number>(0);
     const diveStateRef = useRef<DiveFrameState>(INACTIVE_DIVE_STATE);
     const prevMotionModeRef = useRef<MotionMode>(motionMode);
-    const captureFnRef = useRef<(() => HTMLCanvasElement | null) | null>(null);
+    const captureFnRef = useRef<
+      ((requestedScale?: ExportScaleChoice) => CapturedExportFrame | null) | null
+    >(null);
 
     // Reset camera cleanly when switching fractal realms
     useEffect(() => {
@@ -556,7 +574,10 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         setTouchFlightInput: (input: TouchFlightInput) => {
           touchFlightRef.current = input;
         },
-        captureFrame: () => captureFnRef.current?.() ?? null,
+        captureFrame: () => captureFnRef.current?.(1)?.canvas ?? null,
+        captureExportFrame: (requestedScale: ExportScaleChoice = 1) =>
+          captureFnRef.current?.(requestedScale) ?? null,
+        getCanvasElement: () => canvasRef.current,
       }),
       [],
     );
@@ -1057,7 +1078,10 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         const prevTarget = accumTargets[accumReadIdx];
         if (!writeTarget || !prevTarget) return false;
 
-        const viewportRatio = isSoftwareGl || forceFullRes ? 1.0 : clamp(scaleState.scale, 0.62, 1.0);
+        const viewportRatio =
+          isSoftwareGl || forceFullRes || propsRef.current.recordingLoop
+            ? 1.0
+            : clamp(scaleState.scale, 0.62, 1.0);
         const renderW = Math.min(
           writeTarget.width,
           Math.max(320, Math.floor(writeTarget.width * viewportRatio)),
@@ -1394,36 +1418,81 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         return true;
       };
 
-      captureFnRef.current = () => {
+      captureFnRef.current = (requestedScale: ExportScaleChoice = 1) => {
         if (disposed || contextLost) return null;
-        const focusLocked = propsRef.current.cinemaFocus.locked;
-        const minSamples = focusLocked ? (isSoftwareGl ? 8 : 20) : isSoftwareGl ? 2 : 4;
-        const isFullRes =
-          activeRenderW === canvas.width && activeRenderH === canvas.height;
-        const needsBurst = !isFullRes || completedSamples < minSamples;
 
-        if (needsBurst) {
-          scaleState.scale = 1.0;
-          for (let s = 0; s < minSamples; s++) {
-            drawFrame(false, {sampleIndex: s, blendWeight: 1 / (s + 1)}, true);
-          }
-        } else {
-          // Already supersampled at full resolution — re-present instantly for pixel copy
+        const rect = canvas.getBoundingClientRect();
+        const cssW = Math.max(1, Math.floor(rect.width));
+        const cssH = Math.max(1, Math.floor(rect.height));
+        const displayScale = getFullDisplayScale();
+        const baseW = Math.max(320, Math.floor(cssW * displayScale));
+        const baseH = Math.max(180, Math.floor(cssH * displayScale));
+        const maxRbSize = Number(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) || 4096);
+        const maxTexSize = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE) || 4096);
+        const focusLocked = propsRef.current.cinemaFocus.locked;
+
+        const policy = resolveExportScalePolicy({
+          requestedScale,
+          viewportWidth: baseW,
+          viewportHeight: baseH,
+          isEmbedded,
+          isMobile: detectCoarseTouchDevice(),
+          isSoftwareGl,
+          maxTextureSize: Math.min(maxRbSize, maxTexSize),
+          focusLocked,
+        });
+
+        const matchesLiveCanvas =
+          canvas.width === policy.targetWidth &&
+          canvas.height === policy.targetHeight &&
+          activeRenderW === policy.targetWidth &&
+          activeRenderH === policy.targetHeight;
+
+        const needsOffscreenResize =
+          canvas.width !== policy.targetWidth || canvas.height !== policy.targetHeight;
+
+        if (matchesLiveCanvas && completedSamples >= policy.sampleCount) {
           presentAccumToScreen(
             propsRef.current.environment.exposure,
             activeRenderW,
             activeRenderH,
           );
+        } else {
+          if (needsOffscreenResize) {
+            canvas.width = policy.targetWidth;
+            canvas.height = policy.targetHeight;
+            allocateTargets(policy.targetWidth, policy.targetHeight);
+            if (!accumTargets[0] || !accumTargets[1]) {
+              syncFullCanvasSize();
+              return null;
+            }
+          }
+          scaleState.scale = 1.0;
+          for (let s = 0; s < policy.sampleCount; s++) {
+            drawFrame(false, {sampleIndex: s, blendWeight: 1 / (s + 1)}, true);
+          }
         }
+
         gl.finish();
 
         const snap = document.createElement('canvas');
-        snap.width = canvas.width;
-        snap.height = canvas.height;
+        snap.width = policy.targetWidth;
+        snap.height = policy.targetHeight;
         const ctx = snap.getContext('2d');
-        if (!ctx) return null;
-        ctx.drawImage(canvas, 0, 0);
-        return snap;
+        if (!ctx) {
+          if (needsOffscreenResize) {
+            syncFullCanvasSize();
+          }
+          return null;
+        }
+        ctx.drawImage(canvas, 0, 0, policy.targetWidth, policy.targetHeight);
+
+        // Immediately restore normal viewport dimensions and FBOs so interactive rendering never stalls
+        if (needsOffscreenResize) {
+          syncFullCanvasSize();
+        }
+
+        return {canvas: snap, policy};
       };
 
       const afterDraw = (cb: () => void) => {
@@ -1803,8 +1872,8 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
             }
           }
 
-          // Zero-allocation viewport dynamic scaling on hardware GPUs (never reallocates FBOs or oscillates)
-          if (!isSoftwareGl && curMode !== 'paused') {
+          // Zero-allocation viewport dynamic scaling on hardware GPUs (locked steady during loop recording)
+          if (!isSoftwareGl && curMode !== 'paused' && !propsRef.current.recordingLoop) {
             const dyn = stepDynamicScale(
               scaleState,
               frameMs,
@@ -1819,6 +1888,8 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
               lastFrameDrew,
             );
             scaleState = dyn.state;
+          } else if (propsRef.current.recordingLoop) {
+            scaleState.scale = 1.0;
           }
 
           if (isCameraMoving) {

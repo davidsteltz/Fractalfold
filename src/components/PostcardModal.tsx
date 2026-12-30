@@ -1,7 +1,13 @@
-import {Check, Copy, Download, Link2, X} from 'lucide-react';
-import {useEffect, useMemo, useState} from 'react';
+import {Check, Copy, Download, FileText, Link2, X} from 'lucide-react';
+import {useEffect, useMemo, useRef, useState} from 'react';
 import {
-  buildPostcardFilename,
+  buildCoordinateSidecarNote,
+  buildExportFilename,
+  embedPngTextMetadata,
+  type ExportScaleChoice,
+  type ExportScalePolicy,
+} from '../fractal/export';
+import {
   renderPostcardCanvas,
   type PostcardMetadata,
   type PostcardStyle,
@@ -11,6 +17,14 @@ interface PostcardModalProps {
   sourceCanvas: HTMLCanvasElement;
   metadata: PostcardMetadata;
   accentHex: string;
+  initialStyle?: PostcardStyle;
+  requestedScale: ExportScaleChoice;
+  exportPolicy: ExportScalePolicy;
+  onChangeScale?: (scale: ExportScaleChoice) => void;
+  presetId?: string | null;
+  vistaName?: string | null;
+  shareHash: string;
+  shareUrl: string;
   linkCopied?: boolean;
   onCopyShareLink?: () => void;
   onClose: () => void;
@@ -20,13 +34,23 @@ export function PostcardModal({
   sourceCanvas,
   metadata,
   accentHex,
+  initialStyle = 'clean',
+  requestedScale,
+  exportPolicy,
+  onChangeScale,
+  presetId,
+  vistaName,
+  shareHash,
+  shareUrl,
   linkCopied = false,
   onCopyShareLink,
   onClose,
 }: PostcardModalProps) {
-  const [style, setStyle] = useState<PostcardStyle>('postcard');
+  const [style, setStyle] = useState<PostcardStyle>(initialStyle);
   const [caption, setCaption] = useState('');
   const [copied, setCopied] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const activeObjectUrlsRef = useRef<Set<string>>(new Set());
 
   const composedCanvas = useMemo(
     () =>
@@ -40,6 +64,25 @@ export function PostcardModal({
 
   const previewUrl = useMemo(() => composedCanvas.toDataURL('image/png'), [composedCanvas]);
 
+  // Dispose offscreen composed canvas buffers whenever re-rendered or unmounted
+  useEffect(() => {
+    return () => {
+      composedCanvas.width = 0;
+      composedCanvas.height = 0;
+    };
+  }, [composedCanvas]);
+
+  // Revoke any pending download object URLs on unmount
+  useEffect(() => {
+    const urls = activeObjectUrlsRef.current;
+    return () => {
+      for (const url of urls) {
+        URL.revokeObjectURL(url);
+      }
+      urls.clear();
+    };
+  }, []);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'Escape') {
@@ -51,25 +94,87 @@ export function PostcardModal({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onClose]);
 
+  const triggerBlobDownload = (blob: Blob, filename: string) => {
+    const url = URL.createObjectURL(blob);
+    activeObjectUrlsRef.current.add(url);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => {
+      URL.revokeObjectURL(url);
+      activeObjectUrlsRef.current.delete(url);
+    }, 200);
+  };
+
   const handleDownload = () => {
-    const filename = buildPostcardFilename(metadata.realmId, style);
-    composedCanvas.toBlob((blob) => {
-      if (!blob) {
-        const link = document.createElement('a');
-        link.href = previewUrl;
-        link.download = filename;
-        link.click();
-        return;
+    if (exporting) return;
+    setExporting(true);
+    const filename = buildExportFilename({
+      realmId: metadata.realmId,
+      presetId,
+      shareHash,
+      width: composedCanvas.width,
+      height: composedCanvas.height,
+      kind: style === 'clean' ? 'frame' : 'postcard',
+    });
+
+    composedCanvas.toBlob(async (blob) => {
+      try {
+        if (!blob) {
+          const link = document.createElement('a');
+          link.href = previewUrl;
+          link.download = filename;
+          link.click();
+          return;
+        }
+        let finalBlob = blob;
+        try {
+          const rawBytes = new Uint8Array(await blob.arrayBuffer());
+          const title = vistaName
+            ? `${metadata.realmName} — ${vistaName}`
+            : metadata.realmName;
+          const taggedBytes = embedPngTextMetadata(rawBytes, {
+            Title: title,
+            Software: "Fractalfold — An Artisan's Orrery",
+            Comment: shareUrl,
+          });
+          finalBlob = new Blob([taggedBytes as BlobPart], {type: 'image/png'});
+        } catch {
+          // Fall back cleanly to raw PNG blob if metadata injection fails
+        }
+        triggerBlobDownload(finalBlob, filename);
+      } finally {
+        setExporting(false);
       }
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = filename;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     }, 'image/png');
+  };
+
+  const handleDownloadSidecar = () => {
+    const filename = buildExportFilename({
+      realmId: metadata.realmId,
+      presetId,
+      shareHash,
+      width: composedCanvas.width,
+      height: composedCanvas.height,
+      kind: 'sidecar',
+    });
+    const note = buildCoordinateSidecarNote({
+      plate: metadata.plate,
+      realmName: metadata.realmName,
+      vistaName,
+      formula: metadata.formula,
+      x: metadata.x,
+      y: metadata.y,
+      z: metadata.z,
+      width: composedCanvas.width,
+      height: composedCanvas.height,
+      scaleLabel: exportPolicy.effectiveScale > 1 ? `${exportPolicy.effectiveScale}×` : '1× Viewport',
+      shareUrl,
+    });
+    triggerBlobDownload(new Blob([note], {type: 'text/plain;charset=utf-8'}), filename);
   };
 
   const canCopyImage =
@@ -109,20 +214,62 @@ export function PostcardModal({
     >
       <div className="w-full max-w-3xl rounded-md gallery-glass p-5 sm:p-6 my-auto">
         {/* Archival Header */}
-        <div className="flex items-center justify-between gap-4 pb-3.5 border-b border-white/10">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-white/10">
           <div className="flex items-baseline gap-3 min-w-0">
             <h2
               id="postcard-modal-title"
               className="font-editorial italic text-2xl sm:text-[28px] font-normal text-[#f4f6fa] leading-none truncate"
             >
-              Archival Print
+              {style === 'clean' ? 'Export Frame' : 'Archival Print'}
             </h2>
-            <span className="text-[11px] text-[#8f9bb0] font-mono-tabular hidden sm:inline">
+            <span
+              data-testid="export-resolution-readout"
+              className="text-[11px] text-[#8f9bb0] font-mono-tabular hidden sm:inline"
+            >
               · An Artisan&apos;s Orrery · {composedCanvas.width} × {composedCanvas.height} PNG
             </span>
           </div>
 
-          <div className="flex items-center gap-4 shrink-0">
+          <div className="flex flex-wrap items-center gap-3 sm:gap-4 shrink-0">
+            {/* Export Scale Selector (1x Viewport / 2x High-Res) */}
+            {onChangeScale && (
+              <div
+                role="group"
+                aria-label="Export render scale"
+                className="inline-flex items-center rounded-xs border border-white/10 bg-black/25 p-0.5 text-[11px] font-mono-tabular"
+              >
+                {([1, 2] as const).map((scaleVal) => {
+                  const active = requestedScale === scaleVal;
+                  const disabled = scaleVal === 2 && !exportPolicy.twoXAllowed;
+                  return (
+                    <button
+                      key={scaleVal}
+                      type="button"
+                      disabled={disabled}
+                      aria-pressed={active}
+                      title={
+                        disabled
+                          ? exportPolicy.reason ?? '2× unavailable in embedded preview'
+                          : scaleVal === 1
+                            ? 'Native viewport resolution'
+                            : '2× progressive-stillness supersampled PNG'
+                      }
+                      onClick={() => onChangeScale(scaleVal)}
+                      className={`px-2 py-0.5 rounded-2xs transition-colors ${
+                        disabled
+                          ? 'opacity-40 cursor-not-allowed text-[#7d889c]'
+                          : active
+                            ? 'bg-white/16 text-white font-medium cursor-pointer'
+                            : 'text-[#8e9ab0] hover:text-white cursor-pointer'
+                      }`}
+                    >
+                      {scaleVal === 1 ? '1×' : '2×'}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
             {/* Clean Hairline Style Switcher */}
             <div
               role="group"
@@ -131,8 +278,8 @@ export function PostcardModal({
             >
               {(
                 [
-                  ['postcard', 'Matte Plate'],
                   ['clean', 'Full Bleed'],
+                  ['postcard', 'Matte Plate'],
                 ] as const
               ).map(([id, label]) => {
                 const active = style === id;
@@ -159,7 +306,7 @@ export function PostcardModal({
 
             <button
               type="button"
-              aria-label="Close postcard preview"
+              aria-label="Close export preview"
               onClick={onClose}
               className="flex h-8 w-8 items-center justify-center rounded-sm text-[#a5b0c4] hover:text-white hover:bg-white/8 hover:backdrop-blur-sm transition-all duration-150 cursor-pointer"
             >
@@ -168,13 +315,23 @@ export function PostcardModal({
           </div>
         </div>
 
-        {/* Rendered Postcard Preview */}
-        <div className="mt-4 flex items-center justify-center bg-[#06080d]/70 backdrop-blur-md p-2.5 sm:p-4 overflow-hidden">
+        {/* Embedded / GPU safety cap whisper notice */}
+        {exportPolicy.reason && (
+          <p
+            data-testid="export-safety-notice"
+            className="mt-2.5 text-[11px] font-mono-tabular text-[#8e9bb2]"
+          >
+            {exportPolicy.reason}
+          </p>
+        )}
+
+        {/* Rendered Frame / Postcard Preview */}
+        <div className="mt-3.5 flex items-center justify-center bg-[#06080d]/70 backdrop-blur-md p-2.5 sm:p-4 overflow-hidden">
           <img
             src={previewUrl}
-            alt={`Apeiron postcard from ${metadata.realmName}`}
+            alt={`Fractalfold export from ${metadata.realmName}`}
             data-testid="postcard-preview-image"
-            className="max-h-[54vh] w-auto max-w-full object-contain shadow-2xl"
+            className="max-h-[52vh] w-auto max-w-full object-contain shadow-2xl"
           />
         </div>
 
@@ -191,12 +348,22 @@ export function PostcardModal({
               className="flex-1 min-w-0 bg-transparent border-b border-white/15 focus:border-white/45 px-1 py-2 text-xs sm:text-sm text-[#edf0f5] placeholder:text-[#6f7b91] focus:outline-none transition-colors duration-150"
             />
           ) : (
-            <div className="text-xs text-[#8f9bb0]">
-              Unframed 3D fractal plate without borders or inscriptions.
+            <div className="text-[11px] font-mono-tabular text-[#8f9bb0] truncate">
+              Lossless PNG with embedded canonical v2 coordinate link
             </div>
           )}
 
-          <div className="flex items-center justify-end gap-2 shrink-0">
+          <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleDownloadSidecar}
+              title="Download coordinate metadata note (.txt)"
+              className="flex items-center gap-1.5 px-2.5 py-2 rounded-sm bg-white/5 hover:bg-white/10 backdrop-blur-md text-[#cfd7e6] border border-white/12 font-medium text-xs transition-all duration-150 whitespace-nowrap cursor-pointer"
+            >
+              <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Note</span>
+            </button>
+
             {onCopyShareLink && (
               <button
                 type="button"
@@ -239,12 +406,14 @@ export function PostcardModal({
 
             <button
               type="button"
+              data-testid="download-png-btn"
+              disabled={exporting}
               onClick={handleDownload}
-              className="flex items-center justify-center gap-1.5 px-4 py-2 rounded-sm text-[#0b0e14] font-semibold text-xs transition-opacity duration-150 hover:opacity-92 whitespace-nowrap cursor-pointer focus-visible:outline-1 focus-visible:outline-offset-2"
+              className="flex items-center justify-center gap-1.5 px-4 py-2 rounded-sm text-[#0b0e14] font-semibold text-xs transition-opacity duration-150 hover:opacity-92 whitespace-nowrap cursor-pointer focus-visible:outline-1 focus-visible:outline-offset-2 disabled:opacity-60"
               style={{backgroundColor: accentHex, outlineColor: accentHex}}
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Download PNG</span>
+              <span>{exporting ? 'Saving…' : 'Download PNG'}</span>
             </button>
           </div>
         </div>

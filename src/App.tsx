@@ -28,7 +28,18 @@ import {
   resolveAdaptiveAccentHex,
   type EnvironmentSettings,
 } from './fractal/environment';
+import {
+  DEFAULT_LOOP_DURATION_SEC,
+  buildExportFilename,
+  detectLoopExportSupport,
+  type ExportScaleChoice,
+  type ExportScalePolicy,
+} from './fractal/export';
 import type {GamepadButtonActions} from './fractal/gamepad';
+import {
+  startCanvasLoopRecording,
+  type LoopRecorderController,
+} from './fractal/loopRecorder';
 import {clamp} from './fractal/math';
 import {
   canonicalV2ToSceneState,
@@ -36,11 +47,11 @@ import {
   encodeShareHash,
   type ShareableSceneState,
 } from './fractal/permalink';
-import type {PostcardMetadata} from './fractal/postcard';
+import type {PostcardMetadata, PostcardStyle} from './fractal/postcard';
 import {DEFAULT_CINEMA_FOCUS, type CinemaFocusState} from './fractal/progressive';
 import {FRACTAL_REALMS, getRealmById, type FractalParams, type RealmId} from './fractal/realms';
 import {detectCoarseTouchDevice, type TouchFlightInput} from './fractal/touch';
-import {CURATED_VISTAS, getNextVista, type CuratedVista} from './fractal/vistas';
+import {getNextVista, getVistaById, type CuratedVista} from './fractal/vistas';
 import {fractalAudio} from './lib/audioEngine';
 
 const ResonanceWing = lazy(() => import('./resonance/ResonanceWing'));
@@ -136,10 +147,27 @@ export default function App() {
   const [linkCopied, setLinkCopied] = useState(false);
   const [shutterFlash, setShutterFlash] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [exportScale, setExportScale] = useState<ExportScaleChoice>(1);
   const [capturedPostcard, setCapturedPostcard] = useState<{
     canvas: HTMLCanvasElement;
+    policy: ExportScalePolicy;
     metadata: PostcardMetadata;
+    initialStyle: PostcardStyle;
+    presetId: string | null;
+    vistaName: string | null;
+    shareHash: string;
+    shareUrl: string;
   } | null>(null);
+  const loopExportSupport = useMemo(() => detectLoopExportSupport(), []);
+  const [loopRecording, setLoopRecording] = useState<{
+    active: boolean;
+    elapsedSec: number;
+    durationSec: number;
+  }>({
+    active: false,
+    elapsedSec: 0,
+    durationSec: DEFAULT_LOOP_DURATION_SEC,
+  });
 
   const [telemetry, setTelemetry] = useState<CameraTelemetry>({
     x: initialShared?.pos.x ?? realm.spawnPos.x,
@@ -150,6 +178,10 @@ export default function App() {
   });
 
   const canvasRef = useRef<FractalCanvasHandle | null>(null);
+  const loopRecorderRef = useRef<LoopRecorderController | null>(null);
+  const prevMotionBeforeLoopRef = useRef<MotionMode | null>(null);
+  const capturedCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  capturedCanvasRef.current = capturedPostcard?.canvas ?? null;
   const telemetryRef = useRef<CameraTelemetry>(telemetry);
   telemetryRef.current = telemetry;
 
@@ -185,6 +217,11 @@ export default function App() {
   }, []);
 
   const navigateToWing = useCallback((nextWing: WingRoute) => {
+    if (nextWing !== 'flight' && loopRecorderRef.current) {
+      loopRecorderRef.current.dispose();
+      loopRecorderRef.current = null;
+      setLoopRecording({active: false, elapsedSec: 0, durationSec: DEFAULT_LOOP_DURATION_SEC});
+    }
     setActiveWing(nextWing);
     if (typeof window !== 'undefined') {
       const targetUrl = nextWing === 'resonance' ? '/resonance' : '/';
@@ -216,7 +253,13 @@ export default function App() {
 
   // Auto-quiet HUD after 2.8s of stillness when drawer is closed; wakes on pointer, touch, or key
   useEffect(() => {
-    if (mode !== 'playing' || !dockCollapsed || galleryMode || capturedPostcard) {
+    if (
+      mode !== 'playing' ||
+      !dockCollapsed ||
+      galleryMode ||
+      capturedPostcard ||
+      loopRecording.active
+    ) {
       setIdleQuiet(false);
       return;
     }
@@ -239,13 +282,21 @@ export default function App() {
       window.removeEventListener('wheel', wake);
       window.removeEventListener('keydown', wake);
     };
-  }, [mode, dockCollapsed, galleryMode, capturedPostcard]);
+  }, [mode, dockCollapsed, galleryMode, capturedPostcard, loopRecording.active]);
 
   useEffect(() => {
     return () => {
       if (focusReticleTimerRef.current) window.clearTimeout(focusReticleTimerRef.current);
       if (realmCurtainTimerRef.current) window.clearTimeout(realmCurtainTimerRef.current);
       if (titleExitTimerRef.current) window.clearTimeout(titleExitTimerRef.current);
+      if (loopRecorderRef.current) {
+        loopRecorderRef.current.dispose();
+        loopRecorderRef.current = null;
+      }
+      if (capturedCanvasRef.current) {
+        capturedCanvasRef.current.width = 0;
+        capturedCanvasRef.current.height = 0;
+      }
     };
   }, []);
 
@@ -474,27 +525,172 @@ export default function App() {
     }
   }, []);
 
-  const handleCapturePostcard = useCallback(() => {
-    const snap = canvasRef.current?.captureFrame();
-    if (!snap) return;
-    fractalAudio.playChime(1.36);
-    setShutterFlash(true);
-    window.setTimeout(() => setShutterFlash(false), 180);
-    const t = telemetryRef.current;
-    setCapturedPostcard({
-      canvas: snap,
-      metadata: {
-        realmId: realm.id,
-        plate: realm.plate,
-        realmName: realm.name,
-        formula: realm.formula,
-        x: t.x,
-        y: t.y,
-        z: t.z,
-        accentHex,
-      },
+  const buildShareDetails = useCallback(() => {
+    const pose = canvasRef.current?.getCameraPose();
+    const hash = pose ? syncShareHash(pose) ?? window.location.hash : window.location.hash;
+    const shareUrl =
+      typeof window !== 'undefined'
+        ? `${window.location.origin}${window.location.pathname}${window.location.search}${hash ?? ''}`
+        : '';
+    return {hash: hash ?? '', shareUrl};
+  }, [syncShareHash]);
+
+  const handleOpenExport = useCallback(
+    (initialStyle: PostcardStyle, scaleOverride?: ExportScaleChoice) => {
+      const requested = scaleOverride ?? exportScale;
+      const result = canvasRef.current?.captureExportFrame(requested);
+      if (!result) return;
+      const {hash, shareUrl} = buildShareDetails();
+      const vista = activeVistaId ? getVistaById(activeVistaId) : null;
+      fractalAudio.playChime(1.36);
+      setShutterFlash(true);
+      window.setTimeout(() => setShutterFlash(false), 180);
+      const t = telemetryRef.current;
+      setCapturedPostcard((prev) => {
+        if (prev?.canvas) {
+          prev.canvas.width = 0;
+          prev.canvas.height = 0;
+        }
+        return {
+          canvas: result.canvas,
+          policy: result.policy,
+          initialStyle,
+          presetId: activeVistaId,
+          vistaName: vista?.name ?? null,
+          shareHash: hash,
+          shareUrl,
+          metadata: {
+            realmId: realm.id,
+            plate: realm.plate,
+            realmName: realm.name,
+            formula: realm.formula,
+            x: t.x,
+            y: t.y,
+            z: t.z,
+            accentHex,
+          },
+        };
+      });
+    },
+    [exportScale, buildShareDetails, activeVistaId, realm.id, realm.plate, realm.name, realm.formula, accentHex],
+  );
+
+  const handleChangeExportScale = useCallback(
+    (nextScale: ExportScaleChoice) => {
+      setExportScale(nextScale);
+      const result = canvasRef.current?.captureExportFrame(nextScale);
+      if (!result) return;
+      setCapturedPostcard((prev) => {
+        if (!prev) {
+          result.canvas.width = 0;
+          result.canvas.height = 0;
+          return null;
+        }
+        if (prev.canvas && prev.canvas !== result.canvas) {
+          prev.canvas.width = 0;
+          prev.canvas.height = 0;
+        }
+        return {
+          ...prev,
+          canvas: result.canvas,
+          policy: result.policy,
+        };
+      });
+    },
+    [],
+  );
+
+  const handleCloseExportModal = useCallback(() => {
+    setCapturedPostcard((prev) => {
+      if (prev?.canvas) {
+        prev.canvas.width = 0;
+        prev.canvas.height = 0;
+      }
+      return null;
     });
-  }, [realm.id, realm.plate, realm.name, realm.formula, accentHex]);
+  }, []);
+
+  const handleCapturePostcard = useCallback(() => {
+    handleOpenExport('postcard');
+  }, [handleOpenExport]);
+
+  const handleExportFrame = useCallback(() => {
+    handleOpenExport('clean');
+  }, [handleOpenExport]);
+
+  const handleStopLoopRecording = useCallback(() => {
+    loopRecorderRef.current?.stop();
+  }, []);
+
+  const handleStartLoopRecording = useCallback(() => {
+    if (loopRecording.active) {
+      loopRecorderRef.current?.stop();
+      return;
+    }
+    if (!loopExportSupport.supported || !loopExportSupport.mimeType) return;
+    const canvas = canvasRef.current?.getCanvasElement();
+    if (!canvas) return;
+
+    const {hash} = buildShareDetails();
+    const filename = buildExportFilename({
+      realmId: realm.id,
+      presetId: activeVistaId,
+      shareHash: hash,
+      width: canvas.width,
+      height: canvas.height,
+      kind: 'loop',
+    });
+
+    if (motionMode === 'off' && !livingDrift) {
+      prevMotionBeforeLoopRef.current = 'off';
+      setMotionMode('orbit');
+    } else {
+      prevMotionBeforeLoopRef.current = null;
+    }
+
+    setDockCollapsed(true);
+    setGalleryMode(false);
+    setLoopRecording({
+      active: true,
+      elapsedSec: 0,
+      durationSec: DEFAULT_LOOP_DURATION_SEC,
+    });
+    fractalAudio.playChime(1.22);
+
+    const finishLoop = () => {
+      loopRecorderRef.current = null;
+      if (prevMotionBeforeLoopRef.current !== null) {
+        setMotionMode(prevMotionBeforeLoopRef.current);
+        prevMotionBeforeLoopRef.current = null;
+      }
+      setLoopRecording({
+        active: false,
+        elapsedSec: 0,
+        durationSec: DEFAULT_LOOP_DURATION_SEC,
+      });
+    };
+
+    loopRecorderRef.current = startCanvasLoopRecording({
+      canvas,
+      mimeType: loopExportSupport.mimeType,
+      durationSec: DEFAULT_LOOP_DURATION_SEC,
+      filename,
+      onProgress: (elapsedSec, durationSec) => {
+        setLoopRecording({active: true, elapsedSec, durationSec});
+      },
+      onComplete: finishLoop,
+      onError: finishLoop,
+    });
+  }, [
+    loopRecording.active,
+    loopExportSupport.supported,
+    loopExportSupport.mimeType,
+    buildShareDetails,
+    realm.id,
+    activeVistaId,
+    motionMode,
+    livingDrift,
+  ]);
 
   const handleGamepadAction = useCallback(
     (actions: GamepadButtonActions) => {
@@ -573,6 +769,10 @@ export default function App() {
 
       if (e.code === 'Escape') {
         e.preventDefault();
+        if (loopRecording.active) {
+          handleStopLoopRecording();
+          return;
+        }
         if (shortcutsOpen) {
           setShortcutsOpen(false);
           return;
@@ -697,11 +897,13 @@ export default function App() {
   }, [
     activeWing,
     mode,
+    loopRecording.active,
     shortcutsOpen,
     galleryMode,
     dockCollapsed,
     capturedPostcard,
     handleStartExplore,
+    handleStopLoopRecording,
     handleCapturePostcard,
     handleCopyShareLink,
     handleSelectRealm,
@@ -750,6 +952,7 @@ export default function App() {
         mode={capturedPostcard ? 'paused' : mode === 'title' && titleExiting ? 'playing' : mode}
         motionMode={motionMode}
         livingDrift={livingDrift}
+        recordingLoop={loopRecording.active}
         onCancelMotion={handleCancelMotion}
         onTelemetry={handleTelemetry}
         onFocusPull={handleFocusPull}
@@ -809,6 +1012,8 @@ export default function App() {
             gamepad={gamepad}
             cinemaFocus={cinemaFocus}
             progressiveState={progressiveState}
+            loopExportSupported={loopExportSupport.supported}
+            loopRecording={loopRecording}
             linkCopied={linkCopied}
             muted={muted}
             hudVisible={hudVisible && !capturedPostcard}
@@ -818,7 +1023,10 @@ export default function App() {
             paused={mode === 'paused'}
             onClearFocus={handleClearFocus}
             onCopyShareLink={handleCopyShareLink}
+            onExportFrame={handleExportFrame}
             onCapturePostcard={handleCapturePostcard}
+            onStartLoopRecording={handleStartLoopRecording}
+            onStopLoopRecording={handleStopLoopRecording}
             onToggleFrame={() => setFrameVisible((prev) => !prev)}
             onToggleGalleryMode={() => setGalleryMode((prev) => !prev)}
             onToggleMute={() => setMuted((prev) => !prev)}
@@ -893,6 +1101,11 @@ export default function App() {
               onChangeMotionMode={setMotionMode}
               livingDrift={livingDrift}
               onToggleLivingDrift={() => setLivingDrift((prev) => !prev)}
+              exportScale={exportScale}
+              onChangeExportScale={setExportScale}
+              onExportFrame={handleExportFrame}
+              loopExportSupported={loopExportSupport.supported}
+              onStartLoopRecording={handleStartLoopRecording}
             />
           )}
 
@@ -901,9 +1114,17 @@ export default function App() {
               sourceCanvas={capturedPostcard.canvas}
               metadata={capturedPostcard.metadata}
               accentHex={accentHex}
+              initialStyle={capturedPostcard.initialStyle}
+              requestedScale={exportScale}
+              exportPolicy={capturedPostcard.policy}
+              onChangeScale={handleChangeExportScale}
+              presetId={capturedPostcard.presetId}
+              vistaName={capturedPostcard.vistaName}
+              shareHash={capturedPostcard.shareHash}
+              shareUrl={capturedPostcard.shareUrl}
               linkCopied={linkCopied}
               onCopyShareLink={handleCopyShareLink}
-              onClose={() => setCapturedPostcard(null)}
+              onClose={handleCloseExportModal}
             />
           )}
 

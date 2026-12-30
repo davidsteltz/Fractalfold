@@ -2,8 +2,10 @@ import {
   Camera,
   Check,
   Compass,
+  Download,
   Eye,
   EyeOff,
+  Film,
   Frame,
   Gamepad2,
   HelpCircle,
@@ -11,6 +13,7 @@ import {
   Music,
   Pause,
   RotateCcw,
+  Square,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -21,6 +24,12 @@ import type {FractalRealm} from '../fractal/realms';
 import {getVistaById} from '../fractal/vistas';
 import type {CameraTelemetry, GamepadConnectionInfo} from './FractalCanvas';
 
+export interface LoopRecordingStatus {
+  active: boolean;
+  elapsedSec: number;
+  durationSec: number;
+}
+
 interface HudChromeProps {
   realm: FractalRealm;
   activeVistaId?: string | null;
@@ -30,6 +39,8 @@ interface HudChromeProps {
   gamepad: GamepadConnectionInfo;
   cinemaFocus: CinemaFocusState;
   progressiveState?: {active: boolean; progress: number; converged: boolean};
+  loopExportSupported?: boolean;
+  loopRecording?: LoopRecordingStatus;
   linkCopied: boolean;
   muted: boolean;
   hudVisible: boolean;
@@ -39,7 +50,10 @@ interface HudChromeProps {
   paused: boolean;
   onClearFocus: () => void;
   onCopyShareLink: () => void;
+  onExportFrame: () => void;
   onCapturePostcard: () => void;
+  onStartLoopRecording?: () => void;
+  onStopLoopRecording?: () => void;
   onToggleFrame: () => void;
   onToggleGalleryMode: () => void;
   onToggleMute: () => void;
@@ -59,6 +73,8 @@ export function HudChrome({
   gamepad,
   cinemaFocus,
   progressiveState,
+  loopExportSupported = false,
+  loopRecording,
   linkCopied,
   muted,
   hudVisible,
@@ -68,7 +84,10 @@ export function HudChrome({
   paused,
   onClearFocus,
   onCopyShareLink,
+  onExportFrame,
   onCapturePostcard,
+  onStartLoopRecording,
+  onStopLoopRecording,
   onToggleFrame,
   onToggleGalleryMode,
   onToggleMute,
@@ -79,7 +98,8 @@ export function HudChrome({
   onReturnToTitle,
 }: HudChromeProps) {
   const isEmbedded = isEmbeddedPreviewContext();
-  const showTopChrome = hudVisible && !paused;
+  const isRecordingLoop = Boolean(loopRecording?.active);
+  const showTopChrome = hudVisible && !paused && !isRecordingLoop;
   const activeVista = activeVistaId ? getVistaById(activeVistaId) : null;
 
   return (
@@ -331,11 +351,11 @@ export function HudChrome({
               <EyeOff className="h-4 w-4" />
             </button>
 
-            {/* Secondary Controls: Auto-fade softly out of the way on stillness */}
+            {/* Secondary Controls: Invisible during resting stillness, waking smoothly on motion/hover */}
             <div
               className={`flex items-center gap-0.5 sm:gap-1 transition-all ${
                 autoQuiet
-                  ? 'opacity-0 sm:opacity-20 pointer-events-none hover:opacity-100 focus-within:opacity-100 hover:pointer-events-auto duration-700 ease-out'
+                  ? 'opacity-0 pointer-events-none hover:opacity-100 focus-within:opacity-100 hover:pointer-events-auto duration-700 ease-out'
                   : 'opacity-100 duration-200 ease-out'
               }`}
             >
@@ -344,14 +364,46 @@ export function HudChrome({
               <button
                 type="button"
                 tabIndex={0}
-                aria-label="Capture postcard (K)"
-                title="Capture postcard (K)"
+                data-testid="hud-export-frame-btn"
+                aria-label="Export lossless PNG frame"
+                title="Export Frame (lossless PNG · 1× / 2×)"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onExportFrame();
+                }}
+                className="flex h-9 w-9 items-center justify-center rounded-sm text-[#dce3ef]/85 hover:text-white hover:bg-white/8 hover:backdrop-blur-md transition-all cursor-pointer hud-text-shadow focus-visible:ring-1 focus-visible:ring-white/40 focus:outline-none"
+                style={{color: accentHex}}
+              >
+                <Download className="h-4 w-4" />
+              </button>
+
+              {loopExportSupported && onStartLoopRecording && (
+                <button
+                  type="button"
+                  tabIndex={0}
+                  data-testid="hud-record-loop-btn"
+                  aria-label="Record seamless WebM loop"
+                  title="Record 8s seamless loop (WebM)"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onStartLoopRecording();
+                  }}
+                  className="flex h-9 w-9 items-center justify-center rounded-sm text-[#dce3ef]/85 hover:text-white hover:bg-white/8 hover:backdrop-blur-md transition-all cursor-pointer hud-text-shadow focus-visible:ring-1 focus-visible:ring-white/40 focus:outline-none"
+                >
+                  <Film className="h-4 w-4" />
+                </button>
+              )}
+
+              <button
+                type="button"
+                tabIndex={0}
+                aria-label="Capture archival postcard (K)"
+                title="Archival Postcard (K)"
                 onClick={(e) => {
                   e.currentTarget.blur();
                   onCapturePostcard();
                 }}
-                className="flex h-9 w-9 items-center justify-center rounded-sm hover:bg-white/8 hover:backdrop-blur-md transition-all cursor-pointer hud-text-shadow focus-visible:ring-1 focus-visible:ring-white/40 focus:outline-none"
-                style={{color: accentHex}}
+                className="flex h-9 w-9 items-center justify-center rounded-sm text-[#dce3ef]/85 hover:text-white hover:bg-white/8 hover:backdrop-blur-md transition-all cursor-pointer hud-text-shadow focus-visible:ring-1 focus-visible:ring-white/40 focus:outline-none"
               >
                 <Camera className="h-4 w-4" />
               </button>
@@ -429,6 +481,67 @@ export function HudChrome({
                 <Pause className="h-4 w-4" />
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Minimal quiet progress ring/bar while recording an autonomous loop */}
+      {isRecordingLoop && loopRecording && (
+        <div
+          data-testid="loop-recording-indicator"
+          className="fixed bottom-5 inset-x-0 mx-auto w-fit z-40 pointer-events-auto"
+        >
+          <div className="flex items-center gap-3 px-4 py-2 rounded-md gallery-glass-bar text-xs font-mono-tabular text-[#eef2f8]">
+            <svg
+              className="h-4 w-4 -rotate-90 shrink-0"
+              viewBox="0 0 20 20"
+              aria-hidden="true"
+            >
+              <circle
+                cx="10"
+                cy="10"
+                r="7.5"
+                fill="none"
+                stroke="rgba(255, 255, 255, 0.16)"
+                strokeWidth="2"
+              />
+              <circle
+                cx="10"
+                cy="10"
+                r="7.5"
+                fill="none"
+                stroke={accentHex}
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeDasharray={2 * Math.PI * 7.5}
+                strokeDashoffset={
+                  2 *
+                  Math.PI *
+                  7.5 *
+                  (1 -
+                    Math.min(
+                      1,
+                      Math.max(0, loopRecording.elapsedSec / Math.max(1, loopRecording.durationSec)),
+                    ))
+                }
+              />
+            </svg>
+            <span className="whitespace-nowrap">
+              Recording loop · {Math.min(Math.ceil(loopRecording.elapsedSec), loopRecording.durationSec)}s / {loopRecording.durationSec}s
+            </span>
+            {onStopLoopRecording && (
+              <button
+                type="button"
+                data-testid="loop-recording-stop-btn"
+                onClick={onStopLoopRecording}
+                aria-label="Stop loop recording (Esc)"
+                title="Stop and save loop (Esc)"
+                className="flex items-center gap-1 pl-2 ml-1 border-l border-white/15 text-[#cbd5e1] hover:text-white cursor-pointer"
+              >
+                <Square className="h-3 w-3" style={{color: accentHex}} aria-hidden="true" />
+                <span>Stop</span>
+              </button>
+            )}
           </div>
         </div>
       )}
