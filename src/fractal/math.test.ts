@@ -3,11 +3,13 @@ import assert from 'node:assert/strict';
 import {
   blendCameraTowards,
   computeOrbitCamera,
+  computeProximityVelocityScale,
   createCameraState,
   dampAngle,
   estimateFractalDistance,
   formatCoord,
   getCameraBasis,
+  smoothSurfaceDistance,
   stepFlightCamera,
 } from './math';
 import {FRACTAL_REALMS, getRealmById} from './realms';
@@ -116,12 +118,77 @@ test('dampAngle wraps cleanly across -PI/PI seam and blendCameraTowards glides s
   assert.ok(blended.pos.z < 5 && blended.pos.z > realm.spawnPos.z);
 });
 
-test('orbit camera revolves smoothly around target at configured radius', () => {
+test('orbit camera breathes contemplatively and revolves smoothly around target', () => {
   const o0 = computeOrbitCamera(0, 3.0, 0.5, {x: 0, y: 0, z: 0});
   const o1 = computeOrbitCamera(5, 3.0, 0.5, {x: 0, y: 0, z: 0});
-  assert.ok(Math.abs(Math.hypot(o0.pos.x, o0.pos.z) - 3.0) < 1e-5);
-  assert.ok(Math.abs(Math.hypot(o1.pos.x, o1.pos.z) - 3.0) < 1e-5);
+  const oRm = computeOrbitCamera(5, 3.0, 0.5, {x: 0, y: 0, z: 0}, true);
+
+  const r0 = Math.hypot(o0.pos.x, o0.pos.z);
+  const r1 = Math.hypot(o1.pos.x, o1.pos.z);
+  // Radius breathes organically within +/- 10% of configured radius
+  assert.ok(r0 > 2.6 && r0 < 3.4, `Expected organic radius around 3.0, got ${r0}`);
+  assert.ok(r1 > 2.6 && r1 < 3.4, `Expected organic radius around 3.0, got ${r1}`);
   assert.notEqual(o0.pos.x.toFixed(3), o1.pos.x.toFixed(3));
+  assert.ok(Number.isFinite(o0.roll) && Number.isFinite(o0.focalDist));
+
+  // Reduced motion softens breathing amplitude and angular change
+  assert.ok(Math.abs(oRm.roll) <= Math.abs(o1.roll) + 1e-4);
+});
+
+test('smoothSurfaceDistance dampens rapid distance spikes and responds smoothly to approach', () => {
+  const initial = 1.5;
+  // A rapid sudden jump from 1.5 to 4.0 (e.g. looking away) is filtered smoothly
+  const spikeDamped = smoothSurfaceDistance(4.0, initial, 0.03, 4.8);
+  assert.ok(spikeDamped < 2.0, `Expected smoothed value, got ${spikeDamped}`);
+
+  // An approach towards 0.2 is smoothed safely
+  const approach = smoothSurfaceDistance(0.2, initial, 0.03, 4.8);
+  assert.ok(approach < initial && approach > 0.2);
+});
+
+test('computeProximityVelocityScale binds movement speed to surface proximity', () => {
+  const closeScale = computeProximityVelocityScale(0.12);
+  const midScale = computeProximityVelocityScale(0.85);
+  const farScale = computeProximityVelocityScale(3.5);
+
+  assert.ok(closeScale < 0.35, `Close proximity should slow down, got ${closeScale}`);
+  assert.ok(midScale > closeScale, `Mid-range should be faster than close up, got ${midScale}`);
+  assert.ok(farScale > 1.15, `Far vista should open into landscape speed, got ${farScale}`);
+});
+
+test('soft distance cushion prevents camera from penetrating fractal surface on forward dolly', () => {
+  const realm = getRealmById('mandelbulb');
+  // Position camera relatively close to the fractal wall
+  let cam = createCameraState({x: 0, y: 0, z: 1.45}, 0, 0);
+  let smoothed = 0.25;
+
+  // Apply repeated aggressive forward dolly impulses into the surface
+  for (let i = 0; i < 40; i++) {
+    const step = stepFlightCamera(
+      cam,
+      {
+        forward: 1,
+        right: 0,
+        up: 0,
+        yawRate: 0,
+        pitchRate: 0,
+        pointerYaw: 0,
+        pointerPitch: 0,
+        dollyImpulse: 2.5,
+        boost: 1,
+        smoothness: 0.5,
+      },
+      realm.id,
+      realm.defaults,
+      0.03,
+      smoothed,
+    );
+    cam = step.camera;
+    smoothed = step.smoothedDistance;
+  }
+
+  // Camera must maintain safe clearance above minimum wall distance (never punch through)
+  assert.ok(smoothed >= 0.08, `Expected safe clearance above wall, got ${smoothed}`);
 });
 
 test('formatCoord produces signed 2-decimal coordinates without -0.00', () => {

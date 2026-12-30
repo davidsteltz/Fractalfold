@@ -168,8 +168,8 @@ export function ControlDock({
   const chromeOpacityClass = galleryMode
     ? 'opacity-0 pointer-events-none'
     : collapsed && autoQuiet
-      ? 'opacity-55 hover:opacity-100 focus-within:opacity-100'
-      : 'opacity-100';
+      ? 'opacity-30 hover:opacity-100 focus-within:opacity-100 transition-opacity duration-700 ease-out'
+      : 'opacity-100 transition-opacity duration-200 ease-out';
 
   return (
     <>
@@ -177,18 +177,18 @@ export function ControlDock({
       {!galleryMode && collapsed && (
         <div
           aria-hidden="true"
-          className={`fixed inset-x-0 bottom-0 z-15 h-28 pointer-events-none transition-opacity duration-500 ${
-            autoQuiet ? 'opacity-35' : 'opacity-100'
+          className={`fixed inset-x-0 bottom-0 z-15 h-24 sm:h-28 pointer-events-none transition-opacity duration-700 ease-out ${
+            autoQuiet ? 'opacity-25' : 'opacity-85'
           }`}
           style={{
             background:
-              'linear-gradient(0deg, rgba(7, 9, 14, 0.68) 0%, rgba(7, 9, 14, 0.28) 52%, transparent 100%)',
-            backdropFilter: 'blur(7px)',
-            WebkitBackdropFilter: 'blur(7px)',
+              'linear-gradient(0deg, rgba(6, 8, 13, 0.62) 0%, rgba(6, 8, 13, 0.22) 52%, transparent 100%)',
+            backdropFilter: 'blur(8px)',
+            WebkitBackdropFilter: 'blur(8px)',
             maskImage:
-              'linear-gradient(0deg, black 0%, rgba(0, 0, 0, 0.65) 48%, transparent 100%)',
+              'linear-gradient(0deg, black 0%, rgba(0, 0, 0, 0.55) 48%, transparent 100%)',
             WebkitMaskImage:
-              'linear-gradient(0deg, black 0%, rgba(0, 0, 0, 0.65) 48%, transparent 100%)',
+              'linear-gradient(0deg, black 0%, rgba(0, 0, 0, 0.55) 48%, transparent 100%)',
           }}
         />
       )}
@@ -216,15 +216,20 @@ export function ControlDock({
               <div className="drawer-rise">
               {/* Quiet Drawer Sub-Header */}
               <div className="flex items-center justify-between gap-4 border-b border-white/10 pb-3">
-                <span className="font-editorial italic text-[19px] text-[#f4f6fa] leading-none shrink-0">
-                  {activeTab === 'realms'
-                    ? 'Exhibition Plates'
-                    : activeTab === 'shape'
-                      ? 'Geometry & Motion'
-                      : activeTab === 'environment'
-                        ? 'Light, Mineral & Lens'
-                        : 'Flight & Viewfinder'}
-                </span>
+                <div className="flex items-baseline gap-2 shrink-0 min-w-0">
+                  <span className="font-editorial italic text-[19px] text-[#f4f6fa] leading-none">
+                    {activeTab === 'realms'
+                      ? 'Exhibition Plates'
+                      : activeTab === 'shape'
+                        ? 'Geometry & Motion'
+                        : activeTab === 'environment'
+                          ? 'Light, Mineral & Lens'
+                          : 'Flight & Viewfinder'}
+                  </span>
+                  <span className="hidden sm:inline text-[10.5px] font-mono-tabular text-[#7a869b] tracking-[0.05em] uppercase">
+                    · An Artisan&apos;s Orrery
+                  </span>
+                </div>
 
                 <div className="flex items-center gap-3 min-w-0">
                   <span className="hidden md:inline text-[11px] font-mono-tabular text-[#8995ab] truncate">
@@ -310,8 +315,9 @@ export function ControlDock({
                             type="button"
                             onClick={() => onSelectVista(vista)}
                             aria-pressed={active}
-                            className={`relative py-1 text-xs transition-colors duration-150 whitespace-nowrap cursor-pointer ${
-                              active ? 'text-[#f4f6fa] font-medium' : 'text-[#aeb8ca] hover:text-white'
+                            title={`${vista.name}: ${vista.subtitle}`}
+                            className={`relative py-1 text-xs transition-colors duration-150 whitespace-nowrap cursor-pointer rounded-2xs px-1.5 focus-visible:ring-1 focus-visible:ring-white/40 focus:outline-none ${
+                              active ? 'text-[#f4f6fa] font-medium bg-white/8' : 'text-[#aeb8ca] hover:text-white'
                             }`}
                           >
                             <span>{vista.name}</span>
@@ -1088,10 +1094,10 @@ export function ControlDock({
                   {/* Subtle Keyboard & Gamepad Reference Strip */}
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-1.5 border-t border-white/8 pt-3 text-[11px] font-mono-tabular text-[#8e9ab0]">
                     <div className="truncate">
-                      <span style={{color: accentHex}}>1–4 / O</span> Plate &amp; Motion
+                      <span style={{color: accentHex}}>1–4 / V</span> Plate &amp; Vista
                     </div>
                     <div className="truncate">
-                      <span style={{color: accentHex}}>G / F</span> Gallery &amp; Frame
+                      <span style={{color: accentHex}}>O / G</span> Motion &amp; Gallery
                     </div>
                     <div className="truncate">
                       <span style={{color: accentHex}}>K / L</span> Postcard &amp; Link

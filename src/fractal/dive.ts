@@ -81,6 +81,33 @@ export const INACTIVE_DIVE_STATE: DiveFrameState = {
 };
 
 /**
+ * Modulates the dive cycle phase with a C1-continuous monotonic warp function
+ * calibrated to linger subtly over dramatic arches & filigree while preserving
+ * exact C0/C1 loop closure across cycle boundaries (W(0) = 0, W(1) = 1, W'(p) > 0).
+ */
+export function modulateContemplativeDivePhase(rawPhase: number, realmId: RealmId): number {
+  const p = clamp(rawPhase, 0, 1);
+  const twoPi = Math.PI * 2;
+  let a1 = -0.16;
+  let a2 = 0.05;
+  if (realmId === 'menger') {
+    // Linger longer inside the colossal archway before swooping through
+    a1 = -0.22;
+    a2 = 0.07;
+  } else if (realmId === 'mandelbulb') {
+    // Linger over unfolding embryonic micro-traps
+    a1 = -0.19;
+    a2 = 0.06;
+  } else if (realmId === 'kleinian') {
+    a1 = -0.18;
+    a2 = 0.06;
+  }
+  const warped =
+    p + (a1 / twoPi) * Math.sin(twoPi * p) + (a2 / (4 * Math.PI)) * Math.sin(4 * Math.PI * p);
+  return clamp(warped, 0, 1);
+}
+
+/**
  * Computes deterministic, C0/C1 loop-continuous Infinite Dive choreography and
  * scale/generation shader parameters for every fractal realm.
  *
@@ -97,24 +124,32 @@ export function computeInfiniteDiveState(
   diveSeconds: number,
   params: FractalParams,
   mix = 1,
+  reducedMotion = false,
 ): DiveFrameState {
   const clampedMix = clamp(mix, 0, 1);
   const speedMul = clamp(params.speed, 0.35, 2.5);
   const duration = getDiveDurationSeconds(realmId);
   const rawCycles = (Math.max(0, diveSeconds) * speedMul) / duration;
-  const phase = rawCycles - Math.floor(rawCycles);
+  const rawPhase = rawCycles - Math.floor(rawCycles);
+  const phase = modulateContemplativeDivePhase(rawPhase, realmId);
   const theta = phase * TWO_PI;
+  const rmScale = reducedMotion ? 0.35 : 1.0;
 
   switch (realmId) {
     case 'menger': {
+      const swayX = (0.038 * Math.sin(theta) + 0.012 * Math.sin(2 * theta)) * rmScale;
+      const swayY =
+        (0.026 * (Math.cos(theta) - 1.0) * 0.5 + 0.014 * Math.sin(2 * theta)) * rmScale;
       const pos: Vec3 = {
-        x: 0.048 + 0.036 * Math.sin(theta),
-        y: 0.032 + 0.028 * Math.cos(theta),
+        x: 0.048 + swayX,
+        y: 0.032 + swayY,
         z: 1.38,
       };
-      const yaw = 0.075 * Math.sin(theta);
-      const pitch = -0.035 + 0.028 * Math.cos(theta);
-      const roll = 0.068 * Math.sin(theta);
+      const yaw = (0.072 * Math.sin(theta) + 0.024 * Math.sin(2 * theta)) * rmScale;
+      const pitch =
+        -0.035 +
+        (0.026 * (Math.cos(theta) - 1.0) * 0.5 + 0.015 * Math.sin(theta)) * rmScale;
+      const roll = (0.065 * Math.sin(theta) - 0.022 * Math.sin(2 * theta)) * rmScale;
       return {
         active: clampedMix > 0.001,
         mix: clampedMix,
@@ -131,14 +166,16 @@ export function computeInfiniteDiveState(
     }
 
     case 'apollonian': {
+      const swayX = (0.048 * Math.sin(theta) + 0.016 * Math.sin(2 * theta)) * rmScale;
+      const swayY = (0.038 * (Math.cos(theta) - 1.0) * 0.5 + 0.012 * Math.sin(theta)) * rmScale;
       const pos: Vec3 = {
-        x: 0.72 + 0.05 * Math.sin(theta),
-        y: 0.72 + 0.042 * Math.cos(theta),
+        x: 0.72 + swayX,
+        y: 0.72 + swayY,
         z: 2.0,
       };
-      const yaw = 0.1 * Math.sin(theta);
-      const pitch = -0.045 + 0.036 * Math.cos(theta);
-      const roll = 0.075 * Math.sin(theta);
+      const yaw = (0.092 * Math.sin(theta) + 0.028 * Math.sin(2 * theta)) * rmScale;
+      const pitch = -0.045 + (0.034 * (Math.cos(theta) - 1.0) * 0.5) * rmScale;
+      const roll = (0.072 * Math.sin(theta) - 0.024 * Math.sin(2 * theta)) * rmScale;
       return {
         active: clampedMix > 0.001,
         mix: clampedMix,
@@ -166,16 +203,16 @@ export function computeInfiniteDiveState(
       const baseAngles = lookAtAngles(basePos, anchor);
       const basis = getCameraBasis(baseAngles.yaw, baseAngles.pitch, 0);
 
-      // Periodic figure-8 micro-drift strictly returning to zero at phase = 0 & 1
-      const swayR = 0.08 * Math.sin(theta);
-      const swayU = 0.05 * Math.sin(theta * 2);
+      // Periodic asymmetric multi-harmonic drift strictly returning to zero at phase = 0 & 1
+      const swayR = (0.082 * Math.sin(theta) + 0.026 * Math.sin(2 * theta)) * rmScale;
+      const swayU = (0.048 * Math.sin(2 * theta) - 0.018 * (Math.cos(theta) - 1.0)) * rmScale;
       const pos: Vec3 = {
         x: basePos.x + basis.right.x * swayR + basis.up.x * swayU,
         y: basePos.y + basis.right.y * swayR + basis.up.y * swayU,
         z: basePos.z + basis.right.z * swayR + basis.up.z * swayU,
       };
       const angles = lookAtAngles(pos, anchor);
-      const roll = 0.085 * Math.sin(theta);
+      const roll = (0.078 * Math.sin(theta) - 0.025 * Math.sin(2 * theta)) * rmScale;
 
       const startScale = 0.86;
       const zoomSpan = 16.0; // Exact 2^4 for seamless multi-octave mineral texture wrap
@@ -217,15 +254,15 @@ export function computeInfiniteDiveState(
       const baseAngles = lookAtAngles(basePos, anchor);
       const basis = getCameraBasis(baseAngles.yaw, baseAngles.pitch, 0);
 
-      const swayR = 0.11 * Math.sin(theta);
-      const swayU = 0.06 * Math.cos(theta) - 0.06;
+      const swayR = (0.105 * Math.sin(theta) + 0.032 * Math.sin(2 * theta)) * rmScale;
+      const swayU = (0.056 * (Math.cos(theta) - 1.0) * 0.5 + 0.022 * Math.sin(2 * theta)) * rmScale;
       const pos: Vec3 = {
         x: basePos.x + basis.right.x * swayR + basis.up.x * swayU,
         y: basePos.y + basis.right.y * swayR + basis.up.y * swayU,
         z: basePos.z + basis.right.z * swayR + basis.up.z * swayU,
       };
       const angles = lookAtAngles(pos, anchor);
-      const roll = 0.072 * Math.sin(theta);
+      const roll = (0.068 * Math.sin(theta) - 0.022 * Math.sin(2 * theta)) * rmScale;
 
       const startScale = 1.0;
       const zoomSpan = 16.0;

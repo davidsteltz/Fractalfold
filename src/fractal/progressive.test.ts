@@ -2,9 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   computeAutoDof,
+  computeProgressiveQualityBoost,
   getApertureOffset,
   getSubpixelJitter,
   halton,
+  resolveMaxProgressiveSamples,
   stepProgressiveSample,
 } from './progressive';
 
@@ -66,3 +68,37 @@ test('stepProgressiveSample resets on scene change, accumulates when still, and 
   assert.equal(idle.shouldRender, false);
   assert.equal(idle.converged, true);
 });
+
+test('stepProgressiveSample honors ~150 ms settle delay before multi-sample accumulation', () => {
+  // During settle delay (< 0.15s), after sample 0 has completed, wait without accumulating
+  const waiting = stepProgressiveSample(1, 16, false, false, 0.08);
+  assert.equal(waiting.shouldRender, false);
+  assert.equal(waiting.converged, false);
+
+  // Once settled (>= 0.15s), resume accumulation on sample 1
+  const settled = stepProgressiveSample(1, 16, false, false, 0.16);
+  assert.equal(settled.shouldRender, true);
+  assert.equal(settled.sampleIndex, 1);
+  assert.equal(settled.blendWeight, 0.5);
+});
+
+test('resolveMaxProgressiveSamples caps safely by GPU capability tier', () => {
+  assert.equal(resolveMaxProgressiveSamples(true, false, false), 16, 'Software WebGL caps at 16');
+  assert.equal(resolveMaxProgressiveSamples(false, true, false), 32, 'HDR fallback caps at 32');
+  assert.equal(resolveMaxProgressiveSamples(false, false, true), 32, 'Touch/mobile caps at 32');
+  assert.equal(resolveMaxProgressiveSamples(false, false, false, false), 48, 'Hardware standard caps at 48');
+  assert.equal(resolveMaxProgressiveSamples(false, false, false, true), 64, 'Cinema focus locked caps at 64');
+  assert.equal(resolveMaxProgressiveSamples(false, false, false, false, true), 12, 'Embedded standard caps gently at 12');
+  assert.equal(resolveMaxProgressiveSamples(false, false, false, true, true), 16, 'Embedded locked focus caps gently at 16');
+
+  const q0 = computeProgressiveQualityBoost(0, false);
+  assert.equal(q0.stepBoost, 0);
+  assert.equal(q0.aoTaps, 4);
+  assert.equal(q0.shadowSteps, 16);
+
+  const q10 = computeProgressiveQualityBoost(10, false);
+  assert.ok(q10.stepBoost >= 15);
+  assert.equal(q10.aoTaps, 6);
+  assert.equal(q10.shadowSteps, 24);
+});
+

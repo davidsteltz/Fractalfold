@@ -29,12 +29,12 @@ export interface FlightInput {
   smoothness?: number;
 }
 
-export function createCameraState(pos: Vec3, yaw: number, pitch: number): CameraState {
+export function createCameraState(pos: Vec3, yaw: number, pitch: number, roll = 0): CameraState {
   return {
     pos: {...pos},
     yaw,
     pitch,
-    roll: 0,
+    roll,
     vel: {x: 0, y: 0, z: 0},
     yawVel: 0,
     pitchVel: 0,
@@ -264,13 +264,55 @@ export function blendCameraTowards(
   };
 }
 
+/**
+ * Smooths surface distance measurements with an asymmetric low-pass filter
+ * so rapid camera rotations never cause jarring velocity or DOF pops.
+ */
+export function smoothSurfaceDistance(
+  currentDist: number,
+  prevSmoothedDist: number | undefined,
+  dt: number,
+  lambda = 4.8,
+): number {
+  if (prevSmoothedDist === undefined || !Number.isFinite(prevSmoothedDist)) {
+    return currentDist;
+  }
+  // Asymmetric damping: faster response when approaching danger, gentle release when pulling away
+  const effectiveLambda = currentDist < prevSmoothedDist ? lambda * 1.35 : lambda * 0.85;
+  return damp(prevSmoothedDist, currentDist, effectiveLambda, dt);
+}
+
+/**
+ * Scale-Coupled Proximity Law:
+ * Moving near a ridge naturally slows down (revealing crisper micro-facets),
+ * while pulling back opens smoothly into monumental landscape velocity.
+ */
+export function computeProximityVelocityScale(smoothedDist: number): number {
+  const clamped = clamp(smoothedDist, 0.05, 5.0);
+  const closeT = clamp((clamped - 0.08) / (0.85 - 0.08), 0, 1);
+  const closeCurve = closeT * closeT * (3 - 2 * closeT);
+  const farT = clamp((clamped - 0.85) / (2.6 - 0.85), 0, 1);
+  const farCurve = farT * farT * (3 - 2 * farT);
+  return clamp(0.18 + 0.72 * closeCurve + 0.45 * farCurve, 0.16, 1.42);
+}
+
+export function checkPrefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+  try {
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  } catch {
+    return false;
+  }
+}
+
 export function stepFlightCamera(
   cam: CameraState,
   input: FlightInput,
   realmId: RealmId,
   params: FractalParams,
   rawDt: number,
-): {camera: CameraState; surfaceDistance: number} {
+  prevSmoothedDist?: number,
+): {camera: CameraState; surfaceDistance: number; smoothedDistance: number} {
   const dt = Math.min(Math.max(rawDt, 0), 0.05);
   const smoothness = clamp(input.smoothness ?? 0.65, 0, 1);
 
@@ -297,10 +339,28 @@ export function stepFlightCamera(
   const boostLevel = damp(cam.boostLevel, targetBoost, 7.0, dt);
 
   const {forward, right} = getCameraBasis(yaw, pitch, 0);
-  const currentDist = Math.max(0.05, estimateFractalDistance(cam.pos, realmId, params));
-  // Speed automatically scales down near intricate fractal surfaces for surgical close-up exploration
-  const proximityFactor = clamp(Math.pow(currentDist, 0.85) * 1.45, 0.15, 1.38);
-  const moveSpeed = params.speed * proximityFactor * (1.0 + boostLevel * 1.25);
+  const currentDist = Math.max(0.01, estimateFractalDistance(cam.pos, realmId, params));
+  const smoothedDist = smoothSurfaceDistance(currentDist, prevSmoothedDist, dt);
+
+  // Scale-Coupled Proximity Law: speed smoothly bound to smoothed proximity
+  const proximityScale = computeProximityVelocityScale(smoothedDist);
+  const moveSpeed = params.speed * proximityScale * (1.0 + boostLevel * 1.25);
+
+  // Soft distance cushion parameters
+  const CUSHION_DISTANCE = 0.32;
+  const MIN_CLEARANCE = 0.095;
+  const cushionT = clamp(
+    (currentDist - MIN_CLEARANCE) / (CUSHION_DISTANCE - MIN_CLEARANCE),
+    0,
+    1,
+  );
+  const cushionFactor = cushionT * cushionT * (3 - 2 * cushionT);
+
+  // Cushion dolly impulse when pointing toward fractal wall to prevent punch-through
+  const effectiveDolly =
+    input.dollyImpulse > 0
+      ? input.dollyImpulse * (0.12 + 0.88 * cushionFactor)
+      : input.dollyImpulse;
 
   // Normalize combined input vector when magnitude exceeds 1 so diagonals never fly faster than cardinals
   let inFwd = input.forward;
@@ -320,8 +380,8 @@ export function stepFlightCamera(
   const isAccelerating = inMag > 0.02;
   const velLambda = isAccelerating ? accelLambda : decelLambda;
 
-  // Apply smooth dolly impulse (e.g., mouse wheel / trackpad scroll) along camera forward vector
-  const dollySpeed = input.dollyImpulse * moveSpeed;
+  // Apply cushioned dolly impulse along forward axis
+  const dollySpeed = effectiveDolly * moveSpeed;
   const vel: Vec3 = {
     x: damp(cam.vel.x, targetVx, velLambda, dt) + forward.x * dollySpeed,
     y: damp(cam.vel.y, targetVy, velLambda, dt) + forward.y * dollySpeed,
@@ -350,11 +410,10 @@ export function stepFlightCamera(
     }
   }
 
-  // Silky surface sliding: deflect inward velocity tangent to the fractal surface instead of chattering
+  // Soft distance cushion & silky tangent sliding near fractal surface
   let nextDist = estimateFractalDistance(nextPos, realmId, params);
-  const minClearance = 0.095;
-  if (nextDist < minClearance) {
-    const eps = 0.014;
+  if (nextDist < CUSHION_DISTANCE) {
+    const eps = 0.012;
     const gx =
       estimateFractalDistance({x: nextPos.x + eps, y: nextPos.y, z: nextPos.z}, realmId, params) -
       estimateFractalDistance({x: nextPos.x - eps, y: nextPos.y, z: nextPos.z}, realmId, params);
@@ -369,20 +428,37 @@ export function stepFlightCamera(
       const nx = gx / glen;
       const ny = gy / glen;
       const nz = gz / glen;
-      const push = minClearance - nextDist + 0.008;
-      nextPos = {
-        x: nextPos.x + nx * push,
-        y: nextPos.y + ny * push,
-        z: nextPos.z + nz * push,
-      };
-      // Remove only the inward velocity component so flight slides smoothly along the fractal wall
+
+      // Inward velocity component heading into the fractal wall
       const vn = vel.x * nx + vel.y * ny + vel.z * nz;
       if (vn < 0) {
-        vel.x -= nx * vn;
-        vel.y -= ny * vn;
-        vel.z -= nz * vn;
+        // Attenuate inward velocity progressively as the surface is approached
+        const nextCushionT = clamp(
+          (nextDist - MIN_CLEARANCE) / (CUSHION_DISTANCE - MIN_CLEARANCE),
+          0,
+          1,
+        );
+        const dampFactor = 1.0 - nextCushionT * nextCushionT;
+        vel.x -= nx * vn * dampFactor;
+        vel.y -= ny * vn * dampFactor;
+        vel.z -= nz * vn * dampFactor;
       }
-      nextDist = estimateFractalDistance(nextPos, realmId, params);
+
+      // Hard safety cushion at minClearance ensures camera never penetrates solid geometry
+      if (nextDist < MIN_CLEARANCE) {
+        const push = MIN_CLEARANCE - nextDist + 0.008;
+        nextPos = {
+          x: nextPos.x + nx * push,
+          y: nextPos.y + ny * push,
+          z: nextPos.z + nz * push,
+        };
+        if (vn < 0) {
+          vel.x -= nx * vn;
+          vel.y -= ny * vn;
+          vel.z -= nz * vn;
+        }
+        nextDist = estimateFractalDistance(nextPos, realmId, params);
+      }
     } else {
       nextPos = {...cam.pos};
       vel.x *= 0.5;
@@ -391,6 +467,8 @@ export function stepFlightCamera(
       nextDist = currentDist;
     }
   }
+
+  const finalSmoothedDist = smoothSurfaceDistance(Math.max(0, nextDist), smoothedDist, dt);
 
   return {
     camera: {
@@ -404,29 +482,55 @@ export function stepFlightCamera(
       boostLevel,
     },
     surfaceDistance: Math.max(0, nextDist),
+    smoothedDistance: finalSmoothedDist,
   };
 }
 
+/**
+ * Computes contemplative, non-repeating Orbit trajectory blending multiple
+ * incommensurate low frequencies with asymmetric altitude breathing and focal sway.
+ */
 export function computeOrbitCamera(
   timeSeconds: number,
   radius: number,
   height: number,
   target: Vec3,
-): {pos: Vec3; yaw: number; pitch: number} {
-  const angle = timeSeconds * 0.16;
-  const bob = Math.sin(timeSeconds * 0.35) * 0.14;
+  reducedMotion = false,
+): {pos: Vec3; yaw: number; pitch: number; roll: number; focalDist: number} {
+  const rmScale = reducedMotion ? 0.35 : 1.0;
+  const t = Math.max(0, timeSeconds);
+  const baseAngularSpeed = reducedMotion ? 0.065 : 0.098;
+  // Strictly monotonic angular progression with slow asymmetric breathing
+  const angle =
+    t * baseAngularSpeed -
+    (0.24 * Math.cos(t * 0.062) - 0.11 * Math.sin(t * 0.039)) * rmScale;
+
+  // Altitude breathing: slow asymmetric undulating harmonic envelope
+  const altBreathing =
+    (0.22 * Math.sin(t * 0.054 + 0.7) + 0.11 * Math.cos(t * 0.091)) * rmScale;
+  const currentHeight = height + altBreathing;
+
+  // Lateral arc / radius sway: gentle organic expansion and contraction
+  const radSway = 1.0 + (0.078 * Math.sin(t * 0.047) - 0.038 * Math.cos(t * 0.079)) * rmScale;
+  const currentRadius = radius * radSway;
+
   const pos: Vec3 = {
-    x: target.x + Math.sin(angle) * radius,
-    y: target.y + height + bob,
-    z: target.z + Math.cos(angle) * radius,
+    x: target.x + Math.sin(angle) * currentRadius,
+    y: target.y + currentHeight,
+    z: target.z + Math.cos(angle) * currentRadius,
   };
+
   const dx = target.x - pos.x;
   const dy = target.y - pos.y;
   const dz = target.z - pos.z;
   const horiz = Math.hypot(dx, dz);
   const yaw = Math.atan2(dx, -dz);
   const pitch = Math.atan2(dy, Math.max(horiz, 1e-5));
-  return {pos, yaw, pitch};
+  const roll = (0.034 * Math.sin(t * 0.054) - 0.016 * Math.cos(t * 0.039)) * rmScale;
+  const trueDist = Math.hypot(dx, dy, dz);
+  const focalDist = trueDist * (1.0 + 0.045 * Math.sin(t * 0.047) * rmScale);
+
+  return {pos, yaw, pitch, roll, focalDist};
 }
 
 export function formatCoord(value: number): string {

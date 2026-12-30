@@ -245,7 +245,7 @@ export function renderPostcardCanvas(
     }
     ctx.fillStyle = '#8490a6';
     ctx.font = `400 ${metaSize}px "JetBrains Mono", ui-monospace, monospace`;
-    ctx.fillText('fractalfold.art', brandX, footerCenterY + Math.round(22 * scaleFactor));
+    ctx.fillText('fractalfold.art · an artisan\'s orrery', brandX, footerCenterY + Math.round(22 * scaleFactor));
   }
 
   // Right-aligned Realm & 3D Coordinate Stamp

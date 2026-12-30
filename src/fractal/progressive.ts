@@ -110,16 +110,69 @@ export function computeAutoDof(
   return {focusDist, aperture};
 }
 
+export const SETTLE_DELAY_SECONDS = 0.15;
+
+/**
+ * Resolves safe progressive sample caps depending on GPU tier and embedded preview mode:
+ * - Embedded preview iframe: 12-16 samples (avoids watchdog GPU hang timeouts while sharing memory)
+ * - Software WebGL (SwiftShader / CPU): 16 samples
+ * - Mobile / WebGL1 fallback / non-float HDR target: 32 samples
+ * - Desktop hardware WebGL2 (half-float linear HDR in standalone tab): 48-64 samples
+ */
+export function resolveMaxProgressiveSamples(
+  isSoftwareGl: boolean,
+  useHdrFallback: boolean,
+  isCoarseTouch: boolean,
+  hasLockedFocus = false,
+  isEmbedded = false,
+): number {
+  if (isSoftwareGl) return isEmbedded ? 8 : 16;
+  if (isEmbedded) return hasLockedFocus ? 16 : 12;
+  if (useHdrFallback || isCoarseTouch) return 32;
+  return hasLockedFocus ? 64 : 48;
+}
+
+/**
+ * Gradually steps up raymarch step count, ambient occlusion taps, and shadow refinement
+ * over successive frames during stillness.
+ */
+export function computeProgressiveQualityBoost(
+  sampleIndex: number,
+  isSoftwareGl: boolean,
+): {
+  stepBoost: number;
+  aoTaps: number;
+  shadowSteps: number;
+} {
+  if (sampleIndex <= 0) {
+    return {
+      stepBoost: 0,
+      aoTaps: 4,
+      shadowSteps: 16,
+    };
+  }
+  const maxBoost = isSoftwareGl ? 16 : 48;
+  const stepBoost = Math.min(maxBoost, Math.floor(sampleIndex * 1.5));
+  return {
+    stepBoost,
+    aoTaps: 6,
+    shadowSteps: 24,
+  };
+}
+
 /**
  * Advances progressive still-frame accumulation:
  * - Resets to sample 0 whenever camera, parameters, or viewport change
- * - Accumulates samples 1..(maxSamples-1) when stationary, then idles at 0% GPU
+ * - Waits for ~150 ms settle delay before accumulating samples 1..(maxSamples-1)
+ * - Gradually steps up raymarch precision and ambient occlusion
+ * - Halts cleanly at maxSamples, idling GPU at 0% power
  */
 export function stepProgressiveSample(
   completedSamples: number,
   maxSamples: number,
   sceneChanged: boolean,
   isMoving: boolean,
+  settleElapsed = 0.2, // Default past settle delay for backwards compatibility with tests
 ): ProgressiveStepResult {
   const safeMax = Math.max(1, Math.floor(maxSamples));
 
@@ -136,6 +189,16 @@ export function stepProgressiveSample(
     return {
       sampleIndex: 0,
       blendWeight: 1.0,
+      shouldRender: false,
+      converged: false,
+    };
+  }
+
+  // During settle delay (~150 ms): wait before starting multi-sample temporal accumulation
+  if (completedSamples > 0 && settleElapsed < SETTLE_DELAY_SECONDS) {
+    return {
+      sampleIndex: completedSamples - 1,
+      blendWeight: 0,
       shouldRender: false,
       converged: false,
     };
@@ -158,3 +221,4 @@ export function stepProgressiveSample(
     converged: nextIndex + 1 >= safeMax,
   };
 }
+

@@ -341,14 +341,18 @@ void main() {
 
   if (hit) {
     vec3 n = calcNormal(hitPos, power);
-    vec3 lightDir = normalize(vec3(0.6, 0.8, -0.5));
-    float diff = max(0.0, dot(n, lightDir));
-    float rim = pow(1.0 - max(0.0, dot(-rd, n)), 3.0);
-    float ao = clamp(pow(trap, 0.25) * 1.2, 0.0, 1.0);
+    vec3 keyDir = normalize(vec3(0.55, 0.82, -0.48));
+    vec3 fillDir = normalize(vec3(-0.65, -0.25, 0.65));
+    float keyDiff = max(0.0, dot(n, keyDir));
+    float fillDiff = max(0.0, dot(n, fillDir)) * 0.28;
+    float rim = pow(1.0 - max(0.0, dot(-rd, n)), 3.2);
+    float spec = pow(max(0.0, dot(reflect(-keyDir, n), -rd)), 16.0) * 0.42;
+    float ao = clamp(pow(trap, 0.25) * 1.25, 0.05, 1.0);
 
-    col = mix(uColorGround, uColorMid, diff * ao);
-    col += uColorHighlight * (rim * (0.8 + 0.6 * uHigh));
-    col += uColorAccent * (pow(rim, 2.0) * (0.4 + 0.8 * uBeat));
+    // Harmonized mineral shading: deep charcoal ground, slate midtones, luminous rim
+    col = mix(uColorGround, uColorMid, (keyDiff + fillDiff) * ao);
+    col += uColorHighlight * (rim * (0.75 + 0.55 * uHigh) + spec);
+    col += uColorAccent * (pow(rim, 2.2) * (0.35 + 0.75 * uBeat));
   } else {
     // Background glow from close rays
     float glow = exp(-minD * 12.0) * (0.2 + 0.4 * uEnergy);
@@ -435,15 +439,18 @@ void main() {
 
   if (hit) {
     vec3 n = calcMengerNormal(hitPos, dilation);
-    vec3 lightDir = normalize(vec3(0.4, 0.9, -0.3));
-    float diff = max(0.0, dot(n, lightDir));
+    vec3 keyDir = normalize(vec3(0.45, 0.88, -0.35));
+    vec3 fillDir = normalize(vec3(-0.6, -0.2, 0.7));
+    float keyDiff = max(0.0, dot(n, keyDir));
+    float fillDiff = max(0.0, dot(n, fillDir)) * 0.25;
     float rim = pow(1.0 - max(0.0, dot(-rd, n)), 3.0);
+    float spec = pow(max(0.0, dot(reflect(-keyDir, n), -rd)), 14.0) * 0.35;
 
     // Layered architectural fog falloff
-    float fog = exp(-t * 0.22);
-    vec3 surface = mix(uColorGround, uColorMid, diff);
-    surface += uColorHighlight * (rim * (0.6 + 0.6 * uHigh));
-    surface += uColorAccent * (pow(rim, 3.0) * uBeat * 0.8);
+    float fog = exp(-t * 0.20);
+    vec3 surface = mix(uColorGround, uColorMid, keyDiff + fillDiff);
+    surface += uColorHighlight * (rim * (0.65 + 0.55 * uHigh) + spec);
+    surface += uColorAccent * (pow(rim, 2.8) * (uBeat * 0.75));
 
     col = mix(uColorGround, surface, fog);
   }

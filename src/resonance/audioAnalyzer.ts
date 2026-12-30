@@ -58,18 +58,25 @@ export function dampBand(current: number, target: number, attackRate: number, re
 
 // Procedural multi-frequency LFO generator for Silent Drift fallback
 export function computeSilentDriftBands(timeSec: number, reducedMotion = false): AudioBands {
-  const motionFactor = reducedMotion ? 0.45 : 1.0;
-  // Multi-frequency harmonic superposition for organic breathing
-  const lfo1 = 0.5 + 0.5 * Math.sin(timeSec * 0.72);
-  const lfo2 = 0.5 + 0.5 * Math.sin(timeSec * 1.34 + 1.2);
-  const lfo3 = 0.5 + 0.5 * Math.sin(timeSec * 2.18 + 2.5);
-  const lfoBeat = Math.pow(Math.max(0, Math.sin(timeSec * 1.8)), 8.0);
+  const motionFactor = reducedMotion ? 0.42 : 1.0;
+  const speed = 0.68;
+  const t = timeSec * speed;
 
-  const bass = (0.28 + 0.42 * (lfo1 * 0.7 + lfo2 * 0.3)) * motionFactor;
-  const mid = (0.22 + 0.38 * (lfo2 * 0.6 + lfo3 * 0.4)) * motionFactor;
-  const high = (0.18 + 0.32 * (lfo3 * 0.7 + lfo1 * 0.3)) * motionFactor;
-  const energy = (bass * 0.45 + mid * 0.35 + high * 0.2);
-  const beat = lfoBeat * (reducedMotion ? 0.3 : 0.85);
+  // Multi-frequency asymmetric superposition for organic contemplative motion
+  const lfo1 = 0.5 + 0.5 * Math.sin(t * 0.62 + 0.3);
+  const lfo2 = 0.5 + 0.5 * Math.sin(t * 1.15 + 1.4);
+  const lfo3 = 0.5 + 0.5 * Math.sin(t * 1.88 + 2.7);
+  const lfoBeat = Math.pow(Math.max(0, Math.sin(t * 0.92)), 6.0);
+
+  const baseBass = 0.24 + 0.42 * (lfo1 * 0.65 + lfo2 * 0.35);
+  const baseMid = 0.20 + 0.38 * (lfo2 * 0.60 + lfo3 * 0.40);
+  const baseHigh = 0.16 + 0.32 * (lfo3 * 0.65 + lfo1 * 0.35);
+
+  const bass = baseBass * motionFactor;
+  const mid = baseMid * motionFactor;
+  const high = baseHigh * motionFactor;
+  const energy = bass * 0.45 + mid * 0.35 + high * 0.20;
+  const beat = lfoBeat * (reducedMotion ? 0.25 : 0.70);
 
   return {
     bass,
@@ -159,7 +166,7 @@ export class AudioReactiveEngine {
     if (!this.analyser) {
       this.analyser = this.audioCtx.createAnalyser();
       this.analyser.fftSize = 2048;
-      this.analyser.smoothingTimeConstant = 0.45;
+      this.analyser.smoothingTimeConstant = 0.55;
       this.freqData = new Uint8Array(this.analyser.frequencyBinCount);
     }
     return this.audioCtx;
@@ -366,23 +373,32 @@ export class AudioReactiveEngine {
     const targetEnergy = Math.min(1.0, rawEnergy * sens);
 
     // Frame-rate-independent exponential attack/release smoothing
-    const attackAlpha = 1 - Math.exp(-dt * (this.config.reducedMotion ? 16.0 : 32.0));
-    const releaseAlpha = 1 - Math.exp(-dt * (this.config.reducedMotion ? 3.0 : 6.0));
+    // Attack is responsive yet organic; release decays smoothly without jitter or micro-strobing
+    const attackRate = this.config.reducedMotion ? 12.0 : 22.0;
+    const attackRateHigh = this.config.reducedMotion ? 9.0 : 16.0;
+    const releaseRate = this.config.reducedMotion ? 3.0 : 5.2;
+
+    const attackAlpha = 1 - Math.exp(-dt * attackRate);
+    const attackAlphaHigh = 1 - Math.exp(-dt * attackRateHigh);
+    const releaseAlpha = 1 - Math.exp(-dt * releaseRate);
 
     const smoothBass = dampBand(this.currentBands.bass, targetBass, attackAlpha, releaseAlpha);
     const smoothMid = dampBand(this.currentBands.mid, targetMid, attackAlpha, releaseAlpha);
-    const smoothHigh = dampBand(this.currentBands.high, targetHigh, attackAlpha, releaseAlpha);
+    const smoothHigh = dampBand(this.currentBands.high, targetHigh, attackAlphaHigh, releaseAlpha);
     const smoothEnergy = dampBand(this.currentBands.energy, targetEnergy, attackAlpha, releaseAlpha);
 
     // Adaptive beat onset detection via spectral flux / bass acceleration
     const bassFlux = Math.max(0, targetBass - this.prevBassEnergy);
     this.prevBassEnergy = targetBass;
 
-    const beatThreshold = this.config.reducedMotion ? 0.22 : 0.14;
+    const beatThreshold = this.config.reducedMotion ? 0.20 : 0.13;
     if (bassFlux > beatThreshold) {
-      this.beatDecay = 1.0;
+      // Soft onset ramp rather than a hard single-frame white flash
+      const onset = Math.min(1.0, (bassFlux - beatThreshold) * 3.2 + 0.38);
+      this.beatDecay = Math.max(this.beatDecay, onset);
     } else {
-      this.beatDecay = Math.max(0, this.beatDecay * Math.exp(-dt * (this.config.reducedMotion ? 5.5 : 4.0)));
+      const beatDecayRate = this.config.reducedMotion ? 4.8 : 3.6;
+      this.beatDecay = Math.max(0, this.beatDecay * Math.exp(-dt * beatDecayRate));
     }
 
     this.currentBands = {

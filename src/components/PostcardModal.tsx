@@ -118,7 +118,7 @@ export function PostcardModal({
               Archival Print
             </h2>
             <span className="text-[11px] text-[#8f9bb0] font-mono-tabular hidden sm:inline">
-              {composedCanvas.width} × {composedCanvas.height} PNG
+              · An Artisan&apos;s Orrery · {composedCanvas.width} × {composedCanvas.height} PNG
             </span>
           </div>
 

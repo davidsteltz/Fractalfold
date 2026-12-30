@@ -416,7 +416,9 @@ uniform vec3 uCamRight;
 uniform vec3 uCamUp;
 uniform float uPower;
 uniform float uScale;
+uniform float uFov;
 uniform int uMaxSteps;
+uniform float uSurfaceDist;
 
 ${SHARED_SDF_GLSL}
 
@@ -429,7 +431,7 @@ void main() {
   float minRes = min(uResolution.x, uResolution.y);
   vec2 uv = (fragCoord - 0.5 * uResolution) / minRes;
 
-  float fov = 1.25;
+  float fov = (uFov > 0.01) ? uFov : 1.25;
   vec3 ro = uCamPos;
   vec3 rd = normalize(uCamForward * fov + uCamRight * uv.x + uCamUp * uv.y);
 
@@ -458,7 +460,8 @@ void main() {
     for (int i = 0; i < 64; i++) {
       if (i >= uMaxSteps) break;
       float d = mapDist(ro + rd * t);
-      float eps = max(0.01, t * coneRadius);
+      float surfScale = clamp(0.48 + 0.52 * smoothstep(0.08, 1.8, uSurfaceDist), 0.45, 1.0);
+      float eps = max(0.008 * surfScale, t * coneRadius);
       if (d < eps) {
         hit = true;
         break;
@@ -531,7 +534,9 @@ uniform vec3 uCamUp;
 uniform float uPower;
 uniform float uScale;
 uniform float uFog;
+uniform float uFov;
 uniform int uMaxSteps;
+uniform float uSurfaceDist;
 uniform vec3 uSunDir;
 uniform float uKeyIntensity;
 uniform float uAoStrength;
@@ -704,11 +709,13 @@ float calcAO(vec3 p, vec3 n) {
   if (uAoStrength < 0.01) return 1.0;
   float occ = 0.0;
   float sca = 1.0;
-  for (int i = 0; i < 4; i++) {
-    float h = 0.024 + 0.082 * float(i);
+  int taps = (uSampleIndex > 0) ? 6 : 4;
+  for (int i = 0; i < 6; i++) {
+    if (i >= taps) break;
+    float h = 0.022 + 0.072 * float(i);
     float d = mapDist(p + n * h);
     occ += (h - d) * sca;
-    sca *= 0.66;
+    sca *= 0.65;
   }
   float rawAo = clamp(1.0 - 2.65 * occ, 0.06, 1.0);
   return mix(1.0, rawAo, clamp(uAoStrength, 0.0, 1.0));
@@ -721,7 +728,9 @@ float calcSoftShadow(vec3 ro, vec3 rd) {
   float res = 1.0;
   float t = 0.035;
   float ph = 1e10;
-  for (int i = 0; i < 18; i++) {
+  int maxShadowSteps = (uSampleIndex > 0) ? 24 : 16;
+  for (int i = 0; i < 24; i++) {
+    if (i >= maxShadowSteps) break;
     float h = mapDist(ro + rd * t);
     float y = h * h / max(2.0 * ph, 1e-5);
     float d = sqrt(max(0.0, h * h - y * y));
@@ -935,7 +944,8 @@ SurfaceMaterialSample evaluateSurfaceMaterial(
   float texAmt = rawStrength * distFade;
 
   // Forward-difference gradient reuses center evaluation h0 -> 4 calls total (zero duplicate noise work)
-  float bumpEps = max(0.0038, t * pixelCone * 1.85) * realmTexScale;
+  float surfScale = clamp(0.48 + 0.52 * smoothstep(0.08, 1.8, uSurfaceDist), 0.45, 1.0);
+  float bumpEps = max(0.0024 * surfScale, t * pixelCone * 1.85) * realmTexScale;
   vec4 aux;
   vec4 unusedAux;
   float h0;
@@ -1252,7 +1262,8 @@ vec3 renderSceneLayer(
         prevStep = 0.0;
         continue;
       }
-      float eps = max(0.00072, t * pixelCone);
+      float surfScale = clamp(0.48 + 0.52 * smoothstep(0.08, 1.8, uSurfaceDist), 0.45, 1.0);
+      float eps = max(0.00072 * surfScale, t * pixelCone);
       if (d < eps) {
         t = max(0.0, t - max(0.0, eps - d) * 0.45);
         hit = true;
@@ -1274,7 +1285,8 @@ vec3 renderSceneLayer(
     col = getSkyColor(rd, sunDir, pal, true);
   } else {
     vec3 p = ro + rd * t;
-    float eps = max(0.001, t * pixelCone * 1.4);
+    float surfScale = clamp(0.48 + 0.52 * smoothstep(0.08, 1.8, uSurfaceDist), 0.45, 1.0);
+    float eps = max(0.001 * surfScale, t * pixelCone * 1.4);
     vec4 nCurv = calcNormalAndCurvature(p, eps);
     vec3 geomN = nCurv.xyz;
     float curvature = nCurv.w;
@@ -1409,7 +1421,7 @@ void main() {
   float minRes = min(uResolution.x, uResolution.y);
   vec2 uv = (fragCoord - 0.5 * uResolution) / minRes;
 
-  float fov = 1.25;
+  float fov = (uFov > 0.01) ? uFov : 1.25;
   vec3 ro = uCamPos;
   vec3 rd = normalize(uCamForward * fov + uCamRight * uv.x + uCamUp * uv.y);
 

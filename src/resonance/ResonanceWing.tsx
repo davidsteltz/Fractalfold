@@ -16,8 +16,9 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import {useCallback, useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {AudioReactiveEngine} from './audioAnalyzer';
+import {isEmbeddedPreviewContext} from '../fractal/previewSafety';
 import {RESONANCE_PALETTES} from './palettes';
 import {ResonanceCanvas, type ResonanceCanvasHandle} from './ResonanceCanvas';
 import {
@@ -42,9 +43,12 @@ function formatAudioTime(seconds?: number): string {
 }
 
 export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
+  const isEmbedded = useMemo(() => isEmbeddedPreviewContext(), []);
   const [shaderId, setShaderId] = useState<ResonanceShaderId>('chladni');
   const [paletteId, setPaletteId] = useState<ResonancePaletteId>('antique-gold');
-  const [qualityTier, setQualityTier] = useState<QualityTier>('auto');
+  const [qualityTier, setQualityTier] = useState<QualityTier>(() =>
+    isEmbeddedPreviewContext() ? 'light' : 'auto',
+  );
   const [sensitivity, setSensitivity] = useState<number>(1.0);
   const [reducedMotion, setReducedMotion] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
@@ -56,6 +60,7 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
   const [galleryMode, setGalleryMode] = useState<boolean>(false);
   const [drmModalOpen, setDrmModalOpen] = useState<boolean>(false);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [idleQuiet, setIdleQuiet] = useState<boolean>(false);
   const [, setFps] = useState<number>(60);
 
   const [audioStatus, setAudioStatus] = useState<AudioInputStatus>({
@@ -132,6 +137,35 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
     };
   }, []);
 
+  // Auto-quiet HUD after 2.8s of stillness when drawer is closed; wakes smoothly on pointer, touch, or keypress
+  useEffect(() => {
+    if (!hudCollapsed || galleryMode || drmModalOpen) {
+      setIdleQuiet(false);
+      return;
+    }
+    let timer = window.setTimeout(() => setIdleQuiet(true), 2800);
+    const wake = () => {
+      setIdleQuiet(false);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setIdleQuiet(true), 2800);
+    };
+    window.addEventListener('pointermove', wake, {passive: true});
+    window.addEventListener('pointerdown', wake, {passive: true});
+    window.addEventListener('touchstart', wake, {passive: true});
+    window.addEventListener('wheel', wake, {passive: true});
+    window.addEventListener('keydown', wake, {passive: true});
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('pointermove', wake);
+      window.removeEventListener('pointerdown', wake);
+      window.removeEventListener('touchstart', wake);
+      window.removeEventListener('wheel', wake);
+      window.removeEventListener('keydown', wake);
+    };
+  }, [hudCollapsed, galleryMode, drmModalOpen]);
+
+  const autoQuiet = idleQuiet && hudCollapsed && !galleryMode;
+
   const handleToggleFullscreen = useCallback(() => {
     if (!document.fullscreenElement) {
       document.documentElement.requestFullscreen?.().catch(() => {});
@@ -169,7 +203,7 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
     e.target.value = '';
   }, []);
 
-  // Global keyboard shortcuts (1-6 shaders, G gallery, H controls, F fullscreen, Esc close/exit)
+  // Global keyboard shortcuts (1-6 shaders, G gallery, H controls, F fullscreen, Esc close/exit, M mute)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target;
@@ -203,6 +237,9 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
           setHudCollapsed(true);
           return;
         }
+        e.preventDefault();
+        onNavigateToFlight();
+        return;
       }
 
       if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) {
@@ -240,6 +277,14 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
         return;
       }
 
+      if (!e.repeat && e.code === 'KeyM') {
+        e.preventDefault();
+        if (audioStatus.mode === 'file') {
+          engineRef.current?.toggleMuteFileAudio();
+        }
+        return;
+      }
+
       if (!e.repeat && e.code === 'Space' && audioStatus.mode === 'file') {
         e.preventDefault();
         if (audioStatus.paused) {
@@ -254,7 +299,7 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
     return () => {
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [drmModalOpen, galleryMode, hudCollapsed, audioStatus, handleToggleFullscreen]);
+  }, [drmModalOpen, galleryMode, hudCollapsed, audioStatus, handleToggleFullscreen, onNavigateToFlight]);
 
   const isMobileUa =
     typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
@@ -311,15 +356,18 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
       {!galleryMode && (
         <div
           aria-hidden="true"
-          className="fixed inset-x-0 top-0 z-15 h-24 pointer-events-none"
+          className={`fixed inset-x-0 top-0 z-15 h-24 sm:h-28 pointer-events-none transition-opacity duration-700 ease-out ${
+            autoQuiet ? 'opacity-25' : 'opacity-85'
+          }`}
           style={{
             background:
-              'linear-gradient(180deg, rgba(7, 9, 14, 0.65) 0%, rgba(7, 9, 14, 0.22) 58%, transparent 100%)',
-            backdropFilter: 'blur(7px)',
-            WebkitBackdropFilter: 'blur(7px)',
-            maskImage: 'linear-gradient(180deg, black 0%, rgba(0, 0, 0, 0.6) 48%, transparent 100%)',
+              'linear-gradient(180deg, rgba(6, 8, 13, 0.52) 0%, rgba(6, 8, 13, 0.18) 55%, transparent 100%)',
+            backdropFilter: 'blur(8px)',
+            WebkitBackdropFilter: 'blur(8px)',
+            maskImage:
+              'linear-gradient(180deg, black 0%, rgba(0, 0, 0, 0.55) 50%, transparent 100%)',
             WebkitMaskImage:
-              'linear-gradient(180deg, black 0%, rgba(0, 0, 0, 0.6) 48%, transparent 100%)',
+              'linear-gradient(180deg, black 0%, rgba(0, 0, 0, 0.55) 50%, transparent 100%)',
           }}
         />
       )}
@@ -327,7 +375,11 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
       {/* Top Navigation & Borderless Editorial Status Header */}
       {!galleryMode && (
         <header
-          className="fixed inset-x-0 top-0 z-20 flex items-center justify-between gap-4 sm:gap-8 pointer-events-none hud-text-shadow"
+          className={`fixed inset-x-0 top-0 z-20 flex items-center justify-between gap-4 sm:gap-8 pointer-events-none hud-text-shadow transition-opacity duration-700 ease-out ${
+            autoQuiet
+              ? 'opacity-40 hover:opacity-100 focus-within:opacity-100'
+              : 'opacity-100'
+          }`}
           style={{
             paddingTop: 'max(1.25rem, env(safe-area-inset-top))',
             paddingLeft: 'max(1.25rem, env(safe-area-inset-left))',
@@ -357,11 +409,27 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
               <span className="font-editorial italic text-xl sm:text-[22px] font-medium text-[#f4f6fa] leading-none truncate">
                 Resonance
               </span>
+              <span className="hidden sm:inline text-[11px] font-mono-tabular text-[#8c98ad] tracking-[0.05em] uppercase truncate">
+                · An Artisan&apos;s Orrery
+              </span>
+              {isEmbedded && (
+                <span
+                  data-testid="hud-preview-badge"
+                  title="Studio embedded preview safety profile active (capped at 1.0 DPR & light raymarch steps)"
+                  className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded-2xs text-[9.5px] font-mono-tabular uppercase tracking-[0.08em] text-[#93a1b8] bg-white/6 border border-white/8 shrink-0"
+                >
+                  Preview
+                </span>
+              )}
             </div>
           </div>
 
           {/* Center: Clean unboxed metadata + live FFT spectrum bars */}
-          <div className="pointer-events-auto hidden md:flex items-center gap-3 text-xs font-mono-tabular text-[#b6c2d6] min-w-0">
+          <div
+            className={`pointer-events-auto hidden md:flex items-center gap-3 text-xs font-mono-tabular text-[#b6c2d6] min-w-0 transition-opacity duration-700 ease-out ${
+              autoQuiet ? 'opacity-35 hover:opacity-100 focus-within:opacity-100' : 'opacity-100'
+            }`}
+          >
             <span className="text-[#f4f6fa] font-medium whitespace-nowrap">
               {activeShaderMeta.name}
             </span>
@@ -407,7 +475,11 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
           </div>
 
           {/* Right: Single utility strip */}
-          <div className="pointer-events-auto flex items-center gap-1 shrink-0">
+          <div
+            className={`pointer-events-auto flex items-center gap-1 shrink-0 transition-opacity duration-700 ease-out ${
+              autoQuiet ? 'opacity-35 hover:opacity-100 focus-within:opacity-100' : 'opacity-100'
+            }`}
+          >
             <button
               type="button"
               onClick={() => setDrmModalOpen(true)}
@@ -468,6 +540,26 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
         </div>
       )}
 
+      {/* Whisper-soft bottom gradient scrim when drawer is closed so floating controls stay crisp */}
+      {!galleryMode && hudCollapsed && (
+        <div
+          aria-hidden="true"
+          className={`fixed inset-x-0 bottom-0 z-15 h-24 sm:h-28 pointer-events-none transition-opacity duration-700 ease-out ${
+            autoQuiet ? 'opacity-25' : 'opacity-85'
+          }`}
+          style={{
+            background:
+              'linear-gradient(0deg, rgba(6, 8, 13, 0.62) 0%, rgba(6, 8, 13, 0.22) 52%, transparent 100%)',
+            backdropFilter: 'blur(8px)',
+            WebkitBackdropFilter: 'blur(8px)',
+            maskImage:
+              'linear-gradient(0deg, black 0%, rgba(0, 0, 0, 0.55) 50%, transparent 100%)',
+            WebkitMaskImage:
+              'linear-gradient(0deg, black 0%, rgba(0, 0, 0, 0.55) 50%, transparent 100%)',
+          }}
+        />
+      )}
+
       {/* Unobtrusive Side/Bottom-Anchored HUD Panel + Whisper Bar */}
       {!galleryMode && (
         <div
@@ -491,6 +583,9 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
                       </span>
                       <span className="text-[10.5px] font-mono-tabular text-[#8995ab] whitespace-nowrap">
                         {activeShaderMeta.category}
+                      </span>
+                      <span className="hidden sm:inline text-[10px] font-mono-tabular text-[#7a869c] tracking-[0.05em] uppercase">
+                        · An Artisan&apos;s Orrery
                       </span>
                     </div>
                     <p className="mt-0.5 text-[11px] font-mono-tabular truncate" style={{color: accentHex}}>
@@ -795,11 +890,13 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
                       <span className="flex items-center justify-between text-xs text-[#c7d0df]">
                         <span>Quality</span>
                         <span className="font-mono-tabular text-[10.5px] text-[#8490a6]">
-                          {qualityTier === 'auto'
-                            ? 'Adaptive'
-                            : qualityTier === 'crisp'
-                              ? 'Upper LOD'
-                              : 'Battery Saver'}
+                          {isEmbedded && qualityTier === 'light'
+                            ? 'Preview (Safe)'
+                            : qualityTier === 'auto'
+                              ? 'Adaptive'
+                              : qualityTier === 'crisp'
+                                ? 'Upper LOD'
+                                : 'Battery Saver'}
                         </span>
                       </span>
                       <div
@@ -876,7 +973,11 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
             {/* Compact Frosted Bottom Whisper Bar */}
             <nav
               aria-label="Resonance quick switcher"
-              className="pointer-events-auto flex items-center gap-3 sm:gap-5 max-w-full rounded-md gallery-glass-bar px-3.5 sm:px-5 py-2"
+              className={`pointer-events-auto flex items-center gap-3 sm:gap-5 max-w-full rounded-md gallery-glass-bar px-3.5 sm:px-5 py-2 transition-opacity duration-700 ease-out ${
+                autoQuiet
+                  ? 'opacity-35 hover:opacity-100 focus-within:opacity-100'
+                  : 'opacity-100'
+              }`}
             >
               <button
                 type="button"
@@ -972,7 +1073,7 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
                   className="text-[11px] font-mono-tabular tracking-[0.06em]"
                   style={{color: accentHex}}
                 >
-                  Audio Sources &amp; Browser Sandboxing
+                  Fractalfold · An Artisan&apos;s Orrery · Audio Guide
                 </span>
                 <h2 id="drm-modal-title" className="font-editorial italic text-2xl text-white">
                   Audio Input &amp; DRM Guide

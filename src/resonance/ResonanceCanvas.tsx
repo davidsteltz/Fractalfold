@@ -10,6 +10,7 @@ import {
   observeCanvasResize,
   type RenderTarget,
 } from '../fractal/webgl';
+import {isEmbeddedPreviewContext} from '../fractal/previewSafety';
 import {getResonancePalette} from './palettes';
 import {
   getResonanceFragmentSource,
@@ -218,6 +219,7 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
         bufferHeight = h;
       };
 
+      const isEmbedded = isEmbeddedPreviewContext();
       const isMobileDevice =
         typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
       const isHighDpr = typeof window !== 'undefined' && (window.devicePixelRatio || 1) >= 2.0;
@@ -226,7 +228,9 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
       const syncCanvasResolution = () => {
         const tier = propsRef.current.qualityTier;
         let dprCeiling = 1.6;
-        if (tier === 'crisp') {
+        if (isEmbedded) {
+          dprCeiling = 1.0;
+        } else if (tier === 'crisp') {
           dprCeiling = 2.0;
         } else if (tier === 'light') {
           dprCeiling = 1.15;
@@ -351,7 +355,10 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
         syncCanvasResolution();
         const targetW = canvas.width;
         const targetH = canvas.height;
-        const tier = propsRef.current.qualityTier;
+        const tier =
+          isEmbedded && propsRef.current.qualityTier === 'auto'
+            ? 'light'
+            : propsRef.current.qualityTier;
 
         const activeShader = propsRef.current.shaderId;
         if (activeShader !== currentShaderId) {
@@ -425,6 +432,7 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
         gl.deleteShader(sharedVs);
         gl.deleteBuffer(vbo);
         gl.deleteVertexArray(vao);
+        gl.getExtension('WEBGL_lose_context')?.loseContext();
       };
     }, [contextRevision]);
 

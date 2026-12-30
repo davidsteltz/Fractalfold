@@ -44,10 +44,10 @@ export function ShortcutsModal({
         <div className="flex items-center justify-between border-b border-white/10 pb-4">
           <div>
             <span
-              className="text-[11px] font-mono-tabular tracking-[0.06em]"
+              className="text-[11px] font-mono-tabular tracking-[0.08em] uppercase"
               style={{color: accentHex}}
             >
-              Fractalfold Navigation
+              Fractalfold · An Artisan&apos;s Orrery
             </span>
             <h2
               id="shortcuts-modal-title"
@@ -178,6 +178,12 @@ export function ShortcutsModal({
                 <dt className="text-[#8e9bb0]">Select Plates I–IV</dt>
                 <dd className="font-mono-tabular text-[#f0f4fa] bg-white/6 px-1.5 py-0.5 rounded-xs">
                   1 · 2 · 3 · 4
+                </dd>
+              </div>
+              <div className="flex items-center justify-between">
+                <dt className="text-[#8e9bb0]">Cycle Curated Vistas</dt>
+                <dd className="font-mono-tabular text-[#f0f4fa] bg-white/6 px-1.5 py-0.5 rounded-xs">
+                  V · Shift+V
                 </dd>
               </div>
               <div className="flex items-center justify-between">

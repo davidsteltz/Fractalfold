@@ -151,6 +151,7 @@ export interface RenderSignatureInput {
   colorMid: string;
   colorHighlight: string;
   colorSky: string;
+  fov?: number;
   patina?: number;
   focusLocked?: boolean;
   focusDist?: number;
@@ -178,6 +179,7 @@ export function buildRenderSignature(input: RenderSignatureInput): string {
     input.yaw.toFixed(5),
     input.pitch.toFixed(5),
     input.roll.toFixed(5),
+    input.fov !== undefined ? input.fov.toFixed(3) : '1.250',
     input.power.toFixed(3),
     input.scale.toFixed(3),
     input.fog.toFixed(3),

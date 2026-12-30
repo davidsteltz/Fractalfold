@@ -129,6 +129,15 @@ export function TitleOverlay({
       {/* Main Monumental Exhibition Title Plate */}
       <div className="flex-1 flex items-center px-7 sm:px-14 lg:px-20">
         <div className="max-w-lg pointer-events-auto">
+          {/* House descriptor: An Artisan's Orrery */}
+          <div className="mb-2.5 flex items-center gap-2 text-[11px] sm:text-[12px] font-mono-tabular tracking-[0.14em] uppercase text-[#9aa7bc] hud-text-shadow">
+            <span>Fractalfold</span>
+            <span aria-hidden="true" className="text-white/25">
+              ·
+            </span>
+            <span style={{color: accentHex}}>An Artisan&apos;s Orrery</span>
+          </div>
+
           {/* Dedicated breathing variable wordmark line — zero layout shift on neighbors */}
           <h1
             data-testid="apeiron-wordmark"
@@ -232,7 +241,7 @@ export function TitleOverlay({
               : 'WASD Fly · Drag Look · Scroll Glide · Click Surface Focus · Enter Start'}
         </p>
         <span className="pointer-events-auto text-[11px] text-[#9aa6bc]/85 tracking-[0.04em] font-mono-tabular shrink-0">
-          fractalfold.art by{' '}
+          Fractalfold · An Artisan&apos;s Orrery by{' '}
           <a
             href="https://steltzdesign.com"
             target="_blank"

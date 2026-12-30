@@ -1,6 +1,7 @@
 import {
   Camera,
   Check,
+  Compass,
   Eye,
   EyeOff,
   Frame,
@@ -14,16 +15,21 @@ import {
   VolumeX,
 } from 'lucide-react';
 import {formatCoord} from '../fractal/math';
+import {isEmbeddedPreviewContext} from '../fractal/previewSafety';
 import type {CinemaFocusState} from '../fractal/progressive';
 import type {FractalRealm} from '../fractal/realms';
+import {getVistaById} from '../fractal/vistas';
 import type {CameraTelemetry, GamepadConnectionInfo} from './FractalCanvas';
 
 interface HudChromeProps {
   realm: FractalRealm;
+  activeVistaId?: string | null;
+  onCycleVista?: () => void;
   accentHex: string;
   telemetry: CameraTelemetry;
   gamepad: GamepadConnectionInfo;
   cinemaFocus: CinemaFocusState;
+  progressiveState?: {active: boolean; progress: number; converged: boolean};
   linkCopied: boolean;
   muted: boolean;
   hudVisible: boolean;
@@ -46,10 +52,13 @@ interface HudChromeProps {
 
 export function HudChrome({
   realm,
+  activeVistaId,
+  onCycleVista,
   accentHex,
   telemetry,
   gamepad,
   cinemaFocus,
+  progressiveState,
   linkCopied,
   muted,
   hudVisible,
@@ -69,31 +78,28 @@ export function HudChrome({
   onTogglePause,
   onReturnToTitle,
 }: HudChromeProps) {
+  const isEmbedded = isEmbeddedPreviewContext();
   const showTopChrome = hudVisible && !paused;
-  const chromeOpacityClass = galleryMode
-    ? 'opacity-0 pointer-events-none'
-    : autoQuiet
-      ? 'opacity-28 hover:opacity-100 focus-within:opacity-100'
-      : 'opacity-100';
+  const activeVista = activeVistaId ? getVistaById(activeVistaId) : null;
 
   return (
     <>
-      {/* Whisper-soft top edge vignette for effortless borderless text contrast */}
+      {/* Restrained translucent top vignette scrim for effortless optical readability */}
       {showTopChrome && !galleryMode && (
         <div
           aria-hidden="true"
-          className={`fixed inset-x-0 top-0 z-15 h-28 pointer-events-none transition-opacity duration-500 ${
-            autoQuiet ? 'opacity-35' : 'opacity-100'
+          className={`fixed inset-x-0 top-0 z-15 h-24 sm:h-28 pointer-events-none transition-opacity duration-700 ease-out ${
+            autoQuiet ? 'opacity-25' : 'opacity-85'
           }`}
           style={{
             background:
-              'linear-gradient(180deg, rgba(7, 9, 14, 0.56) 0%, rgba(7, 9, 14, 0.22) 56%, transparent 100%)',
-            backdropFilter: 'blur(7px)',
-            WebkitBackdropFilter: 'blur(7px)',
+              'linear-gradient(180deg, rgba(6, 8, 13, 0.52) 0%, rgba(6, 8, 13, 0.18) 55%, transparent 100%)',
+            backdropFilter: 'blur(8px)',
+            WebkitBackdropFilter: 'blur(8px)',
             maskImage:
-              'linear-gradient(180deg, black 0%, rgba(0, 0, 0, 0.65) 45%, transparent 100%)',
+              'linear-gradient(180deg, black 0%, rgba(0, 0, 0, 0.55) 50%, transparent 100%)',
             WebkitMaskImage:
-              'linear-gradient(180deg, black 0%, rgba(0, 0, 0, 0.65) 45%, transparent 100%)',
+              'linear-gradient(180deg, black 0%, rgba(0, 0, 0, 0.55) 50%, transparent 100%)',
           }}
         />
       )}
@@ -101,7 +107,9 @@ export function HudChrome({
       {/* Borderless Perimeter HUD */}
       {showTopChrome && (
         <div
-          className={`fixed inset-x-0 top-0 z-20 flex items-start justify-between gap-4 px-6 sm:px-9 pt-6 sm:pt-7 pointer-events-none transition-opacity duration-500 ${chromeOpacityClass}`}
+          className={`fixed inset-x-0 top-0 z-20 flex items-start justify-between gap-4 px-6 sm:px-9 pt-5 sm:pt-6 pointer-events-none transition-opacity duration-500 ${
+            galleryMode ? 'opacity-0 pointer-events-none' : 'opacity-100'
+          }`}
         >
           {/* Top-Left Borderless Editorial Readout */}
           <div className="pointer-events-auto min-w-0 hud-text-shadow">
@@ -115,9 +123,34 @@ export function HudChrome({
               <span className="font-editorial text-xl sm:text-[24px] font-medium text-[#f4f6fa] tracking-[-0.008em] leading-none truncate">
                 {realm.name}
               </span>
-              <span className="hidden md:inline text-[11px] font-mono-tabular text-[#a2aec3] tracking-[0.015em] whitespace-nowrap shrink-0">
+              {activeVista && (
+                <span className="hidden sm:inline font-editorial italic text-sm text-[#cbd6e8] tracking-[0.02em] shrink-0">
+                  · {activeVista.name}
+                </span>
+              )}
+              <span
+                className={`hidden md:inline text-[11px] font-mono-tabular text-[#a2aec3] tracking-[0.015em] whitespace-nowrap shrink-0 transition-opacity ${
+                  autoQuiet ? 'opacity-30 duration-700' : 'opacity-100 duration-200'
+                }`}
+              >
                 {realm.formula}
               </span>
+              <span
+                className={`hidden xl:inline text-[10.5px] font-mono-tabular text-[#8c98ad] tracking-[0.06em] uppercase whitespace-nowrap shrink-0 transition-opacity ${
+                  autoQuiet ? 'opacity-25 duration-700' : 'opacity-70 duration-200'
+                }`}
+              >
+                · An Artisan&apos;s Orrery
+              </span>
+              {isEmbedded && (
+                <span
+                  data-testid="hud-preview-badge"
+                  title="Studio embedded preview safety profile active (capped at 1.0 DPR & light raymarch steps)"
+                  className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded-2xs text-[9.5px] font-mono-tabular uppercase tracking-[0.08em] text-[#93a1b8] bg-white/6 border border-white/8 shrink-0"
+                >
+                  Preview
+                </span>
+              )}
               {gamepad.connected && (
                 <span
                   data-testid="hud-gamepad-indicator"
@@ -132,7 +165,13 @@ export function HudChrome({
               )}
             </div>
 
-            <div className="mt-1.5 hidden sm:flex items-center gap-2 text-[11px] font-mono-tabular tracking-[0.02em] text-[#b4bfd2]">
+            <div
+              className={`mt-1.5 hidden sm:flex items-center gap-2 text-[11px] font-mono-tabular tracking-[0.02em] text-[#b4bfd2] transition-all ${
+                autoQuiet
+                  ? 'opacity-0 pointer-events-none duration-700 ease-out'
+                  : 'opacity-100 duration-200 ease-out'
+              }`}
+            >
               <span>
                 {formatCoord(telemetry.x)}
                 <span aria-hidden="true" className="mx-1.5 text-white/25">
@@ -155,7 +194,7 @@ export function HudChrome({
                     data-testid="hud-focus-lock"
                     onClick={onClearFocus}
                     title="Release cinema focus back to auto"
-                    className="inline-flex items-center gap-1 hover:text-white transition-colors duration-150 cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center gap-1 hover:text-white transition-colors duration-150 cursor-pointer whitespace-nowrap focus-visible:ring-1 focus-visible:ring-white/40 focus:outline-none rounded-2xs px-1"
                     style={{color: accentHex}}
                   >
                     <span>
@@ -167,14 +206,42 @@ export function HudChrome({
                   </button>
                 </>
               )}
+
+              {/* Whisper-quiet settling indicator */}
+              <div
+                data-testid="hud-stillness-settle"
+                aria-hidden={!progressiveState?.active}
+                className={`inline-flex items-center gap-1.5 transition-opacity duration-700 ${
+                  progressiveState?.active ? 'opacity-85' : 'opacity-0 pointer-events-none'
+                }`}
+                title="Resolving resting detail (progressive accumulation)"
+              >
+                <span aria-hidden="true" className="text-white/25">
+                  ·
+                </span>
+                <span
+                  className="h-1.5 w-1.5 rounded-full animate-pulse shrink-0"
+                  style={{backgroundColor: accentHex}}
+                />
+                <div className="w-10 h-[1.5px] rounded-full bg-white/12 overflow-hidden">
+                  <div
+                    className="h-full rounded-full transition-all duration-150"
+                    style={{
+                      width: `${Math.round((progressiveState?.progress ?? 0) * 100)}%`,
+                      backgroundColor: accentHex,
+                    }}
+                  />
+                </div>
+              </div>
             </div>
           </div>
 
           {/* Top-Right Single Borderless Utility Strip */}
           <div className="pointer-events-auto flex items-center gap-0.5 sm:gap-1 shrink-0">
+            {/* Primary Action 1: Copy Link (always gently available in contemplation) */}
             <button
               type="button"
-              tabIndex={-1}
+              tabIndex={0}
               data-testid="hud-share-link-btn"
               aria-label={
                 linkCopied ? 'Coordinate link copied' : 'Copy shareable coordinate link (L)'
@@ -184,47 +251,69 @@ export function HudChrome({
                 e.currentTarget.blur();
                 onCopyShareLink();
               }}
-              className="flex h-9 w-9 items-center justify-center rounded-sm text-[#dce3ef]/85 hover:text-white hover:bg-white/8 hover:backdrop-blur-md transition-all duration-150 cursor-pointer hud-text-shadow"
+              className={`flex h-9 w-9 items-center justify-center rounded-sm text-[#dce3ef]/85 hover:text-white hover:bg-white/8 hover:backdrop-blur-md transition-all cursor-pointer hud-text-shadow focus-visible:ring-1 focus-visible:ring-white/40 focus:outline-none ${
+                autoQuiet
+                  ? 'opacity-40 hover:opacity-100 duration-700 ease-out'
+                  : 'opacity-100 duration-200 ease-out'
+              }`}
               style={linkCopied ? {color: accentHex} : undefined}
             >
               {linkCopied ? <Check className="h-4 w-4" /> : <Link2 className="h-4 w-4" />}
             </button>
 
-            <button
-              type="button"
-              tabIndex={-1}
-              aria-label="Capture postcard (K)"
-              title="Capture postcard (K)"
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onCapturePostcard();
-              }}
-              className="flex h-9 w-9 items-center justify-center rounded-sm hover:bg-white/8 hover:backdrop-blur-md transition-all duration-150 cursor-pointer hud-text-shadow"
-              style={{color: accentHex}}
-            >
-              <Camera className="h-4 w-4" />
-            </button>
+            {/* Primary Action 2: Cycle Curated Vistas in one motion */}
+            {onCycleVista && (
+              <button
+                type="button"
+                tabIndex={0}
+                data-testid="hud-cycle-vista-btn"
+                aria-label="Cycle curated vistas (V)"
+                title={
+                  activeVista
+                    ? `Vista: ${activeVista.name} (V to cycle)`
+                    : 'Cycle curated vistas (V)'
+                }
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onCycleVista();
+                }}
+                className={`flex h-9 w-9 items-center justify-center rounded-sm text-[#dce3ef]/85 hover:text-white hover:bg-white/8 hover:backdrop-blur-md transition-all cursor-pointer hud-text-shadow focus-visible:ring-1 focus-visible:ring-white/40 focus:outline-none ${
+                  autoQuiet
+                    ? 'opacity-40 hover:opacity-100 duration-700 ease-out'
+                    : 'opacity-100 duration-200 ease-out'
+                }`}
+                style={activeVista ? {color: accentHex} : undefined}
+              >
+                <Compass className="h-4 w-4" />
+              </button>
+            )}
 
-            <button
-              type="button"
-              tabIndex={-1}
-              data-testid="hud-frame-toggle"
-              aria-pressed={frameVisible}
-              aria-label={frameVisible ? 'Hide viewfinder frame (F)' : 'Show viewfinder frame (F)'}
-              title={frameVisible ? 'Hide viewfinder frame (F)' : 'Viewfinder frame (F)'}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onToggleFrame();
-              }}
-              className="flex h-9 w-9 items-center justify-center rounded-sm text-[#dce3ef]/80 hover:text-white hover:bg-white/8 hover:backdrop-blur-md transition-all duration-150 cursor-pointer hud-text-shadow"
-              style={frameVisible ? {color: accentHex} : undefined}
-            >
-              <Frame className="h-4 w-4" />
-            </button>
+            {/* Primary Action 3: Resonance Wing in one motion */}
+            {onOpenResonance && (
+              <button
+                type="button"
+                tabIndex={0}
+                data-testid="hud-resonance-btn"
+                aria-label="Open Resonance audio visualizer wing"
+                title="Resonance Wing — audio-reactive visualizer"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onOpenResonance();
+                }}
+                className={`flex h-9 w-9 items-center justify-center rounded-sm text-[#dce3ef]/85 hover:text-white hover:bg-white/8 hover:backdrop-blur-md transition-all cursor-pointer hud-text-shadow focus-visible:ring-1 focus-visible:ring-white/40 focus:outline-none ${
+                  autoQuiet
+                    ? 'opacity-40 hover:opacity-100 duration-700 ease-out'
+                    : 'opacity-100 duration-200 ease-out'
+                }`}
+              >
+                <Music className="h-4 w-4" />
+              </button>
+            )}
 
+            {/* Primary Action 4: Gallery Mode */}
             <button
               type="button"
-              tabIndex={-1}
+              tabIndex={0}
               data-testid="hud-gallery-toggle"
               aria-pressed={galleryMode}
               aria-label="Enter Gallery Mode (G)"
@@ -233,85 +322,113 @@ export function HudChrome({
                 e.currentTarget.blur();
                 onToggleGalleryMode();
               }}
-              className="flex h-9 w-9 items-center justify-center rounded-sm text-[#dce3ef]/80 hover:text-white hover:bg-white/8 hover:backdrop-blur-md transition-all duration-150 cursor-pointer hud-text-shadow"
+              className={`flex h-9 w-9 items-center justify-center rounded-sm text-[#dce3ef]/80 hover:text-white hover:bg-white/8 hover:backdrop-blur-md transition-all cursor-pointer hud-text-shadow focus-visible:ring-1 focus-visible:ring-white/40 focus:outline-none ${
+                autoQuiet
+                  ? 'opacity-35 hover:opacity-100 duration-700 ease-out'
+                  : 'opacity-100 duration-200 ease-out'
+              }`}
             >
               <EyeOff className="h-4 w-4" />
             </button>
 
-            <span aria-hidden="true" className="mx-1 h-3.5 w-px bg-white/15" />
-
-            <button
-              type="button"
-              tabIndex={-1}
-              aria-label={muted ? 'Unmute audio (M)' : 'Mute audio (M)'}
-              title={muted ? 'Unmute audio (M)' : 'Mute audio (M)'}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onToggleMute();
-              }}
-              className="flex h-9 w-9 items-center justify-center rounded-sm text-[#dce3ef]/85 hover:text-white hover:bg-white/8 hover:backdrop-blur-md transition-all duration-150 cursor-pointer hud-text-shadow"
+            {/* Secondary Controls: Auto-fade softly out of the way on stillness */}
+            <div
+              className={`flex items-center gap-0.5 sm:gap-1 transition-all ${
+                autoQuiet
+                  ? 'opacity-0 sm:opacity-20 pointer-events-none hover:opacity-100 focus-within:opacity-100 hover:pointer-events-auto duration-700 ease-out'
+                  : 'opacity-100 duration-200 ease-out'
+              }`}
             >
-              {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
-            </button>
+              <span aria-hidden="true" className="mx-1 h-3.5 w-px bg-white/15" />
 
-            <button
-              type="button"
-              tabIndex={-1}
-              aria-label="Reset camera position (R)"
-              title="Reset camera position (R)"
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onResetCamera();
-              }}
-              className="flex h-9 w-9 items-center justify-center rounded-sm text-[#dce3ef]/85 hover:text-white hover:bg-white/8 hover:backdrop-blur-md transition-all duration-150 cursor-pointer hud-text-shadow"
-            >
-              <RotateCcw className="h-4 w-4" />
-            </button>
-
-            {onOpenResonance && (
               <button
                 type="button"
-                tabIndex={-1}
-                data-testid="hud-resonance-btn"
-                aria-label="Open Resonance audio visualizer wing"
-                title="Resonance Wing — audio-reactive visualizer"
+                tabIndex={0}
+                aria-label="Capture postcard (K)"
+                title="Capture postcard (K)"
                 onClick={(e) => {
                   e.currentTarget.blur();
-                  onOpenResonance();
+                  onCapturePostcard();
                 }}
-                className="flex h-9 w-9 items-center justify-center rounded-sm text-[#dce3ef]/85 hover:text-white hover:bg-white/8 hover:backdrop-blur-md transition-all duration-150 cursor-pointer hud-text-shadow"
+                className="flex h-9 w-9 items-center justify-center rounded-sm hover:bg-white/8 hover:backdrop-blur-md transition-all cursor-pointer hud-text-shadow focus-visible:ring-1 focus-visible:ring-white/40 focus:outline-none"
+                style={{color: accentHex}}
               >
-                <Music className="h-4 w-4" />
+                <Camera className="h-4 w-4" />
               </button>
-            )}
 
-            <button
-              type="button"
-              tabIndex={-1}
-              aria-label="Controls & shortcuts (?)"
-              title="Controls & shortcuts (?)"
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onOpenShortcuts();
-              }}
-              className="flex h-9 w-9 items-center justify-center rounded-sm text-[#dce3ef]/85 hover:text-white hover:bg-white/8 hover:backdrop-blur-md transition-all duration-150 cursor-pointer hud-text-shadow"
-            >
-              <HelpCircle className="h-4 w-4" />
-            </button>
+              <button
+                type="button"
+                tabIndex={0}
+                data-testid="hud-frame-toggle"
+                aria-pressed={frameVisible}
+                aria-label={frameVisible ? 'Hide viewfinder frame (F)' : 'Show viewfinder frame (F)'}
+                title={frameVisible ? 'Hide viewfinder frame (F)' : 'Viewfinder frame (F)'}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onToggleFrame();
+                }}
+                className="flex h-9 w-9 items-center justify-center rounded-sm text-[#dce3ef]/80 hover:text-white hover:bg-white/8 hover:backdrop-blur-md transition-all cursor-pointer hud-text-shadow focus-visible:ring-1 focus-visible:ring-white/40 focus:outline-none"
+                style={frameVisible ? {color: accentHex} : undefined}
+              >
+                <Frame className="h-4 w-4" />
+              </button>
 
-            <button
-              type="button"
-              tabIndex={-1}
-              aria-label="Pause (Esc)"
-              title="Pause (Esc)"
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onTogglePause();
-              }}
-              className="flex h-9 w-9 items-center justify-center rounded-sm text-[#dce3ef]/85 hover:text-white hover:bg-white/8 hover:backdrop-blur-md transition-all duration-150 cursor-pointer hud-text-shadow"
-            >
-              <Pause className="h-4 w-4" />
-            </button>
+              <button
+                type="button"
+                tabIndex={0}
+                aria-label={muted ? 'Unmute audio (M)' : 'Mute audio (M)'}
+                title={muted ? 'Unmute audio (M)' : 'Mute audio (M)'}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onToggleMute();
+                }}
+                className="flex h-9 w-9 items-center justify-center rounded-sm text-[#dce3ef]/85 hover:text-white hover:bg-white/8 hover:backdrop-blur-md transition-all cursor-pointer hud-text-shadow focus-visible:ring-1 focus-visible:ring-white/40 focus:outline-none"
+              >
+                {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+              </button>
+
+              <button
+                type="button"
+                tabIndex={0}
+                aria-label="Reset camera position (R)"
+                title="Reset camera position (R)"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onResetCamera();
+                }}
+                className="flex h-9 w-9 items-center justify-center rounded-sm text-[#dce3ef]/85 hover:text-white hover:bg-white/8 hover:backdrop-blur-md transition-all cursor-pointer hud-text-shadow focus-visible:ring-1 focus-visible:ring-white/40 focus:outline-none"
+              >
+                <RotateCcw className="h-4 w-4" />
+              </button>
+
+              <button
+                type="button"
+                tabIndex={0}
+                aria-label="Controls & shortcuts (?)"
+                title="Controls & shortcuts (?)"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onOpenShortcuts();
+                }}
+                className="flex h-9 w-9 items-center justify-center rounded-sm text-[#dce3ef]/85 hover:text-white hover:bg-white/8 hover:backdrop-blur-md transition-all cursor-pointer hud-text-shadow focus-visible:ring-1 focus-visible:ring-white/40 focus:outline-none"
+              >
+                <HelpCircle className="h-4 w-4" />
+              </button>
+
+              <button
+                type="button"
+                tabIndex={0}
+                aria-label="Pause (Esc)"
+                title="Pause (Esc)"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onTogglePause();
+                }}
+                className="flex h-9 w-9 items-center justify-center rounded-sm text-[#dce3ef]/85 hover:text-white hover:bg-white/8 hover:backdrop-blur-md transition-all cursor-pointer hud-text-shadow focus-visible:ring-1 focus-visible:ring-white/40 focus:outline-none"
+              >
+                <Pause className="h-4 w-4" />
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -348,9 +465,12 @@ export function HudChrome({
             <div className="flex items-baseline justify-between gap-4">
               <div>
                 <div
-                  className="text-[11.5px] font-mono-tabular tracking-[0.06em]"
+                  className="text-[11px] font-mono-tabular tracking-[0.08em] uppercase"
                   style={{color: accentHex}}
                 >
+                  Fractalfold · An Artisan&apos;s Orrery
+                </div>
+                <div className="text-[12px] font-mono-tabular tracking-[0.04em] text-[#9aa7bc] mt-0.5">
                   Plate {realm.plate} · {realm.name}
                 </div>
                 <h2
