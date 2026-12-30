@@ -6,32 +6,44 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
-    base: './',
+    base: '/',
     plugins: [
       react(),
       tailwindcss(),
-      // Copies src/assets into dist/ so root-relative URLs like
-      // "/src/assets/images/..." (e.g. generate_image output) still resolve
-      // in production builds. Do not remove.
+      // Copies src/assets into dist/ and creates static route mirrors (resonance/index.html, 404.html)
+      // for GitHub Pages SPA hosting on custom domain fractalfold.art.
       {
-        name: 'copy-unbundled-src-assets',
+        name: 'github-pages-spa-routing',
         apply: 'build',
         closeBundle(error?: Error): void {
           if (error) {
             return;
           }
-          const distDir = path.resolve(__dirname, 'dist');
-          const srcAssets = path.resolve(__dirname, 'src/assets');
+          const distDir = path.resolve(import.meta.dirname, 'dist');
+          const srcAssets = path.resolve(import.meta.dirname, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
+          }
+
+          const indexHtmlPath = path.resolve(distDir, 'index.html');
+          if (fs.existsSync(indexHtmlPath)) {
+            // 1. Generate 404.html so any deep route or unrecognized URL loads the SPA on GitHub Pages
+            fs.copyFileSync(indexHtmlPath, path.resolve(distDir, '404.html'));
+
+            // 2. Generate resonance/index.html so https://fractalfold.art/resonance returns HTTP 200 OK directly
+            const resonanceDir = path.resolve(distDir, 'resonance');
+            if (!fs.existsSync(resonanceDir)) {
+              fs.mkdirSync(resonanceDir, {recursive: true});
+            }
+            fs.copyFileSync(indexHtmlPath, path.resolve(resonanceDir, 'index.html'));
           }
         },
       },
     ],
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(import.meta.dirname, '.'),
       },
     },
     server: {
