@@ -211,3 +211,71 @@ test('stepMotionConductor vis* shader envelopes track 120 BPM musical transients
     'visual beat envelope should respond substantially faster than heavy camera inertia',
   );
 });
+
+test('stepMotionConductor applies asymmetric ink-in-water envelopes, 2nd-order spring weight, and dt clamping', () => {
+  const state = createMotionState('gyroid-tunnel');
+  const zeroBands: AudioBands = {
+    bass: 0,
+    lowMid: 0,
+    highMid: 0,
+    mid: 0,
+    high: 0,
+    energy: 0,
+    beat: 0,
+    rawRms: 0,
+  };
+  const impulseBands: AudioBands = {
+    bass: 1,
+    lowMid: 1,
+    highMid: 1,
+    mid: 1,
+    high: 1,
+    energy: 1,
+    beat: 1,
+    rawRms: 1,
+  };
+
+  for (let i = 0; i < 60; i++) {
+    stepMotionConductor(state, 1 / 60, zeroBands, 'gyroid-tunnel', DEFAULT_LAYER_VISIBILITY, false);
+  }
+
+  // Attack: measure ~66ms (4 frames @ 60Hz) and ~83ms (5 frames @ 60Hz) warm bloom
+  for (let i = 0; i < 4; i++) {
+    stepMotionConductor(state, 1 / 60, impulseBands, 'gyroid-tunnel', DEFAULT_LAYER_VISIBILITY, false);
+  }
+  const trebleAt66ms = state.visTreble;
+  const midAt66ms = state.visMid;
+  stepMotionConductor(state, 1 / 60, impulseBands, 'gyroid-tunnel', DEFAULT_LAYER_VISIBILITY, false);
+  const bassAt83ms = state.visBass;
+
+  assert.ok(trebleAt66ms > midAt66ms, 'treble bloom should lead mid bloom');
+  assert.ok(trebleAt66ms > 0.65 && bassAt83ms > 0.58, 'all bands should register cleanly within 40-90ms');
+
+  // Saturate at 1.0 then measure long silk release decay (~300ms treble vs ~550ms bass)
+  for (let i = 0; i < 90; i++) {
+    stepMotionConductor(state, 1 / 60, impulseBands, 'gyroid-tunnel', DEFAULT_LAYER_VISIBILITY, false);
+  }
+  const peakVel = state.velocity;
+  for (let i = 0; i < 18; i++) {
+    stepMotionConductor(state, 1 / 60, zeroBands, 'gyroid-tunnel', DEFAULT_LAYER_VISIBILITY, false);
+  }
+  const trebleAt300ms = state.visTreble;
+  const midAt300ms = state.visMid;
+  const bassAt300ms = state.visBass;
+  assert.ok(
+    bassAt300ms > midAt300ms && midAt300ms > trebleAt300ms,
+    `expected staggered silk decay bass(${bassAt300ms}) > mid(${midAt300ms}) > treble(${trebleAt300ms})`,
+  );
+  assert.ok(bassAt300ms > 0.30 && trebleAt300ms > 0.12 && trebleAt300ms < 0.38);
+
+  // Spring velocity coasts smoothly rather than dropping off a cliff
+  assert.ok(state.velocity < peakVel && state.velocity > 0.72);
+
+  // Tab-switch huge dt spike (2.5s) clamps cleanly without exploding travel, curveOffset, or roll
+  const beforeSpikeTravel = state.travel;
+  stepMotionConductor(state, 2.5, impulseBands, 'gyroid-tunnel', DEFAULT_LAYER_VISIBILITY, false);
+  assert.ok(state.travel - beforeSpikeTravel < 0.15, 'dt clamping should prevent tab-switch travel jump');
+  assert.ok(Number.isFinite(state.curveOffsetX) && Math.abs(state.curveOffsetX) < 1.0);
+  assert.ok(Number.isFinite(state.roll) && Math.abs(state.rollVel) < 2.0);
+});
+

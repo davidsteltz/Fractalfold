@@ -200,5 +200,13 @@ test('Brass Astrolabe, Gyroid Tunnel, Kaleido-Torus, and Layer 4 Dust Trails imp
   const comp = getComposite5LayerFragmentSource('auto');
   assert.match(comp, /float tailDissolve =/);
   assert.match(comp, /float tailFactor = uMotionMode == 4/);
+  assert.match(comp, /float fieldWarmth =/);
+  assert.match(comp, /float midLean =/);
+  assert.match(comp, /float bassRipple =/);
+  assert.match(comp, /float trebleScale = uMotionMode == 4 \? 0\.25 : 1\.0/);
+  assert.match(comp, /vec2 trebleDrift =/);
+  assert.match(comp, /vec3 warmBassTint =/);
+  assert.match(comp, /float trebleGlint =/);
 });
+
 

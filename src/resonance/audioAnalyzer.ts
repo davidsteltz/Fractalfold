@@ -342,6 +342,10 @@ export class AudioReactiveEngine {
             autoGainControl: false,
           },
         });
+        if (this.activeMode !== 'mic') {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
         this.micStream = stream;
         if (ctx.state === 'suspended') {
           await ctx.resume().catch(() => {});
@@ -365,6 +369,10 @@ export class AudioReactiveEngine {
           video: true,
           audio: true,
         });
+        if (this.activeMode !== 'tab') {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
 
         // Immediately stop and discard video tracks
         const videoTracks = stream.getVideoTracks();
@@ -406,9 +414,6 @@ export class AudioReactiveEngine {
         audio.loop = true;
         this.audioElement = audio;
 
-        if (ctx.state === 'suspended') {
-          await ctx.resume().catch(() => {});
-        }
         this.mediaElementSource = ctx.createMediaElementSource(audio);
         this.mediaElementSource.connect(this.analyser);
         this.analyser.connect(ctx.destination);
@@ -428,7 +433,10 @@ export class AudioReactiveEngine {
           this.notifyStatus({paused: true, fallbackActive: true});
         });
 
-        await audio.play();
+        // Invoke resume() and play() together synchronously inside the user-gesture frame
+        const resumePromise = ctx.state === 'suspended' ? ctx.resume().catch(() => {}) : Promise.resolve();
+        const playPromise = audio.play();
+        await Promise.all([resumePromise, playPromise]);
         this.notifyStatus({
           active: true,
           fileName: file.name,
@@ -450,6 +458,12 @@ export class AudioReactiveEngine {
         fallbackActive: true,
         error: message,
       });
+    }
+  }
+
+  public resumeIfNeeded(): void {
+    if (this.activeMode !== 'silent' && this.audioCtx?.state === 'suspended') {
+      this.audioCtx.resume().catch(() => {});
     }
   }
 
@@ -492,7 +506,7 @@ export class AudioReactiveEngine {
   public update(timeSec: number): AudioBands {
     const dt =
       this.lastUpdateTime > 0
-        ? Math.min(0.08, Math.max(0.001, timeSec - this.lastUpdateTime))
+        ? Math.min(0.05, Math.max(0.001, timeSec - this.lastUpdateTime))
         : 1 / 60;
     this.lastUpdateTime = timeSec;
 

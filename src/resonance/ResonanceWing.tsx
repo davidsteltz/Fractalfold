@@ -237,6 +237,22 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
     };
   }, []);
 
+  // Resume AudioContext cleanly if browser suspended it (e.g. tab background/sleep) on next user gesture
+  useEffect(() => {
+    if (audioStatus.mode === 'silent') return;
+    const onGesture = () => {
+      engineRef.current?.resumeIfNeeded();
+    };
+    window.addEventListener('pointerdown', onGesture, {passive: true});
+    window.addEventListener('touchstart', onGesture, {passive: true});
+    window.addEventListener('keydown', onGesture, {passive: true});
+    return () => {
+      window.removeEventListener('pointerdown', onGesture);
+      window.removeEventListener('touchstart', onGesture);
+      window.removeEventListener('keydown', onGesture);
+    };
+  }, [audioStatus.mode]);
+
   // Auto-quiet HUD after 2.8s of stillness when drawer is closed; wakes smoothly on pointer, touch, or keypress
   useEffect(() => {
     if (!hudCollapsed || galleryMode || drmModalOpen || recordingLoop) {

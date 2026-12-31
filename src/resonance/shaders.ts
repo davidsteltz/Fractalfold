@@ -2103,11 +2103,14 @@ void evalLayer1Field(vec2 uv, float motion, out vec3 fieldHaze, out vec3 distant
   vec2 fieldUv = compRot(uv - uMotionCurve * (uParallax.x * 0.45), uMotionRoll * 0.22);
   float r = length(fieldUv);
 
-  // Deep atmospheric gradient + gentle undulating volumetric haze
+  // Deep atmospheric gradient + gentle undulating volumetric haze + mid harmonic inner-field warmth
   float hazeWave = 0.5 + 0.5 * sin(fieldUv.x * 2.4 + uMotionPhase * 0.24) * cos(fieldUv.y * 2.1 - uMotionPhase * 0.19);
-  float depthHalo = exp(-r * 1.75) * (0.22 + 0.20 * uBass + 0.14 * uEnergy);
-  float roomVeil = smoothstep(1.25, 0.12, r) * (0.08 + 0.08 * hazeWave + 0.06 * uEnergy);
-  fieldHaze = mix(uColorGround, uColorMid, 0.55 + 0.35 * hazeWave) * (depthHalo + roomVeil);
+  float depthHalo = exp(-r * 1.75) * (0.22 + 0.20 * uBass + 0.14 * uEnergy + 0.09 * uMid);
+  float roomVeil = smoothstep(1.25, 0.12, r) * (0.08 + 0.08 * hazeWave + 0.06 * uEnergy + 0.05 * uHighMid);
+  float fieldWarmth = clamp(0.18 * uLowMid + 0.24 * uHighMid, 0.0, 0.34);
+  vec3 fieldBase = mix(uColorGround, uColorMid, 0.55 + 0.35 * hazeWave);
+  vec3 fieldWarm = mix(fieldBase, mix(uColorAccent, uColorHighlight, 0.35), fieldWarmth * smoothstep(1.15, 0.15, r));
+  fieldHaze = fieldWarm * (depthHalo + roomVeil);
 
   // Distant multi-plane parallax starfield with subtle dissolving exposure trails (honors Starfield toggle)
   distantStars = vec3(0.0);
@@ -2123,7 +2126,9 @@ void evalLayer1Field(vec2 uv, float motion, out vec3 fieldHaze, out vec3 distant
       starFlow = normalize(vec2(-0.83, 0.55));
     }
     vec2 starPerp = vec2(-starFlow.y, starFlow.x);
-    float starTrailBoost = uMotionMode == 4 ? 0.35 : (0.75 + clamp(uMotionVelocity * 0.45, 0.0, 0.75) * motion);
+    float starTrailBoost = uMotionMode == 4
+      ? (0.35 + 0.12 * uBass * motion)
+      : (0.75 + (clamp(uMotionVelocity * 0.45, 0.0, 0.75) + 0.22 * uBass) * motion);
 
     for (int layer = 0; layer < FIELD_STAR_LAYERS; layer++) {
       float fl = float(layer);
@@ -2178,11 +2183,12 @@ void evalLayer1Field(vec2 uv, float motion, out vec3 fieldHaze, out vec3 distant
   }
 }
 
-// Layer 3 — Ribbons (1.1x–1.2x parallax, elastic/trailing): delicate brass-and-silk arcs banking into curveOffset & rollVel
+// Layer 3 — Ribbons (1.1x–1.2x parallax, elastic/trailing): delicate brass-and-silk arcs banking into curveOffset, rollVel & mid lift
 vec3 evalLayer3Ribbons(vec2 uv, float motion) {
-  // Trailing lag delta + banking tilt coupled directly to the Motion Conductor
+  // Trailing lag delta + banking tilt coupled directly to the Motion Conductor & mid harmonic lift
   vec2 lagDelta = (uMotionCurve - uMotionRibbonLag) * (uParallax.y * 0.62);
-  float bankTilt = uMotionRibbonRoll * 0.32 + clamp(uMotionRollVel * 0.16, -0.34, 0.34);
+  float midLean = (uLowMid - uHighMid) * 0.11 * motion;
+  float bankTilt = uMotionRibbonRoll * 0.32 + clamp(uMotionRollVel * 0.16, -0.34, 0.34) + midLean;
   vec2 ribUv = compRot(uv - uMotionCurve * (uParallax.y * 0.20) + lagDelta, bankTilt);
 
   float r = length(ribUv);
@@ -2190,12 +2196,14 @@ vec3 evalLayer3Ribbons(vec2 uv, float motion) {
   vec3 ribbons = vec3(0.0);
 
   float tFlow = uMotionPhase * 0.34 * motion;
-  float lowMod = 0.012 + 0.072 * uLowMid * motion + 0.034 * uBass * motion;
-  float highMod = 0.010 + 0.058 * uHighMid * motion + 0.026 * uHigh * motion;
-  float bankWarp = clamp(uMotionRollVel * 0.04, -0.025, 0.025);
+  float lowMod = 0.012 + 0.078 * uLowMid * motion + 0.036 * uBass * motion;
+  float highMod = 0.010 + 0.066 * uHighMid * motion + 0.026 * uHigh * motion;
+  float bankWarp = clamp(uMotionRollVel * 0.04 + midLean * 0.12, -0.028, 0.028);
+  // Broad smooth phase ripple propagated from bass swell across the ribbon chamber
+  float bassRipple = sin(r * 9.0 - uMotionPhase * 1.15) * (0.014 * uBass + 0.008 * uBeat) * motion;
 
   // Arc 1: Inner fine brass harmonic filament
-  float r1 = 0.26 + 0.042 * uBass * motion + 0.018 * uBeat * motion
+  float r1 = 0.26 + 0.042 * uBass * motion + 0.018 * uBeat * motion + bassRipple
     + lowMod * sin(2.0 * theta + tFlow * 1.1)
     + highMod * 0.42 * cos(5.0 * theta - tFlow * 1.55)
     + bankWarp * sin(theta);
@@ -2206,7 +2214,7 @@ vec3 evalLayer3Ribbons(vec2 uv, float motion) {
   ribbons += mix(uColorAccent, uColorHighlight, 0.35) * (core1 * (0.28 + 0.18 * uBeat) + veil1) * arcFade1;
 
   // Arc 2: Mid silk-vellum harmonic wave
-  float r2 = 0.37 + 0.036 * uMid * motion
+  float r2 = 0.37 + 0.042 * uMid * motion + bassRipple * 0.85
     + highMod * sin(3.0 * theta - tFlow * 0.88 + 1.1)
     + lowMod * 0.46 * sin(6.0 * theta + tFlow * 1.28)
     - bankWarp * cos(theta);
@@ -2217,8 +2225,8 @@ vec3 evalLayer3Ribbons(vec2 uv, float motion) {
   ribbons += mix(uColorHighlight, uColorAccent, 0.45) * (core2 * (0.22 + 0.16 * uEnergy) + veil2) * arcFade2;
 
   // Arc 3: Outer whisper glass-and-brass halo
-  float r3 = 0.48 + 0.030 * uEnergy * motion
-    + (lowMod * 0.52 + highMod * 0.52) * cos(4.0 * theta + tFlow * 0.68 - 0.6);
+  float r3 = 0.48 + 0.030 * uEnergy * motion + bassRipple * 0.65
+    + (lowMod * 0.56 + highMod * 0.56) * cos(4.0 * theta + tFlow * 0.68 - 0.6);
   float d3 = abs(r - r3);
   float arcFade3 = 0.26 + 0.74 * smoothstep(-0.20, 0.85, sin(theta * 2.0 - tFlow * 0.50));
   float core3 = smoothstep(0.0034, 0.0005, d3);
@@ -2232,7 +2240,9 @@ vec3 evalLayer3Ribbons(vec2 uv, float motion) {
 // Layer 4 — Dust (1.35x–1.6x parallax, brisk foreground): motes with delicate dissolving velocity trails aligned to motion vector
 vec3 evalLayer4Dust(vec2 uv, float motion) {
   vec3 dust = vec3(0.0);
-  vec2 shiftedUv = compRot(uv - uMotionCurve * (uParallax.z * 0.30), uMotionRoll * 0.45);
+  float trebleScale = uMotionMode == 4 ? 0.25 : 1.0;
+  vec2 trebleDrift = vec2(cos(uMotionPhase * 0.9), sin(uMotionPhase * 0.7)) * (0.012 * uHigh * motion * trebleScale);
+  vec2 shiftedUv = compRot(uv - uMotionCurve * (uParallax.z * 0.30) + trebleDrift, uMotionRoll * 0.45);
   float rShift = max(length(shiftedUv), 0.001);
 
   // Local kinetic flow unit vector matching the active motion mode's true screen-space travel
@@ -2246,10 +2256,10 @@ vec3 evalLayer4Dust(vec2 uv, float motion) {
   }
   vec2 perpDir = vec2(-flowDir.y, flowDir.x);
 
-  // Subtle exposure-blur tail length (kept especially restrained & clean on Chladni Plate mode 4)
+  // Subtle exposure-blur tail length extended softly by bass swell (kept especially restrained & clean on Chladni Plate mode 4)
   float tailFactor = uMotionMode == 4
-    ? 1.75
-    : (2.75 + clamp(uMotionVelocity * 1.85, 0.0, 2.25) * motion);
+    ? (1.75 + 0.22 * uBass * motion)
+    : (2.75 + (clamp(uMotionVelocity * 1.85, 0.0, 2.25) + 0.65 * uBass) * motion);
 
   for (int layer = 0; layer < DUST_LAYERS; layer++) {
     float fl = float(layer);
@@ -2295,7 +2305,7 @@ vec3 evalLayer4Dust(vec2 uv, float motion) {
       // Tiny luminous core + whisper-thin dissolving exposure trail behind direction of travel
       float coreR = mix(0.024, 0.050, fract(h1 * 17.3)) / (0.85 + fl * 0.2);
       float core = smoothstep(coreR, coreR * 0.16, headDist);
-      float glint = smoothstep(coreR * 0.52, 0.0, headDist) * (0.28 + 0.52 * uHigh);
+      float glint = smoothstep(coreR * 0.52, 0.0, headDist) * (0.28 + 0.58 * uHigh * trebleScale);
 
       float tailLen = coreR * tailFactor;
       float uTail = clamp(-s / max(tailLen, 1e-4), 0.0, 1.0);
@@ -2303,10 +2313,10 @@ vec3 evalLayer4Dust(vec2 uv, float motion) {
       float crossProfile = exp(-(perp * perp) / max(tailWidth * tailWidth * 0.65, 1e-5));
       float behindMask = smoothstep(coreR * 0.36, -coreR * 0.18, s);
       float tailDissolve = pow(1.0 - uTail, 2.2) * exp(-uTail * 1.4) * smoothstep(1.0, 0.80, uTail) * behindMask;
-      float trail = crossProfile * tailDissolve * (0.34 + 0.22 * uEnergy);
+      float trail = crossProfile * tailDissolve * (0.34 + 0.22 * uEnergy + 0.12 * uBass * trebleScale);
 
       float twinkle = 0.58 + 0.42 * sin(uTime * (0.95 + h2 * 1.35) * motion + h1 * 25.0);
-      float intensity = (core * 0.72 + glint * 0.45 + trail) * twinkle * alpha * (0.09 + 0.16 * uHigh + 0.06 * uEnergy) / depth;
+      float intensity = (core * 0.72 + glint * 0.45 + trail) * twinkle * alpha * (0.09 + 0.17 * uHigh * trebleScale + 0.06 * uEnergy) / depth;
       vec3 tint = mix(uColorHighlight, uColorAccent, fract(h2 * 13.7));
       dust += tint * intensity;
     }
@@ -2367,23 +2377,28 @@ void main() {
     }
   }
 
-  // Layer 5 — Lighting (reactive envelope sweeping with curveOffset, roll, bass & treble)
+  // Layer 5 — Lighting (reactive envelope sweeping with curveOffset, roll, bass warmth & treble edge glints)
   if (uLightingWeight > 0.005) {
     vec3 keyDir = length(uMotionLightDir) > 0.1
       ? normalize(uMotionLightDir)
       : normalize(vec3(0.62, 0.48, 0.52));
 
-    // Sweeping raking key sheen across the viewport
+    // Sweeping raking key sheen across the viewport + bass warm nudge onto fractal ridges
     float keySweep = clamp(dot(uv, keyDir.xy) * 0.65 + 0.45, 0.0, 1.0);
-    float rakingWash = pow(keySweep, 2.2) * (0.036 + 0.064 * uHigh + 0.042 * uBass + 0.048 * uBeat);
-    col += mix(uColorHighlight, uColorAccent, 0.32)
-      * (rakingWash * uLightingWeight * (0.45 + 0.55 * heroLuma + 0.35 * ridgePresence));
+    float rakingWash = pow(keySweep, 2.2) * (0.036 + 0.064 * uHigh + 0.048 * uBass + 0.048 * uBeat);
+    vec3 warmBassTint = mix(uColorHighlight, uColorAccent, clamp(0.32 + 0.38 * uBass, 0.0, 0.72));
+    col += warmBassTint
+      * (rakingWash * uLightingWeight * (0.45 + 0.55 * heroLuma + 0.42 * ridgePresence));
+
+    // Restrained treble specular edge glint kissing illuminated fractal ridges
+    float trebleGlint = pow(keySweep, 3.6) * (0.048 * uHigh * motion) * (0.28 + 0.72 * ridgePresence + 0.35 * heroLuma);
+    col += uColorHighlight * (trebleGlint * uLightingWeight);
 
     // Soft directional Fresnel rim glow along screen periphery catching beat & treble
     float edgeDist = length(uv - uMotionCurve * 0.12);
     float rimBand = smoothstep(0.32, 0.88, edgeDist) * smoothstep(1.36, 0.72, edgeDist);
     float rimDir = 0.45 + 0.55 * keySweep;
-    col += mix(uColorAccent, uColorHighlight, 0.50) * (rimBand * rimDir * (0.034 + 0.068 * uHigh + 0.085 * uBeat) * uLightingWeight);
+    col += mix(uColorAccent, uColorHighlight, 0.45 - 0.18 * uBass) * (rimBand * rimDir * (0.034 + 0.068 * uHigh + 0.085 * uBeat) * uLightingWeight);
 
     // Gentle volumetric depth fog anchored at the active motion vanishing point
     float vpGlow = exp(-length(uv - uMotionCurve * 0.28) * 2.3) * (0.030 + 0.068 * uBass + 0.052 * uEnergy);

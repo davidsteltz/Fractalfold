@@ -40,6 +40,13 @@ export interface MotionState {
   scale: number;
   /** Scalar forward/drift velocity driving parallax, dust stretch, and ribbon lag */
   velocity: number;
+  /** Second-order spring/inertia state for velocity, curveOffset, and roll banking (zero allocations) */
+  velocityVel: number;
+  curveVelX: number;
+  curveVelY: number;
+  rollAccum: number;
+  rollBank: number;
+  rollBankVel: number;
   /** Second-order viscously damped camera/motion physics envelopes */
   bass: number;
   lowMid: number;
@@ -286,6 +293,12 @@ export function createMotionState(shaderId: ResonanceShaderId): MotionState {
     zoom: 1.0,
     scale: 1.0,
     velocity: profile.baseSpeed,
+    velocityVel: 0,
+    curveVelX: 0,
+    curveVelY: 0,
+    rollAccum: 0,
+    rollBank: 0,
+    rollBankVel: 0,
     bass: 0.2,
     lowMid: 0.18,
     highMid: 0.15,
@@ -352,9 +365,35 @@ function dampViscous2ndOrder(
 }
 
 /**
+ * Sub-stepped damped second-order spring/inertia integrator so turns, banking lean,
+ * and forward velocity carry physical weight without frame-rate dependence or snapping.
+ */
+function stepSpring2ndOrder(
+  pos: number,
+  vel: number,
+  target: number,
+  dt: number,
+  omega: number,
+  zeta: number,
+): [nextPos: number, nextVel: number] {
+  const steps = dt > 0.025 ? 2 : 1;
+  const h = dt / steps;
+  const omegaSq = omega * omega;
+  const damp = 2.0 * zeta * omega;
+  let p = pos;
+  let v = vel;
+  for (let i = 0; i < steps; i++) {
+    const accel = (target - p) * omegaSq - damp * v;
+    v += accel * h;
+    p += v * h;
+  }
+  return [p, v];
+}
+
+/**
  * Steps the Shared Motion Conductor in-place (zero allocations, zero React re-renders).
  * Drives all 5 visualizer layers from a single continuous physics state synchronized with
- * second-order viscously damped audio envelopes and graceful idle motion.
+ * asymmetric "ink in water" audio envelopes, 2nd-order spring/inertia motion, and graceful idle drift.
  */
 export function stepMotionConductor(
   state: MotionState,
@@ -365,7 +404,8 @@ export function stepMotionConductor(
   reducedMotion: boolean,
   diveZoomOverride?: number,
 ): MotionState {
-  const clampedDt = Math.min(0.08, Math.max(0.001, dt));
+  // Clamp dt tightly so tab switches / backgrounded frames never jump physics or springs
+  const clampedDt = Math.min(0.05, Math.max(0.001, dt));
   const profile = getVisualizerMotionProfile(shaderId);
   const motionScale = reducedMotion ? 0.45 : 1.0;
 
@@ -441,59 +481,71 @@ export function stepMotionConductor(
     settleRate * 1.25,
   );
 
-  // Fast musical visual envelopes: preserve kick/snare/hi-hat transients with ultra-light corner smoothing
-  const visRise = reducedMotion ? 12.0 : 26.0;
-  const visSettle = reducedMotion ? 4.5 : 8.5;
-  const beatRise = reducedMotion ? 18.0 : 40.0;
-  const beatSettle = reducedMotion ? 5.5 : 10.5;
+  // Band-specific Asymmetric "Ink in Water" visual envelopes:
+  // Bass: ~65-90 ms warm bloom / ~450-650 ms silk fade
+  // Mid:  ~55-80 ms warm bloom / ~350-520 ms silk fade
+  // Treble: ~40-65 ms crisp bloom / ~220-360 ms silk fade
+  const attackScale = reducedMotion ? 0.56 : 1.0;
+  const releaseScale = reducedMotion ? 0.68 : 1.0;
+
+  const bassRise = 36.0 * attackScale;
+  const bassSettle = 3.8 * releaseScale;
+  const midRise = 42.0 * attackScale;
+  const midSettle = 4.8 * releaseScale;
+  const trebleRise = 52.0 * attackScale;
+  const trebleSettle = 7.2 * releaseScale;
+  const energyRise = 30.0 * attackScale;
+  const energySettle = 3.5 * releaseScale;
+  const beatRise = 54.0 * attackScale;
+  const beatSettle = 5.2 * releaseScale;
 
   [state.visBass, state.visBassPre] = dampViscous2ndOrder(
     state.visBass,
     state.visBassPre,
     targetBass,
     clampedDt,
-    visRise,
-    visSettle,
+    bassRise,
+    bassSettle,
   );
   [state.visLowMid, state.visLowMidPre] = dampViscous2ndOrder(
     state.visLowMid,
     state.visLowMidPre,
     targetLowMid,
     clampedDt,
-    visRise,
-    visSettle,
+    midRise,
+    midSettle,
   );
   [state.visHighMid, state.visHighMidPre] = dampViscous2ndOrder(
     state.visHighMid,
     state.visHighMidPre,
     targetHighMid,
     clampedDt,
-    visRise * 1.05,
-    visSettle * 1.05,
+    midRise * 1.05,
+    midSettle * 1.08,
   );
   [state.visMid, state.visMidPre] = dampViscous2ndOrder(
     state.visMid,
     state.visMidPre,
     targetMid,
     clampedDt,
-    visRise,
-    visSettle,
+    midRise,
+    midSettle,
   );
   [state.visTreble, state.visTreblePre] = dampViscous2ndOrder(
     state.visTreble,
     state.visTreblePre,
     targetTreble,
     clampedDt,
-    visRise * 1.15,
-    visSettle * 1.1,
+    trebleRise,
+    trebleSettle,
   );
   [state.visEnergy, state.visEnergyPre] = dampViscous2ndOrder(
     state.visEnergy,
     state.visEnergyPre,
     targetEnergy,
     clampedDt,
-    visRise * 0.85,
-    visSettle * 0.9,
+    energyRise,
+    energySettle,
   );
   [state.visBeat, state.visBeatPre] = dampViscous2ndOrder(
     state.visBeat,
@@ -504,37 +556,64 @@ export function stepMotionConductor(
     beatSettle,
   );
 
-  // Unified forward/dive velocity (viscously smoothed so surges bloom and glide like fluid)
+  // Second-order spring/inertia on forward velocity so surges accelerate with physical weight and coast smoothly
   const targetVel =
     profile.baseSpeed *
     motionScale *
-    (1.0 + state.bass * 0.28 + state.energy * 0.16 + state.beat * 0.12);
-  state.velocity += (targetVel - state.velocity) * expAlpha(clampedDt, 2.2);
+    (1.0 + state.visBass * 0.28 + state.visEnergy * 0.16 + state.visBeat * 0.12);
+  [state.velocity, state.velocityVel] = stepSpring2ndOrder(
+    state.velocity,
+    state.velocityVel,
+    targetVel,
+    clampedDt,
+    reducedMotion ? 2.6 : 3.8,
+    0.94,
+  );
 
   state.travel += state.velocity * clampedDt;
   state.phase += (0.40 + state.velocity * 0.44) * clampedDt;
 
-  // Cohesive lateral/vertical curve offset and analytical curve slope for banking lean
+  // Cohesive lateral/vertical curve offset guided by a 2nd-order damped spring so curves carry momentum
   const [ampX, ampY] = profile.curveAmp;
   const [freqX, freqY] = profile.curveFreq;
   const targetCurveX = ampX * Math.sin(state.travel * freqX);
   const targetCurveY = ampY * Math.cos(state.travel * freqY);
-  const curveLerp = expAlpha(clampedDt, 2.8);
-  state.curveOffsetX += (targetCurveX - state.curveOffsetX) * curveLerp;
-  state.curveOffsetY += (targetCurveY - state.curveOffsetY) * curveLerp;
+  const curveOmega = reducedMotion ? 2.2 : 3.1;
+  [state.curveOffsetX, state.curveVelX] = stepSpring2ndOrder(
+    state.curveOffsetX,
+    state.curveVelX,
+    targetCurveX,
+    clampedDt,
+    curveOmega,
+    0.92,
+  );
+  [state.curveOffsetY, state.curveVelY] = stepSpring2ndOrder(
+    state.curveOffsetY,
+    state.curveVelY,
+    targetCurveY,
+    clampedDt,
+    curveOmega,
+    0.92,
+  );
 
-  // Gentle viscous banking derivative: leaning smoothly into tunnel & spiral turns without snapping
+  // Second-order spring banking on roll: leans smoothly into tunnel turns & mid harmonic lifts and settles naturally
   const curveSlopeX = ampX * freqX * Math.cos(state.travel * freqX);
-  const bankTarget = -curveSlopeX * profile.bankStrength * 2.0;
+  const midBankBias = (state.visMid - 0.18) * 0.14 * profile.bankStrength * Math.sign(profile.rollSpeed || 1);
+  const bankTarget = -curveSlopeX * profile.bankStrength * 2.0 + midBankBias;
   const baseRollRate =
-    (profile.rollSpeed + (state.mid - 0.2) * 0.045 * Math.sign(profile.rollSpeed || 1)) *
+    (profile.rollSpeed + (state.visMid - 0.2) * 0.045 * Math.sign(profile.rollSpeed || 1)) *
     motionScale;
-  const prevRoll = state.roll;
-  const nextRoll = prevRoll + baseRollRate * clampedDt;
-  const bankedRoll = nextRoll + (bankTarget - Math.sin(prevRoll) * 0.08) * expAlpha(clampedDt, 1.5);
-  const rawRollVel = (bankedRoll - prevRoll) / clampedDt;
-  state.roll = bankedRoll;
-  state.rollVel += (rawRollVel - state.rollVel) * expAlpha(clampedDt, 3.2);
+  state.rollAccum += baseRollRate * clampedDt;
+  [state.rollBank, state.rollBankVel] = stepSpring2ndOrder(
+    state.rollBank,
+    state.rollBankVel,
+    bankTarget,
+    clampedDt,
+    reducedMotion ? 2.3 : 3.2,
+    0.90,
+  );
+  state.roll = state.rollAccum + state.rollBank;
+  state.rollVel = baseRollRate + state.rollBankVel;
 
   // Layer 3 Ribbons elastic trailing lag (soft viscous spring following curveOffset & roll)
   const lagAlpha = expAlpha(clampedDt, profile.ribbonLag * 0.85);
@@ -548,16 +627,16 @@ export function stepMotionConductor(
     state.zoom = safeZoom;
     state.scale = 1.0 / safeZoom;
   } else {
-    const targetZoom = 1.0 + state.bass * 0.075 + state.beat * 0.03;
-    state.zoom += (targetZoom - state.zoom) * expAlpha(clampedDt, 2.8);
+    const targetZoom = 1.0 + state.visBass * 0.08 + state.visBeat * 0.035;
+    state.zoom += (targetZoom - state.zoom) * expAlpha(clampedDt, 3.6);
     state.scale = 1.0 / Math.max(0.25, state.zoom);
   }
 
-  // Layer 5 Sweeping directional key light synchronized with curveOffset, roll, bass, and treble
+  // Layer 5 Sweeping directional key light synchronized with curveOffset, roll, bass warmth, and treble elevation
   const lightAngle = state.phase * 0.28 + state.roll * 0.55 + state.curveOffsetX * 1.15;
-  const lx = 0.68 * Math.cos(lightAngle) + state.curveOffsetX * 0.45;
-  const ly = 0.42 + 0.28 * Math.sin(lightAngle) + state.curveOffsetY * 0.45 + state.treble * 0.14;
-  const lz = 0.52 + state.bass * 0.14;
+  const lx = 0.68 * Math.cos(lightAngle) + state.curveOffsetX * 0.45 + state.visBass * 0.08;
+  const ly = 0.42 + 0.28 * Math.sin(lightAngle) + state.curveOffsetY * 0.45 + state.visTreble * 0.16;
+  const lz = 0.52 + state.visBass * 0.16;
   const lLen = Math.hypot(lx, ly, lz) || 1.0;
   state.lightDirX = lx / lLen;
   state.lightDirY = ly / lLen;

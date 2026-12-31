@@ -740,7 +740,7 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
           return;
         }
 
-        const dt = Math.min(0.08, Math.max(0.001, (now - lastFrameNow) / 1000));
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastFrameNow) / 1000));
         lastFrameNow = now;
         const reduced = propsRef.current.reducedMotion;
         effectiveTime += dt * (reduced ? 0.45 : 1.0);
