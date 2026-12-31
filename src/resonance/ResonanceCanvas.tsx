@@ -86,13 +86,10 @@ interface CompiledProgram {
   locMotionVelocity: WebGLUniformLocation | null;
   locMotionLightDir: WebGLUniformLocation | null;
   // Mandelbrot Infinite Dive uniforms (null for non-dive shaders)
-  locDiveCenterA: WebGLUniformLocation | null;
-  locDiveZoomA: WebGLUniformLocation | null;
-  locDiveAngleA: WebGLUniformLocation | null;
-  locDiveCenterB: WebGLUniformLocation | null;
-  locDiveZoomB: WebGLUniformLocation | null;
-  locDiveAngleB: WebGLUniformLocation | null;
-  locDiveBlend: WebGLUniformLocation | null;
+  locDiveCenter: WebGLUniformLocation | null;
+  locDiveZoom: WebGLUniformLocation | null;
+  locDiveAngle: WebGLUniformLocation | null;
+  locDiveMist: WebGLUniformLocation | null;
 }
 
 interface CompositeProgram {
@@ -166,13 +163,10 @@ function buildCompiledProgram(
     locMotionRollVel: gl.getUniformLocation(program, 'uMotionRollVel'),
     locMotionVelocity: gl.getUniformLocation(program, 'uMotionVelocity'),
     locMotionLightDir: gl.getUniformLocation(program, 'uMotionLightDir'),
-    locDiveCenterA: gl.getUniformLocation(program, 'uDiveCenterA'),
-    locDiveZoomA: gl.getUniformLocation(program, 'uDiveZoomA'),
-    locDiveAngleA: gl.getUniformLocation(program, 'uDiveAngleA'),
-    locDiveCenterB: gl.getUniformLocation(program, 'uDiveCenterB'),
-    locDiveZoomB: gl.getUniformLocation(program, 'uDiveZoomB'),
-    locDiveAngleB: gl.getUniformLocation(program, 'uDiveAngleB'),
-    locDiveBlend: gl.getUniformLocation(program, 'uDiveBlend'),
+    locDiveCenter: gl.getUniformLocation(program, 'uDiveCenter'),
+    locDiveZoom: gl.getUniformLocation(program, 'uDiveZoom'),
+    locDiveAngle: gl.getUniformLocation(program, 'uDiveAngle'),
+    locDiveMist: gl.getUniformLocation(program, 'uDiveMist'),
   };
 }
 
@@ -466,8 +460,8 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
         if (prog.locResolution) gl.uniform2f(prog.locResolution, w, h);
         if (prog.locTime) gl.uniform1f(prog.locTime, timeSec);
         if (prog.locBass) gl.uniform1f(prog.locBass, motionState.bass);
-        if (prog.locLowMid) gl.uniform1f(prog.locLowMid, bands.lowMid);
-        if (prog.locHighMid) gl.uniform1f(prog.locHighMid, bands.highMid);
+        if (prog.locLowMid) gl.uniform1f(prog.locLowMid, motionState.lowMid);
+        if (prog.locHighMid) gl.uniform1f(prog.locHighMid, motionState.highMid);
         if (prog.locMid) gl.uniform1f(prog.locMid, motionState.mid);
         if (prog.locHigh) gl.uniform1f(prog.locHigh, motionState.treble);
         if (prog.locEnergy) gl.uniform1f(prog.locEnergy, motionState.energy);
@@ -502,17 +496,12 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
         }
 
         // Mandelbrot Infinite Dive native highp float32 landmark uniforms (no-op for other shaders)
-        if (prog.locDiveCenterA) {
-          gl.uniform2f(prog.locDiveCenterA, mandelbrotTour.centerAX, mandelbrotTour.centerAY);
+        if (prog.locDiveCenter) {
+          gl.uniform2f(prog.locDiveCenter, mandelbrotTour.centerX, mandelbrotTour.centerY);
         }
-        if (prog.locDiveZoomA) gl.uniform1f(prog.locDiveZoomA, mandelbrotTour.zoomA);
-        if (prog.locDiveAngleA) gl.uniform1f(prog.locDiveAngleA, mandelbrotTour.angleA);
-        if (prog.locDiveCenterB) {
-          gl.uniform2f(prog.locDiveCenterB, mandelbrotTour.centerBX, mandelbrotTour.centerBY);
-        }
-        if (prog.locDiveZoomB) gl.uniform1f(prog.locDiveZoomB, mandelbrotTour.zoomB);
-        if (prog.locDiveAngleB) gl.uniform1f(prog.locDiveAngleB, mandelbrotTour.angleB);
-        if (prog.locDiveBlend) gl.uniform1f(prog.locDiveBlend, mandelbrotTour.blend);
+        if (prog.locDiveZoom) gl.uniform1f(prog.locDiveZoom, mandelbrotTour.zoom);
+        if (prog.locDiveAngle) gl.uniform1f(prog.locDiveAngle, mandelbrotTour.angle);
+        if (prog.locDiveMist) gl.uniform1f(prog.locDiveMist, mandelbrotTour.mist);
 
         gl.drawArrays(gl.TRIANGLES, 0, 6);
       };
@@ -548,8 +537,8 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
         if (comp.locResolution) gl.uniform2f(comp.locResolution, w, h);
         if (comp.locTime) gl.uniform1f(comp.locTime, timeSec);
         if (comp.locBass) gl.uniform1f(comp.locBass, motionState.bass);
-        if (comp.locLowMid) gl.uniform1f(comp.locLowMid, bands.lowMid);
-        if (comp.locHighMid) gl.uniform1f(comp.locHighMid, bands.highMid);
+        if (comp.locLowMid) gl.uniform1f(comp.locLowMid, motionState.lowMid);
+        if (comp.locHighMid) gl.uniform1f(comp.locHighMid, motionState.highMid);
         if (comp.locMid) gl.uniform1f(comp.locMid, motionState.mid);
         if (comp.locHigh) gl.uniform1f(comp.locHigh, motionState.treble);
         if (comp.locEnergy) gl.uniform1f(comp.locEnergy, motionState.energy);
@@ -755,12 +744,12 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
         // Advance continuous Mandelbrot Infinite Dive tour when active or crossfading
         if (currentShaderId === 'mandelbrot-dive' || prevShaderId === 'mandelbrot-dive') {
           mandelbrotProgress +=
-            dt * computeMandelbrotDiveRate(latestBands.bass, latestBands.energy, reduced);
+            dt * computeMandelbrotDiveRate(motionState.bass, motionState.energy, reduced);
           writeMandelbrotTourState(
             mandelbrotTour,
             mandelbrotProgress,
-            latestBands.bass,
-            latestBands.mid,
+            motionState.bass,
+            motionState.mid,
           );
         }
 
@@ -772,7 +761,7 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
           currentShaderId,
           propsRef.current.layerVisibility,
           reduced,
-          currentShaderId === 'mandelbrot-dive' ? mandelbrotTour.zoomA : undefined,
+          currentShaderId === 'mandelbrot-dive' ? mandelbrotTour.zoom : undefined,
         );
 
         const comp = getCompositeProgram(tier);

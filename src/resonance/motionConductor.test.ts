@@ -121,3 +121,54 @@ test('stepMotionConductor strictly clamps dive zoom within highp float32 bounds 
   assert.ok(state.wDust < 0.01);
   assert.ok(state.wLighting < 0.01);
 });
+
+test('stepMotionConductor applies 2nd-order viscous inertia without snapping and tames Kaleido-Torus motion', () => {
+  const kaleido = getVisualizerMotionProfile('kaleido-torus');
+  assert.ok(kaleido.baseSpeed <= 0.7, `expected calm kaleido speed, got ${kaleido.baseSpeed}`);
+  assert.ok(kaleido.rollSpeed <= 0.04, `expected calm kaleido rollSpeed, got ${kaleido.rollSpeed}`);
+  assert.ok(kaleido.bankStrength <= 0.25, `expected calm kaleido bankStrength, got ${kaleido.bankStrength}`);
+
+  const state = createMotionState('kaleido-torus');
+  // Settle cleanly at zero first
+  for (let i = 0; i < 180; i++) {
+    stepMotionConductor(
+      state,
+      1 / 60,
+      {bass: 0, lowMid: 0, highMid: 0, mid: 0, high: 0, energy: 0, beat: 0, rawRms: 0},
+      'kaleido-torus',
+      DEFAULT_LAYER_VISIBILITY,
+      false,
+    );
+  }
+  const zeroBass = state.bass;
+
+  // Apply a sudden step impulse to 1.0: 2nd-order filter should bloom gradually (tiny delta on frame 1, never snapping or overshooting)
+  stepMotionConductor(
+    state,
+    1 / 60,
+    {bass: 1, lowMid: 1, highMid: 1, mid: 1, high: 1, energy: 1, beat: 1, rawRms: 1},
+    'kaleido-torus',
+    DEFAULT_LAYER_VISIBILITY,
+    false,
+  );
+  const frame1Delta = state.bass - zeroBass;
+  assert.ok(frame1Delta < 0.01, `2nd-order filter should have gentle onset, got ${frame1Delta}`);
+
+  let prevBass = state.bass;
+  let peakLowMid = state.lowMid;
+  for (let i = 0; i < 60; i++) {
+    stepMotionConductor(
+      state,
+      1 / 60,
+      {bass: 1, lowMid: 1, highMid: 1, mid: 1, high: 1, energy: 1, beat: 1, rawRms: 1},
+      'kaleido-torus',
+      DEFAULT_LAYER_VISIBILITY,
+      false,
+    );
+    assert.ok(state.bass >= prevBass, 'monotonically blooms toward sustained peak without ringing');
+    assert.ok(state.bass <= 1.0 && state.lowMid <= 1.0 && state.highMid <= 1.0);
+    prevBass = state.bass;
+    peakLowMid = Math.max(peakLowMid, state.lowMid);
+  }
+  assert.ok(peakLowMid > 0.7 && peakLowMid < 0.99);
+});

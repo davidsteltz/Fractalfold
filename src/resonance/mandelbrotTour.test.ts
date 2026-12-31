@@ -3,10 +3,10 @@ import test from 'node:test';
 import {
   computeMandelbrotDiveRate,
   createMandelbrotTourState,
-  MANDELBROT_HANDOFF_START,
   MANDELBROT_LANDMARKS,
   MANDELBROT_MAX_SAFE_ZOOM,
   MANDELBROT_MIN_HALF_WIDTH,
+  MANDELBROT_MIST_HALF_SPAN,
   writeMandelbrotTourState,
 } from './mandelbrotTour';
 
@@ -65,7 +65,7 @@ function sampleAnalyticDeFloat32(
 
 test('all four landmarks stay strictly inside the highp float32 envelope (half-width >= 5e-5) across the entire tour', () => {
   assert.ok(MANDELBROT_MIN_HALF_WIDTH >= 5e-5);
-  assert.ok(MANDELBROT_HANDOFF_START >= 0.6 && MANDELBROT_HANDOFF_START <= 0.7);
+  assert.ok(MANDELBROT_MIST_HALF_SPAN > 0.01 && MANDELBROT_MIST_HALF_SPAN <= 0.04);
 
   const state = createMandelbrotTourState();
   for (let step = 0; step <= 400; step++) {
@@ -73,16 +73,12 @@ test('all four landmarks stay strictly inside the highp float32 envelope (half-w
     writeMandelbrotTourState(state, progress, 1.0, 1.0);
 
     assert.ok(
-      state.zoomA <= MANDELBROT_MAX_SAFE_ZOOM,
-      `zoomA exceeded safe float32 ceiling at progress=${progress}: ${state.zoomA}`,
+      state.zoom <= MANDELBROT_MAX_SAFE_ZOOM,
+      `zoom exceeded safe float32 ceiling at progress=${progress}: ${state.zoom}`,
     );
     assert.ok(
-      0.5 / state.zoomA >= 5e-5,
-      `viewport half-width A dipped below 5e-5 at progress=${progress}: ${0.5 / state.zoomA}`,
-    );
-    assert.ok(
-      0.5 / state.zoomB >= 5e-5,
-      `viewport half-width B dipped below 5e-5 at progress=${progress}: ${0.5 / state.zoomB}`,
+      0.5 / state.zoom >= 5e-5,
+      `viewport half-width dipped below 5e-5 at progress=${progress}: ${0.5 / state.zoom}`,
     );
   }
 });
@@ -141,51 +137,49 @@ test('all four boundary-hugging landmarks stay rich in analytic DE filaments in 
   }
 });
 
-test('writeMandelbrotTourState blends smoothly over the final 38% with C1-continuous zoom and roll across leg seams', () => {
+test('writeMandelbrotTourState performs a brief single-layer mist breath peaking at 1.0 across each landmark seam', () => {
   const state = createMandelbrotTourState();
 
-  // Pure dive portion has blend = 0 and monotonically growing exponential zoom
+  // Main dive body is 100% crisp with zero mist veil and monotonically growing exponential zoom
   writeMandelbrotTourState(state, 0.2, 0.3, 0.2);
-  assert.equal(state.landmarkAIndex, 0);
-  assert.equal(state.blend, 0);
-  const zoomEarly = state.zoomA;
+  assert.equal(state.landmarkIndex, 0);
+  assert.equal(state.mist, 0);
+  const zoomEarly = state.zoom;
 
-  writeMandelbrotTourState(state, 0.58, 0.3, 0.2);
-  assert.equal(state.blend, 0);
-  assert.ok(state.zoomA > zoomEarly * 4);
+  writeMandelbrotTourState(state, 0.90, 0.3, 0.2);
+  assert.equal(state.mist, 0);
+  assert.ok(state.zoom > zoomEarly * 12);
 
-  // Midpoint of the 38% handoff window sits squarely at 0.5 raised-cosine blend
-  const midHandoff = (MANDELBROT_HANDOFF_START + 1.0) * 0.5;
-  writeMandelbrotTourState(state, midHandoff, 0.0, 0.0);
-  assert.ok(Math.abs(state.blend - 0.5) < 1e-6);
+  // Entering the brief mist breath straddling the seam reaches ~0.5 halfway in and 1.0 right at the cut
+  writeMandelbrotTourState(state, 1.0 - MANDELBROT_MIST_HALF_SPAN * 0.5, 0.0, 0.0);
+  assert.ok(Math.abs(state.mist - 0.5) < 1e-6);
 
-  // Verify C0 and C1 continuity across leg boundary 0.999999 -> 1.000001
-  const eps = 1e-4;
-  const b1 = createMandelbrotTourState();
-  const b2 = createMandelbrotTourState();
-  const a1 = createMandelbrotTourState();
-  const a2 = createMandelbrotTourState();
-  writeMandelbrotTourState(b1, 1.0 - 2 * eps, 0.0, 0.0);
-  writeMandelbrotTourState(b2, 1.0 - eps, 0.0, 0.0);
-  writeMandelbrotTourState(a1, 1.0 + eps, 0.0, 0.0);
-  writeMandelbrotTourState(a2, 1.0 + 2 * eps, 0.0, 0.0);
+  const eps = 1e-5;
+  const before = createMandelbrotTourState();
+  const after = createMandelbrotTourState();
+  writeMandelbrotTourState(before, 1.0 - eps, 0.0, 0.0);
+  writeMandelbrotTourState(after, 1.0 + eps, 0.0, 0.0);
 
-  assert.ok(b2.blend > 0.999);
-  assert.equal(a1.blend, 0);
-  assert.equal(b2.landmarkBIndex, a1.landmarkAIndex);
+  assert.equal(before.landmarkIndex, 0);
+  assert.equal(after.landmarkIndex, 1);
+  assert.ok(before.mist > 0.9999);
+  assert.ok(after.mist > 0.9999);
+  assert.ok(Math.abs(before.mist - after.mist) < 1e-6);
 
-  // Value continuity
-  assert.ok(Math.abs(Math.log(b2.zoomB) - Math.log(a1.zoomA)) < 0.005);
-  assert.ok(Math.abs(b2.angleB - a1.angleA) < 0.005);
+  // Emerging from the mist opens cleanly back to 0.0
+  writeMandelbrotTourState(state, 1.0 + MANDELBROT_MIST_HALF_SPAN * 0.5, 0.0, 0.0);
+  assert.ok(Math.abs(state.mist - 0.5) < 1e-6);
 
-  // Velocity (C1) continuity for both log-zoom rate and camera roll rate
-  const dLogZoomBefore = (Math.log(b2.zoomB) - Math.log(b1.zoomB)) / eps;
-  const dLogZoomAfter = (Math.log(a2.zoomA) - Math.log(a1.zoomA)) / eps;
-  assert.ok(Math.abs(dLogZoomBefore - dLogZoomAfter) < 0.05);
+  writeMandelbrotTourState(state, 1.0 + MANDELBROT_MIST_HALF_SPAN + 0.01, 0.0, 0.0);
+  assert.equal(state.mist, 0);
 
-  const dAngleBefore = (b2.angleB - b1.angleB) / eps;
-  const dAngleAfter = (a2.angleA - a1.angleA) / eps;
-  assert.ok(Math.abs(dAngleBefore - dAngleAfter) < 0.05);
+  // Full mist breath spans ~0.6–0.95s across active musical playback & idle drift
+  const musicRate = computeMandelbrotDiveRate(0.6, 0.5, false);
+  const breathDurationSec = (2 * MANDELBROT_MIST_HALF_SPAN) / musicRate;
+  assert.ok(
+    breathDurationSec >= 0.6 && breathDurationSec <= 0.95,
+    `expected ~0.6–0.9s mist breath, got ${breathDurationSec.toFixed(3)}s`,
+  );
 });
 
 test('computeMandelbrotDiveRate stays hypnotic at idle and scales gently with bass and reducedMotion', () => {

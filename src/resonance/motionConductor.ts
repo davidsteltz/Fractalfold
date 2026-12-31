@@ -40,12 +40,22 @@ export interface MotionState {
   scale: number;
   /** Scalar forward/drift velocity driving parallax, dust stretch, and ribbon lag */
   velocity: number;
-  /** Exponentially smoothed audio envelopes shared across all 5 layers */
+  /** Second-order viscously damped audio envelopes shared across all 5 layers */
   bass: number;
+  lowMid: number;
+  highMid: number;
   mid: number;
   treble: number;
   energy: number;
   beat: number;
+  /** Internal stage-1 pre-filter buffers for second-order "ink drops in water" damping (zero allocations) */
+  bassPre: number;
+  lowMidPre: number;
+  highMidPre: number;
+  midPre: number;
+  treblePre: number;
+  energyPre: number;
+  beatPre: number;
   /** Sweeping Layer 5 directional key light vector (unit-length) */
   lightDirX: number;
   lightDirY: number;
@@ -218,14 +228,14 @@ export const VISUALIZER_MOTION_PROFILES: Record<ResonanceShaderId, VisualizerMot
   },
   'kaleido-torus': {
     mode: 'tunnel',
-    baseSpeed: 1.18,
-    curveAmp: [0.46, 0.32],
-    curveFreq: [0.26, 0.21],
-    rollSpeed: 0.075,
-    bankStrength: 0.44,
-    ribbonLag: 2.35,
-    layers: {field: 0.38, fractals: 1.0, ribbons: 0.56, dust: 0.68, lighting: 0.76},
-    parallax: {field: 0.22, ribbons: 1.18, dust: 1.56},
+    baseSpeed: 0.62,
+    curveAmp: [0.26, 0.18],
+    curveFreq: [0.16, 0.13],
+    rollSpeed: 0.028,
+    bankStrength: 0.20,
+    ribbonLag: 2.8,
+    layers: {field: 0.38, fractals: 1.0, ribbons: 0.48, dust: 0.56, lighting: 0.72},
+    parallax: {field: 0.22, ribbons: 1.16, dust: 1.50},
   },
   'mandelbrot-dive': {
     mode: 'dive',
@@ -262,10 +272,19 @@ export function createMotionState(shaderId: ResonanceShaderId): MotionState {
     scale: 1.0,
     velocity: profile.baseSpeed,
     bass: 0.2,
+    lowMid: 0.18,
+    highMid: 0.15,
     mid: 0.18,
     treble: 0.14,
     energy: 0.18,
     beat: 0,
+    bassPre: 0.2,
+    lowMidPre: 0.18,
+    highMidPre: 0.15,
+    midPre: 0.18,
+    treblePre: 0.14,
+    energyPre: 0.18,
+    beatPre: 0,
     lightDirX: 0.62,
     lightDirY: 0.48,
     lightDirZ: 0.62,
@@ -285,9 +304,28 @@ function expAlpha(dt: number, rate: number): number {
 }
 
 /**
+ * Second-order critically/overdamped viscous filter ("ink drops in water"):
+ * eliminates first-derivative slope snaps on transient impacts so peaks bloom, drift, and settle fluidly.
+ */
+function dampViscous2ndOrder(
+  current: number,
+  pre: number,
+  target: number,
+  dt: number,
+  riseRate: number,
+  settleRate: number,
+): [nextVal: number, nextPre: number] {
+  const r1 = target > pre ? riseRate : settleRate * 1.15;
+  const nextPre = pre + (target - pre) * expAlpha(dt, r1);
+  const r2 = nextPre > current ? riseRate * 0.72 : settleRate;
+  const nextVal = current + (nextPre - current) * expAlpha(dt, r2);
+  return [nextVal, nextPre];
+}
+
+/**
  * Steps the Shared Motion Conductor in-place (zero allocations, zero React re-renders).
  * Drives all 5 visualizer layers from a single continuous physics state synchronized with
- * exponentially smoothed audio envelopes and graceful idle motion.
+ * second-order viscously damped audio envelopes and graceful idle motion.
  */
 export function stepMotionConductor(
   state: MotionState,
@@ -305,59 +343,112 @@ export function stepMotionConductor(
   state.mode = profile.mode;
   state.modeId = getMotionModeId(profile.mode);
 
-  // Exponentially smoothed audio envelopes (snappier attack, fluid musical release)
-  const attackRate = reducedMotion ? 5.0 : 9.5;
-  const releaseRate = reducedMotion ? 2.4 : 4.2;
+  // Second-order viscous damping ("ink drops in water") across every band so transients bloom softly
+  const riseRate = reducedMotion ? 2.6 : 4.4;
+  const settleRate = reducedMotion ? 1.1 : 1.75;
 
   const targetBass = Math.max(0, Math.min(1, bands.bass));
+  const targetLowMid = Math.max(0, Math.min(1, bands.lowMid));
+  const targetHighMid = Math.max(0, Math.min(1, bands.highMid));
   const targetMid = Math.max(0, Math.min(1, bands.mid));
   const targetTreble = Math.max(0, Math.min(1, bands.high));
   const targetEnergy = Math.max(0, Math.min(1, bands.energy));
   const targetBeat = Math.max(0, Math.min(1, bands.beat));
 
-  state.bass += (targetBass - state.bass) * expAlpha(clampedDt, targetBass > state.bass ? attackRate : releaseRate);
-  state.mid += (targetMid - state.mid) * expAlpha(clampedDt, targetMid > state.mid ? attackRate * 0.9 : releaseRate);
-  state.treble += (targetTreble - state.treble) * expAlpha(clampedDt, targetTreble > state.treble ? attackRate * 1.15 : releaseRate * 1.1);
-  state.energy += (targetEnergy - state.energy) * expAlpha(clampedDt, 3.8);
-  state.beat += (targetBeat - state.beat) * expAlpha(clampedDt, targetBeat > state.beat ? 16.0 : 5.5);
+  [state.bass, state.bassPre] = dampViscous2ndOrder(
+    state.bass,
+    state.bassPre,
+    targetBass,
+    clampedDt,
+    riseRate,
+    settleRate,
+  );
+  [state.lowMid, state.lowMidPre] = dampViscous2ndOrder(
+    state.lowMid,
+    state.lowMidPre,
+    targetLowMid,
+    clampedDt,
+    riseRate * 0.92,
+    settleRate,
+  );
+  [state.highMid, state.highMidPre] = dampViscous2ndOrder(
+    state.highMid,
+    state.highMidPre,
+    targetHighMid,
+    clampedDt,
+    riseRate * 0.96,
+    settleRate * 1.05,
+  );
+  [state.mid, state.midPre] = dampViscous2ndOrder(
+    state.mid,
+    state.midPre,
+    targetMid,
+    clampedDt,
+    riseRate * 0.92,
+    settleRate,
+  );
+  [state.treble, state.treblePre] = dampViscous2ndOrder(
+    state.treble,
+    state.treblePre,
+    targetTreble,
+    clampedDt,
+    riseRate * 1.12,
+    settleRate * 1.15,
+  );
+  [state.energy, state.energyPre] = dampViscous2ndOrder(
+    state.energy,
+    state.energyPre,
+    targetEnergy,
+    clampedDt,
+    riseRate * 0.78,
+    settleRate * 0.9,
+  );
+  [state.beat, state.beatPre] = dampViscous2ndOrder(
+    state.beat,
+    state.beatPre,
+    targetBeat,
+    clampedDt,
+    riseRate * 1.35,
+    settleRate * 1.25,
+  );
 
-  // Unified forward/dive velocity (smoothly paced at idle, lifts naturally with bass & beat)
+  // Unified forward/dive velocity (viscously smoothed so surges bloom and glide like fluid)
   const targetVel =
     profile.baseSpeed *
     motionScale *
-    (1.0 + state.bass * 0.36 + state.energy * 0.20 + state.beat * 0.24);
-  state.velocity += (targetVel - state.velocity) * expAlpha(clampedDt, 4.5);
+    (1.0 + state.bass * 0.28 + state.energy * 0.16 + state.beat * 0.12);
+  state.velocity += (targetVel - state.velocity) * expAlpha(clampedDt, 2.2);
 
   state.travel += state.velocity * clampedDt;
-  state.phase += (0.42 + state.velocity * 0.48) * clampedDt;
+  state.phase += (0.40 + state.velocity * 0.44) * clampedDt;
 
   // Cohesive lateral/vertical curve offset and analytical curve slope for banking lean
   const [ampX, ampY] = profile.curveAmp;
   const [freqX, freqY] = profile.curveFreq;
   const targetCurveX = ampX * Math.sin(state.travel * freqX);
   const targetCurveY = ampY * Math.cos(state.travel * freqY);
-  const curveLerp = expAlpha(clampedDt, 5.2);
+  const curveLerp = expAlpha(clampedDt, 2.8);
   state.curveOffsetX += (targetCurveX - state.curveOffsetX) * curveLerp;
   state.curveOffsetY += (targetCurveY - state.curveOffsetY) * curveLerp;
 
-  // Banking derivative: leaning naturally into tunnel & spiral turns
+  // Gentle viscous banking derivative: leaning smoothly into tunnel & spiral turns without snapping
   const curveSlopeX = ampX * freqX * Math.cos(state.travel * freqX);
-  const bankTarget = -curveSlopeX * profile.bankStrength * 2.2;
+  const bankTarget = -curveSlopeX * profile.bankStrength * 2.0;
   const baseRollRate =
-    (profile.rollSpeed + (state.mid - 0.2) * 0.09 * Math.sign(profile.rollSpeed || 1)) *
+    (profile.rollSpeed + (state.mid - 0.2) * 0.045 * Math.sign(profile.rollSpeed || 1)) *
     motionScale;
   const prevRoll = state.roll;
   const nextRoll = prevRoll + baseRollRate * clampedDt;
-  const bankedRoll = nextRoll + (bankTarget - Math.sin(prevRoll) * 0.08) * expAlpha(clampedDt, 2.2);
+  const bankedRoll = nextRoll + (bankTarget - Math.sin(prevRoll) * 0.08) * expAlpha(clampedDt, 1.5);
   const rawRollVel = (bankedRoll - prevRoll) / clampedDt;
   state.roll = bankedRoll;
-  state.rollVel += (rawRollVel - state.rollVel) * expAlpha(clampedDt, 6.0);
+  state.rollVel += (rawRollVel - state.rollVel) * expAlpha(clampedDt, 3.2);
 
-  // Layer 3 Ribbons elastic trailing lag (soft spring following curveOffset & roll)
-  const lagAlpha = expAlpha(clampedDt, profile.ribbonLag);
+  // Layer 3 Ribbons elastic trailing lag (soft viscous spring following curveOffset & roll)
+  const lagAlpha = expAlpha(clampedDt, profile.ribbonLag * 0.85);
   state.ribbonLagX += (state.curveOffsetX - state.ribbonLagX) * lagAlpha;
   state.ribbonLagY += (state.curveOffsetY - state.ribbonLagY) * lagAlpha;
-  state.ribbonRoll += (state.roll - state.ribbonRoll) * expAlpha(clampedDt, profile.ribbonLag * 0.85);
+  state.ribbonRoll += (state.roll - state.ribbonRoll) * expAlpha(clampedDt, profile.ribbonLag * 0.72);
 
   // Bounded zoom / scale (strictly inside highp float32 envelope for 2D dives)
   if (profile.mode === 'dive' && typeof diveZoomOverride === 'number' && isFinite(diveZoomOverride)) {
@@ -365,8 +456,8 @@ export function stepMotionConductor(
     state.zoom = safeZoom;
     state.scale = 1.0 / safeZoom;
   } else {
-    const targetZoom = 1.0 + state.bass * 0.09 + state.beat * 0.04;
-    state.zoom += (targetZoom - state.zoom) * expAlpha(clampedDt, 5.0);
+    const targetZoom = 1.0 + state.bass * 0.075 + state.beat * 0.03;
+    state.zoom += (targetZoom - state.zoom) * expAlpha(clampedDt, 2.8);
     state.scale = 1.0 / Math.max(0.25, state.zoom);
   }
 

@@ -52,18 +52,21 @@ test('all 14 shaders produce valid WebGL2 source code with 4-band and Motion Con
   }
 });
 
-test('Mandelbrot Infinite Dive uses explicit native highp float32, analytic DE relief normals, and alpha edge-guard', () => {
+test('Mandelbrot Infinite Dive uses explicit native highp float32, tightened DE hairline, and single-layer mist breath', () => {
   const src = getResonanceFragmentSource('mandelbrot-dive', 'auto');
-  assert.match(src, /uniform highp vec2 uDiveCenterA;/);
-  assert.match(src, /uniform highp vec2 uDiveCenterB;/);
-  assert.match(src, /uniform highp float uDiveBlend;/);
+  assert.match(src, /uniform highp vec2 uDiveCenter;/);
+  assert.match(src, /uniform highp float uDiveZoom;/);
+  assert.match(src, /uniform highp float uDiveAngle;/);
+  assert.match(src, /uniform highp float uDiveMist;/);
+  assert.doesNotMatch(src, /uDiveCenterB|uDiveBlend/);
   assert.match(src, /highp float safeZoom = clamp\(zoom, 0\.25, 9800\.0\);/);
   assert.match(src, /highp vec2 c = center \+ rotUv \/ safeZoom;/);
   assert.match(src, /0\.5 \* rLen \* logR \/ dzLen/);
   assert.match(src, /highp float dePx = de \* safeZoom \* minDim;/);
+  assert.match(src, /highp float pxScale = clamp\(minDim \/ 960\.0, 0\.88, 1\.22\);/);
   assert.match(src, /highp vec2 screenGrad =/);
   assert.match(src, /float pocketAO =/);
-  assert.match(src, /float hairline =/);
+  assert.match(src, /float hairline = smoothstep\(1\.06 \* pxScale, 0\.14 \* pxScale, dePx\);/);
   assert.match(src, /fragColor = vec4\(col, edgeGuard\);/);
   assert.doesNotMatch(src, /dsAdd|dsMul|dsSqr/);
 });
@@ -165,5 +168,27 @@ test('injects world-space micro-bump, unbiased curvature patina, and mineral tra
     assert.doesNotMatch(src, /resSurfaceMaterial/, `${id} should remain untouched`);
     assert.doesNotMatch(src, /gSurfCurvature/, `${id} should not include 3D SDF curvature`);
   }
+});
+
+test('Brass Astrolabe, Gyroid Tunnel, Kaleido-Torus, and Layer 4 Dust Trails implement look-dev refinements safely', () => {
+  const astro = getResonanceFragmentSource('brass-astrolabe', 'auto');
+  assert.match(astro, /float innerRim =/);
+  assert.match(astro, /float outerRim =/);
+  assert.match(astro, /float arcFocus =/);
+  assert.match(astro, /float aniso =/);
+  assert.match(astro, /float foreshorten =/);
+
+  const gyroid = getResonanceFragmentSource('gyroid-tunnel', 'auto');
+  assert.match(gyroid, /float calcGyroidAO\(/);
+  assert.match(gyroid, /float deepThroatFog =/);
+  assert.match(gyroid, /baseAo, 9\.2, 0\.095/);
+
+  const kaleido = getResonanceFragmentSource('kaleido-torus', 'auto');
+  assert.match(kaleido, /const float ringFreq = 2\.20;/);
+  assert.doesNotMatch(kaleido, /ringFreq = 2\.4 \+/);
+
+  const comp = getComposite5LayerFragmentSource('auto');
+  assert.match(comp, /float tailDissolve =/);
+  assert.match(comp, /float tailFactor = uMotionMode == 4/);
 });
 

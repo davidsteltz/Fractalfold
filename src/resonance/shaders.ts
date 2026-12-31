@@ -1212,6 +1212,20 @@ vec3 calcGyroidNormal(vec3 pos, float morph, float breath) {
   return normalize(e.xyy * d1 + e.yyx * d2 + e.yxy * d3 + e.xxx * d4);
 }
 
+float calcGyroidAO(vec3 pos, vec3 n, float morph, float breath) {
+  float occ = 0.0;
+  float w = 1.0;
+  float dummy;
+  for (int i = 1; i <= 3; i++) {
+    float fi = float(i);
+    float h = 0.045 * fi * fi;
+    float d = gyroidTunnelSDF(pos + n * h, morph, breath, dummy);
+    occ += max(0.0, h - d) * w;
+    w *= 0.55;
+  }
+  return clamp(1.0 - occ * 2.35, 0.16, 1.0);
+}
+
 void main() {
   vec2 uv = (gl_FragCoord.xy - 0.5 * uResolution.xy) / min(uResolution.x, uResolution.y);
   float motion = (1.0 - uReducedMotion * 0.55);
@@ -1260,35 +1274,45 @@ void main() {
     vec3 keyDir = normalize(keyPos - hitPos);
     vec3 fillDir = normalize(vec3(-0.55, 0.72, -0.42));
 
-    float contourLines = smoothstep(0.12, 0.0, abs(fract(ribVal * 5.0) - 0.5));
-    vec3 ceramicBase = mix(uColorMid, uColorHighlight, 0.22 + 0.18 * ribVal);
-    ceramicBase = mix(ceramicBase, uColorAccent, contourLines * 0.20);
+    // Real 3-tap cavity AO + recessed bore pocket occlusion so cutouts and rim thicknesses feel solidly carved
+    float cavityAo = calcGyroidAO(hitPos, geomN, morph, breath);
+    vec2 hitRel = hitPos.xy - tunnelCenter(hitPos.z);
+    float poreRecess = smoothstep(0.0, 0.28, length(hitRel) - (0.72 + 0.12 * breath));
+    float baseAo = clamp(cavityAo * mix(1.0, 0.58, poreRecess), 0.12, 1.0);
 
+    float contourLines = smoothstep(0.12, 0.0, abs(fract(ribVal * 5.0) - 0.5));
+    vec3 ceramicBase = mix(uColorMid, uColorHighlight, 0.20 + 0.18 * ribVal);
+    ceramicBase = mix(ceramicBase, uColorAccent, contourLines * 0.18);
+
+    // Distance-faded carved ceramic & limestone micro-bump (anti-shimmer handled in resSurfaceMaterial)
     ResSurfaceResponse surf = resSurfaceMaterial(
-      hitPos, t, geomN, rd, keyDir, 1.0, 6.4, 0.062, ceramicBase, 0.44, 16.0
+      hitPos, t, geomN, rd, keyDir, baseAo, 9.2, 0.095, ceramicBase, 0.50, 14.0
     );
     vec3 n = surf.normal;
     vec3 halfVec = normalize(keyDir - rd);
 
-    float keyWrap = clamp((dot(n, keyDir) + 0.30) / 1.30, 0.0, 1.0);
-    float fillDiff = max(0.0, dot(n, fillDir)) * 0.28;
+    float keyWrap = clamp((dot(n, keyDir) + 0.26) / 1.26, 0.0, 1.0);
+    float fillDiff = max(0.0, dot(n, fillDir)) * 0.24;
     float rim = pow(1.0 - max(0.0, dot(-rd, n)), 2.6);
     // Kiln-glazed ceramic satin highlight driven softly by treble
-    float glazeSpec = pow(max(0.0, dot(n, halfVec)), surf.specPow) * (0.26 + 0.34 * uHigh) * (0.55 + 0.65 * (1.0 - surf.roughness));
+    float glazeSpec = pow(max(0.0, dot(n, halfVec)), surf.specPow) * (0.24 + 0.30 * uHigh) * (0.55 + 0.65 * (1.0 - surf.roughness));
 
     vec3 boneCeramic = mix(surf.albedo, uColorHighlight, 0.22 * keyWrap);
-    vec3 surface = mix(uColorGround, boneCeramic, (keyWrap * 0.82 + fillDiff) * surf.ao);
-    surface += uColorHighlight * (rim * (0.36 + 0.34 * uHigh) + glazeSpec * 0.78);
-    surface += uColorAccent * (pow(rim, 2.3) * (0.22 + 0.44 * uBeat));
-    surface += surf.sssGlow * 1.15;
+    vec3 surface = mix(uColorGround * 0.84, boneCeramic, (keyWrap * 0.86 + fillDiff) * surf.ao);
+    surface += uColorHighlight * (rim * (0.34 + 0.30 * uHigh) + glazeSpec * 0.72) * (0.35 + 0.65 * surf.ao);
+    surface += uColorAccent * (pow(rim, 2.3) * (0.20 + 0.38 * uBeat));
+    surface += surf.sssGlow * 1.05;
 
-    float fog = exp(-t * 0.19);
-    col = mix(uColorGround, surface, fog);
+    // Richer dual-stage exponential depth fog receding cleanly into the far tunnel throat
+    float nearFog = exp(-t * 0.21);
+    float deepThroatFog = exp(-max(t - 2.0, 0.0) * 0.28);
+    vec3 throatMist = mix(uColorGround * 0.86, mix(uColorGround, uColorMid, 0.26), exp(-length(uv) * 2.5) * 0.42);
+    col = mix(throatMist, surface, nearFog * deepThroatFog);
   }
 
-  // Soft distant chamber glow along the central tunnel bore
-  float boreGlow = exp(-length(uv) * 2.6) * (0.12 + 0.18 * uEnergy);
-  col += mix(uColorMid, uColorHighlight, 0.45) * boreGlow;
+  // Soft distant chamber glow anchored in the central tunnel throat
+  float boreGlow = exp(-length(uv) * 3.0) * (0.07 + 0.11 * uEnergy);
+  col += mix(uColorMid, uColorHighlight, 0.42) * boreGlow;
 
   col = col / (1.0 + col * 0.18);
   col *= smoothstep(1.36, 0.34, length(uv));
@@ -1463,7 +1487,9 @@ void evalArmillaryRing(
   float ringRadius,
   float ringWidth,
   float tickCount,
+  float camDist,
   float pxScale,
+  vec3 keyDir,
   float trebleGleam,
   float beatLift,
   inout vec3 accum,
@@ -1471,40 +1497,65 @@ void evalArmillaryRing(
 ) {
   vec3 planeN = basis[2];
   float denom = dot(rd, planeN);
-  if (abs(denom) < 1e-4) return;
+  if (abs(denom) < 0.015) return;
   float t = -dot(ro, planeN) / denom;
   if (t <= 0.15 || t > 18.0) return;
 
   vec3 hit = ro + rd * t;
   vec2 local = vec2(dot(hit, basis[0]), dot(hit, basis[1]));
   float r = length(local);
-  float dRing = abs(r - ringRadius);
+  float rSigned = r - ringRadius;
+  float dRing = abs(rSigned);
 
-  // Perspective-aware anti-aliased edge thickness
-  float aa = max(pxScale * t * 0.85, 0.0022);
-  float band = smoothstep(ringWidth + aa, ringWidth - aa, dRing);
-  float outerHairline = smoothstep(aa * 1.8, 0.0, abs(dRing - ringWidth * 0.82));
+  // Analytic foreshortened anti-aliasing eliminates diagonal stippling on tilted thin edges
+  vec3 radialWorld = normalize(local.x * basis[0] + local.y * basis[1] + 1e-5 * basis[0]);
+  vec3 tangentWorld = cross(planeN, radialWorld);
+  float viewTilt = abs(dot(rd, radialWorld));
+  float foreshorten = clamp(1.0 / max(abs(denom), 0.16), 1.0, 3.6);
+  float aa = clamp(pxScale * t * (0.68 + 0.36 * mix(1.0, foreshorten, viewTilt)), 0.0016, ringWidth * 0.90);
+  float grazingFade = smoothstep(0.015, 0.085, abs(denom));
 
-  // Crisp compass degree graduation ticks around the brass ring
+  float band = smoothstep(ringWidth + aa, ringWidth - aa, dRing) * grazingFade;
+
+  // Crisp machined bevel lines along BOTH inner and outer edges of each brass ring
+  float bevelAA = max(aa * 1.35, 0.0020);
+  float innerRim = smoothstep(bevelAA, 0.0, abs(rSigned + ringWidth * 0.88)) * grazingFade;
+  float outerRim = smoothstep(bevelAA, 0.0, abs(rSigned - ringWidth * 0.88)) * grazingFade;
+  float innerChamfer = smoothstep(bevelAA * 1.5, 0.0, abs(rSigned + ringWidth * 0.64)) * 0.34 * grazingFade;
+  float outerChamfer = smoothstep(bevelAA * 1.5, 0.0, abs(rSigned - ringWidth * 0.64)) * 0.38 * grazingFade;
+  float rimEdges = innerRim + outerRim * 1.15 + innerChamfer + outerChamfer;
+
+  // 3D depth/angle optical focus: foreground arc gleams razor-crisp while receding back settles into haze
+  float arcFocus = smoothstep(camDist + ringRadius * 0.85, camDist - ringRadius * 0.55, t);
+  float rimFocus = 0.34 + 0.66 * arcFocus;
+
+  // Sharper engraved meridian graduation ticks with angular AA so oblique diagonals never stipple
   float theta = atan(local.y, local.x);
-  float tickCoord = fract(theta * (tickCount / 6.2831853));
-  float tickLine = smoothstep(0.085, 0.015, abs(tickCoord - 0.5));
-  float majorTick = smoothstep(0.06, 0.01, abs(fract(theta * (tickCount * 0.25 / 6.2831853)) - 0.5));
-  float tickReach = smoothstep(ringWidth * 1.12, ringWidth * 0.15, dRing);
-  float ticks = (tickLine * 0.45 + majorTick * 0.85) * tickReach * band;
+  float tickStep = tickCount / 6.2831853;
+  float dThetaPx = (pxScale * t * foreshorten * 0.45) / max(r, 0.15);
+  float tickAA = clamp(dThetaPx * tickStep * 0.85, 0.016, 0.16);
+  float tickCoord = fract(theta * tickStep);
+  float tickLine = smoothstep(0.052 + tickAA, 0.010, abs(tickCoord - 0.5));
+  float majorTick = smoothstep(0.038 + tickAA * 0.75, 0.007, abs(fract(theta * (tickStep * 0.25)) - 0.5));
+  float tickBand = smoothstep(ringWidth * 0.94, ringWidth * 0.22, dRing) * smoothstep(0.0, ringWidth * 0.28, dRing);
+  float ticks = (tickLine * 0.42 + majorTick * 0.90) * tickBand * grazingFade * (0.45 + 0.55 * arcFocus);
 
-  // Fine meridian cross-bevel shading on the brushed brass ring
+  // Anisotropic brushed-brass specular glint & Fresnel grazing rim sheen
+  vec3 halfVec = normalize(keyDir - rd);
+  float aniso = pow(clamp(1.0 - abs(dot(tangentWorld, halfVec)), 0.0, 1.0), 14.0);
+  float fresnel = pow(1.0 - clamp(abs(denom), 0.0, 1.0), 2.2);
   float facing = clamp(abs(denom) * 0.85 + 0.25, 0.0, 1.0);
-  float angleGlint = pow(0.5 + 0.5 * cos(theta * 2.0 - 0.9), 4.0) * (0.45 + 0.55 * trebleGleam);
-  float depthFade = exp(-t * 0.11);
+  float angleGlint = max(aniso, pow(0.5 + 0.5 * cos(theta * 2.0 - 0.9), 4.0) * 0.55) * (0.50 + 0.50 * trebleGleam);
+  float depthFade = exp(-t * 0.115) * mix(0.32, 1.0, arcFocus);
 
-  vec3 brassBody = mix(uColorMid, uColorAccent, 0.58 * facing + 0.25 * angleGlint);
+  vec3 brassBody = mix(uColorMid, uColorAccent, 0.56 * facing + 0.28 * angleGlint);
+  float rimGleam = 0.52 + 0.78 * angleGlint + 0.36 * fresnel + 0.32 * trebleGleam;
   vec3 ringCol = brassBody * (band * 0.52)
-    + uColorHighlight * (outerHairline * (0.68 + 0.42 * trebleGleam) + ticks * (0.45 + 0.35 * trebleGleam))
-    + uColorAccent * (band * angleGlint * (0.35 + 0.35 * beatLift) + outerHairline * 0.32 * beatLift);
+    + uColorHighlight * (rimEdges * rimGleam * rimFocus + ticks * (0.52 + 0.38 * trebleGleam))
+    + uColorAccent * (band * angleGlint * (0.34 + 0.34 * beatLift) + rimEdges * (0.28 + 0.30 * beatLift) * rimFocus);
 
   // Subtle front-to-back depth bias so foreground brass arcs read crisply over background rings
-  float frontWeight = t < minDepth ? 1.0 : 0.72;
+  float frontWeight = t < minDepth ? 1.0 : 0.70;
   if (band > 0.35) minDepth = min(minDepth, t);
   accum += ringCol * depthFade * frontWeight;
 }
@@ -1523,7 +1574,12 @@ void main() {
   vec2 starUv = mat2(cr, -sr, sr, cr) * uv;
   float flightSpeed = uMotionTravel * 0.56 + uBass * 0.10 * motion;
 
-  // Multi-layer parallax starfield rushing forward smoothly in 3D perspective
+  // Multi-layer parallax starfield with delicate radial velocity trails rushing forward in 3D perspective
+  float starRad = max(length(starUv), 0.001);
+  vec2 starFlow = starUv / starRad;
+  vec2 starPerp = vec2(-starFlow.y, starFlow.x);
+  float starTrailScale = 1.0 + clamp(uMotionVelocity * 0.45, 0.0, 0.75) * motion;
+
   for (int layer = 0; layer < STAR_LAYERS; layer++) {
     float fl = float(layer);
     float zCycle = fract(flightSpeed * (0.28 + fl * 0.09) + fl * 0.317);
@@ -1540,12 +1596,27 @@ void main() {
     float h2 = astroHash21(cell * 1.73 + fl * 17.3);
     if (h1 > 0.38) {
       vec2 starOff = vec2(h1 - 0.69, h2 - 0.5) * 0.68;
-      float d = length(gv - starOff);
-      float core = smoothstep(0.055, 0.006, d);
-      float halo = exp(-d * 18.0) * (0.22 + 0.25 * uHigh);
+      vec2 delta = gv - starOff;
+      float s = dot(delta, starFlow);
+      float perp = abs(dot(delta, starPerp));
+      float headDist = length(delta);
+
+      float core = smoothstep(0.046, 0.006, headDist);
+      float halo = exp(-headDist * 20.0) * (0.20 + 0.24 * uHigh);
+
+      // Subtle dissolving tail behind star core along outward motion vector
+      float tailLen = 0.046 * (2.2 + 1.6 * starTrailScale);
+      float uTail = clamp(-s / max(tailLen, 1e-4), 0.0, 1.0);
+      float tailW = mix(0.028, 0.009, uTail);
+      float tail = exp(-(perp * perp) / max(tailW * tailW * 0.7, 1e-5))
+        * pow(1.0 - uTail, 2.1)
+        * smoothstep(0.02, -0.015, s)
+        * smoothstep(1.0, 0.78, uTail)
+        * 0.36;
+
       float twinkle = 0.65 + 0.35 * sin(uTime * (1.8 + h2 * 2.5) * motion + h1 * 40.0);
       vec3 starTint = mix(uColorHighlight, uColorAccent, smoothstep(0.45, 0.92, h2));
-      col += starTint * (core * 0.95 + halo) * twinkle * alpha * (0.68 + 0.38 * uHigh);
+      col += starTint * (core * 0.92 + halo + tail) * twinkle * alpha * (0.68 + 0.38 * uHigh);
     }
   }
 
@@ -1554,33 +1625,36 @@ void main() {
   col += uColorMid * (exp(-abs(starUv.y + 0.12 * sin(starUv.x * 2.5)) * 4.2) * (0.14 + 0.10 * bandNoise));
 
   // 3D camera looking into the rotating brass armillary astrolabe
-  float camDist = 3.25 - 0.22 * uBass * motion;
+  float camDist = 3.25 - 0.18 * uBass * motion;
   vec3 ro = vec3(0.0, 0.0, camDist);
   vec3 rd = normalize(vec3(uv, -1.55));
-  float pxScale = 1.6 / minDim;
+  float pxScale = 1.18 / minDim;
+  vec3 keyDir = length(uMotionLightDir) > 0.1
+    ? normalize(uMotionLightDir)
+    : normalize(vec3(0.62, 0.50, 0.58));
 
   vec3 ringsCol = vec3(0.0);
   float minDepth = 100.0;
 
   // Ring 1: Outer ecliptic brass dial with 72 compass graduation ticks
-  mat3 basis1 = rotY(uTime * 0.16 * motion + uLowMid * 0.65 * motion) * rotX(0.48 + 0.18 * sin(uTime * 0.13 * motion));
-  evalArmillaryRing(ro, rd, basis1, 1.38 + 0.06 * uBass * motion, 0.052, 72.0, pxScale, uHigh, uBeat, ringsCol, minDepth);
+  mat3 basis1 = rotY(uTime * 0.16 * motion + uLowMid * 0.48 * motion) * rotX(0.48 + 0.18 * sin(uTime * 0.13 * motion));
+  evalArmillaryRing(ro, rd, basis1, 1.38 + 0.05 * uBass * motion, 0.052, 72.0, camDist, pxScale, keyDir, uHigh, uBeat, ringsCol, minDepth);
 
   // Ring 2: Mid meridian gimbal turning smoothly on high-mid harmonics
-  mat3 basis2 = rotX(uTime * 0.22 * motion + uHighMid * 0.85 * motion + 1.05) * rotZ(0.35 + uTime * 0.08 * motion);
-  evalArmillaryRing(ro, rd, basis2, 1.02 + 0.05 * uLowMid * motion, 0.042, 48.0, pxScale, uHigh, uBeat, ringsCol, minDepth);
+  mat3 basis2 = rotX(uTime * 0.22 * motion + uHighMid * 0.62 * motion + 1.05) * rotZ(0.35 + uTime * 0.08 * motion);
+  evalArmillaryRing(ro, rd, basis2, 1.02 + 0.04 * uLowMid * motion, 0.042, 48.0, camDist, pxScale, keyDir, uHigh, uBeat, ringsCol, minDepth);
 
   // Ring 3: Inner equatorial vernier ring
-  mat3 basis3 = rotZ(-uTime * 0.28 * motion - uHighMid * 0.60 * motion) * rotY(0.82 + 0.22 * cos(uTime * 0.18 * motion));
-  evalArmillaryRing(ro, rd, basis3, 0.66 + 0.04 * uBass * motion, 0.032, 36.0, pxScale, uHigh, uBeat, ringsCol, minDepth);
+  mat3 basis3 = rotZ(-uTime * 0.28 * motion - uHighMid * 0.45 * motion) * rotY(0.82 + 0.22 * cos(uTime * 0.18 * motion));
+  evalArmillaryRing(ro, rd, basis3, 0.66 + 0.03 * uBass * motion, 0.032, 36.0, camDist, pxScale, keyDir, uHigh, uBeat, ringsCol, minDepth);
 
   // Subtle etched 2D crosshair & outer vernier compass ticks framing the astrolabe
   float r2d = length(uv);
   float theta2d = atan(uv.y, uv.x);
-  float dialRim = smoothstep(pxScale * 1.4, 0.0, abs(r2d - 0.44));
-  float dialTicks = smoothstep(0.06, 0.01, abs(fract(theta2d * (48.0 / 6.2831853)) - 0.5))
-    * smoothstep(0.018, 0.0, abs(r2d - 0.44));
-  ringsCol += uColorAccent * (dialRim * 0.14 + dialTicks * (0.24 + 0.28 * uHigh));
+  float dialRim = smoothstep(pxScale * 1.35, 0.0, abs(r2d - 0.44));
+  float dialTicks = smoothstep(0.05, 0.01, abs(fract(theta2d * (48.0 / 6.2831853)) - 0.5))
+    * smoothstep(0.016, 0.0, abs(r2d - 0.44));
+  ringsCol += uColorAccent * (dialRim * 0.16 + dialTicks * (0.26 + 0.28 * uHigh));
 
   col += ringsCol;
 
@@ -1592,15 +1666,15 @@ void main() {
 
 // Shader 13: Infinite Kaleido-Torus Conduit (Curved Acoustic Tunnel + Chladni-Inspired Ribbed Rings)
 export const KALEIDO_TORUS_FRAGMENT_SOURCE = `
-// 3D Infinite Kaleido-Torus Conduit — Curved endless acoustic tunnel with crisp Chladni ribbed rings
+// 3D Infinite Kaleido-Torus Conduit — Fluid, sculptural acoustic tunnel with Chladni ribbed rings
 vec2 conduitCenter(float z) {
-  return vec2(0.72 * sin(z * 0.24) + 0.26 * cos(z * 0.11), 0.54 * cos(z * 0.21));
+  return vec2(0.42 * sin(z * 0.15) + 0.16 * cos(z * 0.08), 0.30 * cos(z * 0.13));
 }
 
 float kaleidoTorusSDF(
   vec3 pos,
   float foldPhase,
-  float ringFreq,
+  float crestGain,
   float breath,
   out float ribMask,
   out float chladniCrest
@@ -1608,8 +1682,8 @@ float kaleidoTorusSDF(
   vec2 cc = conduitCenter(pos.z);
   vec2 rel = pos.xy - cc;
 
-  // Helical twist along the curved conduit bore
-  float twist = pos.z * 0.16 + foldPhase;
+  // Calm helical twist along the curved conduit bore
+  float twist = pos.z * 0.075 + foldPhase;
   float ct = cos(twist), st = sin(twist);
   vec2 p2 = mat2(ct, -st, st, ct) * rel;
 
@@ -1619,30 +1693,31 @@ float kaleidoTorusSDF(
   float folded = abs(mod(angle + sector * 0.5, sector) - sector * 0.5);
   float r = length(p2);
 
-  // Chladni-inspired acoustic standing-wave relief carved into the inner torus wall
+  // Spatially locked Chladni standing-wave relief (constant Z frequency prevents audio phase jitter)
+  const float ringFreq = 2.20;
   float nodal = sin(folded * 12.0) * sin(pos.z * ringFreq) - cos(folded * 8.0) * cos(pos.z * ringFreq * 0.5);
   chladniCrest = smoothstep(0.32, 0.0, abs(nodal));
 
   // Crisp machined concentric brass rib rings sweeping cleanly down the conduit
-  float ringWave = abs(fract(pos.z * 0.92) - 0.5);
-  float ribDepth = smoothstep(0.14, 0.0, ringWave) * 0.065;
+  float ringWave = abs(fract(pos.z * 0.85) - 0.5);
+  float ribDepth = smoothstep(0.14, 0.0, ringWave) * 0.062;
   ribMask = smoothstep(0.10, 0.0, ringWave);
 
   // Kaleidoscopic faceted torus bore radius breathing softly with bass
-  float baseRadius = 0.94 + 0.11 * breath + 0.055 * cos(folded * 8.0);
-  float wallRelief = ribDepth + 0.032 * nodal;
+  float baseRadius = 0.98 + 0.065 * breath + 0.050 * cos(folded * 8.0);
+  float wallRelief = ribDepth + (0.022 + 0.010 * crestGain) * nodal;
 
   // Signed distance to the interior conduit wall (positive inside bore, 0 on wall)
   return (baseRadius - wallRelief) - r;
 }
 
-vec3 calcKaleidoTorusNormal(vec3 pos, float foldPhase, float ringFreq, float breath) {
+vec3 calcKaleidoTorusNormal(vec3 pos, float foldPhase, float crestGain, float breath) {
   float m1, m2;
   vec2 e = vec2(0.0022, -0.0022);
-  float d1 = kaleidoTorusSDF(pos + e.xyy, foldPhase, ringFreq, breath, m1, m2);
-  float d2 = kaleidoTorusSDF(pos + e.yyx, foldPhase, ringFreq, breath, m1, m2);
-  float d3 = kaleidoTorusSDF(pos + e.yxy, foldPhase, ringFreq, breath, m1, m2);
-  float d4 = kaleidoTorusSDF(pos + e.xxx, foldPhase, ringFreq, breath, m1, m2);
+  float d1 = kaleidoTorusSDF(pos + e.xyy, foldPhase, crestGain, breath, m1, m2);
+  float d2 = kaleidoTorusSDF(pos + e.yyx, foldPhase, crestGain, breath, m1, m2);
+  float d3 = kaleidoTorusSDF(pos + e.yxy, foldPhase, crestGain, breath, m1, m2);
+  float d4 = kaleidoTorusSDF(pos + e.xxx, foldPhase, crestGain, breath, m1, m2);
   gSurfCurvature = clamp(((d1 + d2 + d3 + d4) - 4.0 * gHitDist) / (4.0 * 0.0022), -1.4, 1.4);
   return normalize(e.xyy * d1 + e.yyx * d2 + e.yxy * d3 + e.xxx * d4);
 }
@@ -1652,24 +1727,24 @@ void main() {
   float motion = (1.0 - uReducedMotion * 0.55);
 
   float camZ = uMotionTravel;
-  float foldPhase = uMotionPhase * 0.16 + uLowMid * 0.52 * motion;
-  float ringFreq = 2.4 + 1.1 * uHighMid * motion;
-  float breath = uBass * motion;
+  float foldPhase = uMotionPhase * 0.065 + uLowMid * 0.16 * motion;
+  float crestGain = clamp(uHighMid, 0.0, 1.0) * motion;
+  float breath = uBass * 0.55 * motion;
 
   vec2 cNow = conduitCenter(camZ);
-  vec2 cAhead = conduitCenter(camZ + 1.85);
+  vec2 cAhead = conduitCenter(camZ + 2.10);
   vec3 ro = vec3(cNow, camZ);
-  vec3 ta = vec3(cAhead, camZ + 1.85);
+  vec3 ta = vec3(cAhead, camZ + 2.10);
 
-  // Subtle camera banking coupled to curve & Shared Motion Conductor roll
+  // Restrained, fluid camera banking coupled to curve & Shared Motion Conductor roll
   vec2 curveSlope = cAhead - cNow;
-  float bank = clamp(-curveSlope.x * 0.35 + uMotionRoll * 0.16, -0.40, 0.40);
+  float bank = clamp(-curveSlope.x * 0.18 + uMotionRoll * 0.10, -0.24, 0.24);
   vec3 upVec = normalize(vec3(sin(bank), cos(bank), 0.0));
 
   vec3 ww = normalize(ta - ro);
   vec3 uu = normalize(cross(ww, upVec));
   vec3 vv = cross(uu, ww);
-  vec3 rd = normalize(uv.x * uu + uv.y * vv + 1.32 * ww);
+  vec3 rd = normalize(uv.x * uu + uv.y * vv + 1.38 * ww);
 
   float t = 0.08;
   float ribMask = 0.0;
@@ -1679,7 +1754,7 @@ void main() {
 
   for (int i = 0; i < MAX_STEPS; i++) {
     vec3 p = ro + rd * t;
-    float d = kaleidoTorusSDF(p, foldPhase, ringFreq, breath, ribMask, chladniCrest);
+    float d = kaleidoTorusSDF(p, foldPhase, crestGain, breath, ribMask, chladniCrest);
     if (d < MARCH_EPS * (1.0 + t * 0.18)) {
       hit = true;
       hitPos = p;
@@ -1693,11 +1768,11 @@ void main() {
   vec3 col = uColorGround;
 
   if (hit) {
-    vec3 geomN = calcKaleidoTorusNormal(hitPos, foldPhase, ringFreq, breath);
+    vec3 geomN = calcKaleidoTorusNormal(hitPos, foldPhase, crestGain, breath);
     vec3 lightPos = vec3(conduitCenter(camZ + 2.8), camZ + 2.8);
     vec3 keyDir = normalize(lightPos - hitPos);
 
-    vec3 baseWall = mix(uColorMid, uColorHighlight, chladniCrest * (0.30 + 0.28 * uHighMid));
+    vec3 baseWall = mix(uColorMid, uColorHighlight, chladniCrest * (0.26 + 0.18 * uHighMid));
     ResSurfaceResponse surf = resSurfaceMaterial(
       hitPos,
       t,
@@ -1716,21 +1791,21 @@ void main() {
 
     float keyDiff = clamp((dot(n, keyDir) + 0.22) / 1.22, 0.0, 1.0);
     float rim = pow(1.0 - max(0.0, dot(-rd, n)), 2.6);
-    float spec = pow(max(0.0, dot(n, halfVec)), surf.specPow) * (0.26 + 0.42 * uHigh) * (0.55 + 0.65 * (1.0 - surf.roughness));
+    float spec = pow(max(0.0, dot(n, halfVec)), surf.specPow) * (0.24 + 0.30 * uHigh) * (0.55 + 0.65 * (1.0 - surf.roughness));
 
-    // Beat-driven luminous pulse wave sweeping down the Chladni ribbed rings into deep shadow
-    float travelWave = pow(0.5 + 0.5 * sin(hitPos.z * 0.95 - uTime * 3.8 * motion), 4.0);
-    float ringPulse = ribMask * (0.35 + 0.65 * travelWave * (0.45 + 0.75 * uBeat + 0.35 * uBass));
+    // Calm hypnotic luminous pulse wave drifting smoothly down the Chladni ribbed rings
+    float travelWave = pow(0.5 + 0.5 * sin(hitPos.z * 0.65 - uMotionPhase * 1.15), 3.0);
+    float ringPulse = ribMask * (0.28 + 0.42 * travelWave * (0.38 + 0.34 * uBeat + 0.24 * uBass));
 
     vec3 wallMat = mix(uColorGround, surf.albedo, (keyDiff * 0.85 + 0.12) * surf.ao);
-    wallMat = mix(wallMat, uColorHighlight, chladniCrest * (0.22 + 0.22 * uHighMid));
+    wallMat = mix(wallMat, uColorHighlight, chladniCrest * (0.20 + 0.16 * uHighMid));
     vec3 surface = wallMat
-      + uColorHighlight * (ringPulse * 0.52 + rim * (0.34 + 0.32 * uHigh) + spec * 0.68)
-      + uColorAccent * (ringPulse * (0.45 + 0.55 * uBeat) + chladniCrest * 0.24 * uHigh)
+      + uColorHighlight * (ringPulse * 0.46 + rim * (0.32 + 0.26 * uHigh) + spec * 0.62)
+      + uColorAccent * (ringPulse * (0.36 + 0.42 * uBeat) + chladniCrest * 0.18 * uHigh)
       + surf.sssGlow * (1.0 - ribMask * 0.65);
 
     // Deep obsidian depth falloff so the curved conduit sweeps cleanly into shadow
-    float fog = exp(-t * 0.175);
+    float fog = exp(-t * 0.185);
     col = mix(uColorGround, surface, fog);
   }
 
@@ -1745,13 +1820,10 @@ export const MANDELBROT_DIVE_FRAGMENT_SOURCE = `
 // Mandelbrot Infinite Dive — Explicit native highp float32 precision (zoom capped strictly within
 // razor-sharp half-width >= 5e-5), scale-invariant analytic DE carved obsidian/lapis relief with
 // gold-leaf ridge inlay, restrained parallax dust, and harmonic ribbons.
-uniform highp vec2 uDiveCenterA;
-uniform highp float uDiveZoomA;
-uniform highp float uDiveAngleA;
-uniform highp vec2 uDiveCenterB;
-uniform highp float uDiveZoomB;
-uniform highp float uDiveAngleB;
-uniform highp float uDiveBlend;
+uniform highp vec2 uDiveCenter;
+uniform highp float uDiveZoom;
+uniform highp float uDiveAngle;
+uniform highp float uDiveMist;
 
 float hash21(vec2 p) {
   p = fract(p * vec2(234.34, 435.345));
@@ -1825,8 +1897,11 @@ vec3 evalMandelbrotView(
   );
   highp vec2 screenGrad = vec2(ca * uGrad.x + sa * uGrad.y, -sa * uGrad.x + ca * uGrad.y);
 
+  // Gentle screen-pixel normalization keeps gold-leaf hairlines ~0.8–1.4 px crisp across DPRs
+  highp float pxScale = clamp(minDim / 960.0, 0.88, 1.22);
+
   // Sculpted carved bevel slope: gentle honed stone in open basins, crisp chiseled ridges near filaments
-  float bevelSlope = 0.24 + 0.96 * exp(-dePx * 0.055) * smoothstep(0.0, 1.25, dePx);
+  float bevelSlope = 0.22 + 0.92 * exp(-dePx * 0.095) * smoothstep(0.0, 0.95 * pxScale, dePx);
   vec3 normal = normalize(vec3(screenGrad * bevelSlope, 1.0));
   vec3 viewDir = vec3(0.0, 0.0, 1.0);
   vec3 fillDir = normalize(vec3(-0.62, -0.44, 0.65));
@@ -1851,10 +1926,10 @@ vec3 evalMandelbrotView(
   float satinSpec = pow(max(0.0, dot(normal, halfVec)), 22.0) * (0.28 + 0.34 * uHigh);
   float fresnelRim = pow(1.0 - clamp(normal.z, 0.0, 1.0), 2.2);
 
-  // Razor-crisp gold-leaf / accent inlay hugging the exact analytic DE boundary filaments
-  float hairline = smoothstep(2.35, 0.22, dePx);
-  float ridgeHalo = exp(-dePx * 0.38) * smoothstep(0.0, 0.75, dePx);
-  filamentMask = clamp(hairline + ridgeHalo * 0.5, 0.0, 1.0);
+  // Razor-crisp etched gold-leaf hairline (~55% thinner) hugging the exact analytic DE boundary filaments
+  float hairline = smoothstep(1.06 * pxScale, 0.14 * pxScale, dePx);
+  float ridgeHalo = exp(-dePx * 0.88 / pxScale) * smoothstep(0.0, 0.48 * pxScale, dePx);
+  filamentMask = clamp(hairline * 0.92 + ridgeHalo * 0.28, 0.0, 1.0);
 
   vec3 warmKeyTint = mix(vec3(1.0), uColorHighlight, 0.28);
   vec3 coolFillTint = mix(vec3(0.84, 0.90, 1.0), uColorMid, 0.35);
@@ -1868,10 +1943,10 @@ vec3 evalMandelbrotView(
   );
 
   // Fine gold-leaf filament inlay catching bass & treble rim gleam without harsh neon wash
-  float inlayLift = 0.76 + 0.26 * uBass + 0.30 * uHigh + 0.24 * uBeat;
+  float inlayLift = (0.76 + 0.26 * uBass + 0.30 * uHigh + 0.24 * uBeat) * (0.58 + 0.42 * pocketAO);
   vec3 goldInlay = mix(uColorAccent, uColorHighlight, 0.36);
-  col = mix(col, goldInlay * (0.68 + 0.38 * keyDiff) * inlayLift, hairline * 0.86);
-  col += uColorAccent * (ridgeHalo * fresnelRim * (0.28 + 0.32 * uBass + 0.28 * uBeat));
+  col = mix(col, goldInlay * (0.66 + 0.36 * keyDiff) * inlayLift, hairline * 0.84);
+  col += uColorAccent * (ridgeHalo * fresnelRim * (0.24 + 0.28 * uBass + 0.24 * uBeat));
 
   return col;
 }
@@ -1885,36 +1960,38 @@ void main() {
     ? normalize(uMotionLightDir)
     : normalize(vec3(0.62, 0.48, 0.52));
 
-  float filamentMaskA = 0.0;
+  float filamentMask = 0.0;
   vec3 col = evalMandelbrotView(
     uv,
     minDim,
-    uDiveCenterA,
-    uDiveZoomA,
-    uDiveAngleA,
+    uDiveCenter,
+    uDiveZoom,
+    uDiveAngle,
     keyDir,
-    filamentMaskA
+    filamentMask
   );
-  float filamentMask = filamentMaskA;
 
-  // Seamless overlapping optical dissolve over the final 38% of each landmark leg
-  if (uDiveBlend > 0.001) {
-    float filamentMaskB = 0.0;
-    vec3 colB = evalMandelbrotView(
-      uv,
-      minDim,
-      uDiveCenterB,
-      uDiveZoomB,
-      uDiveAngleB,
-      keyDir,
-      filamentMaskB
+  // Single-layer optical mist/vignette breath across landmark transitions (zero double-exposure ghosting)
+  float mist = clamp(uDiveMist, 0.0, 1.0);
+  if (mist > 0.001) {
+    float r = length(uv);
+    vec3 mistVeil = mix(
+      uColorGround * 0.72,
+      mix(uColorGround, uColorMid, 0.34),
+      exp(-r * 2.15) * 0.48
     );
-    col = mix(col, colB, uDiveBlend);
-    filamentMask = mix(filamentMaskA, filamentMaskB, uDiveBlend);
+    float mistBlend = clamp(
+      mist + mist * (1.0 - mist) * 0.45 * smoothstep(0.15, 0.95, r),
+      0.0,
+      1.0
+    );
+    float breathVignette = 1.0 - 0.38 * mist * smoothstep(0.18, 1.15, r);
+    col = mix(col, mistVeil, mistBlend) * breathVignette;
+    filamentMask *= (1.0 - mist);
   }
 
   // Soft heirloom filmic shoulder; encode edge-guard in alpha so unified Layer 3 Ribbons & Layer 4 Dust
-  // keep gold-leaf boundary ridges razor-crisp without clutter
+  // keep gold-leaf boundary ridges razor-crisp without clutter, and glide uninterrupted across mist breaths
   col = col / (1.0 + col * 0.14);
   float edgeGuard = mix(1.0, 0.34, filamentMask);
 
@@ -1960,10 +2037,22 @@ void evalLayer1Field(vec2 uv, float motion, out vec3 fieldHaze, out vec3 distant
   float roomVeil = smoothstep(1.25, 0.12, r) * (0.08 + 0.08 * hazeWave + 0.06 * uEnergy);
   fieldHaze = mix(uColorGround, uColorMid, 0.55 + 0.35 * hazeWave) * (depthHalo + roomVeil);
 
-  // Distant multi-plane parallax starfield (strictly honors the Starfield overlay toggle)
+  // Distant multi-plane parallax starfield with subtle dissolving exposure trails (honors Starfield toggle)
   distantStars = vec3(0.0);
   if (uStarfieldOn > 0.5) {
     float starTravel = uMotionTravel * (0.16 + 0.05 * uParallax.x);
+    float rField = max(r, 0.001);
+    vec2 starFlow;
+    if (uMotionMode == 0 || uMotionMode == 1) {
+      starFlow = fieldUv / rField;
+    } else if (uMotionMode == 2) {
+      starFlow = vec2(fieldUv.y, -fieldUv.x) / rField;
+    } else {
+      starFlow = normalize(vec2(-0.83, 0.55));
+    }
+    vec2 starPerp = vec2(-starFlow.y, starFlow.x);
+    float starTrailBoost = uMotionMode == 4 ? 0.35 : (0.75 + clamp(uMotionVelocity * 0.45, 0.0, 0.75) * motion);
+
     for (int layer = 0; layer < FIELD_STAR_LAYERS; layer++) {
       float fl = float(layer);
       vec2 p;
@@ -1990,13 +2079,27 @@ void evalLayer1Field(vec2 uv, float motion, out vec3 fieldHaze, out vec3 distant
       float h1 = compHash21(cell + fl * 29.1);
       float h2 = compHash21(cell * 1.61 + fl * 13.7);
       if (h1 > 0.52) {
-        vec2 starOff = vec2(h1 - 0.76, h2 - 0.5) * 0.64;
-        float d = length(gv - starOff);
-        float pinpoint = smoothstep(0.046, 0.006, d);
-        float dustHalo = exp(-d * 18.0) * (0.12 + 0.16 * uHigh);
+        vec2 starOff = vec2(h1 - 0.76, h2 - 0.5) * 0.56;
+        vec2 delta = gv - starOff;
+        float s = dot(delta, starFlow);
+        float perp = abs(dot(delta, starPerp));
+        float headDist = length(delta);
+
+        float pinpoint = smoothstep(0.040, 0.005, headDist);
+        float dustHalo = exp(-headDist * 20.0) * (0.11 + 0.15 * uHigh);
+
+        float tailLen = 0.040 * (1.8 + 1.4 * starTrailBoost);
+        float uTail = clamp(-s / max(tailLen, 1e-4), 0.0, 1.0);
+        float tailW = mix(0.022, 0.007, uTail);
+        float tail = exp(-(perp * perp) / max(tailW * tailW * 0.7, 1e-5))
+          * pow(1.0 - uTail, 2.2)
+          * smoothstep(0.018, -0.012, s)
+          * smoothstep(1.0, 0.80, uTail)
+          * 0.34;
+
         float twinkle = 0.62 + 0.38 * sin(uTime * (1.2 + h2 * 1.8) * motion + h1 * 33.0);
         vec3 tint = mix(uColorHighlight, uColorAccent, smoothstep(0.45, 0.92, h2));
-        distantStars += tint * (pinpoint * 0.68 + dustHalo) * twinkle * alpha * (0.58 + 0.34 * uHigh);
+        distantStars += tint * (pinpoint * 0.68 + dustHalo + tail) * twinkle * alpha * (0.58 + 0.34 * uHigh);
       }
     }
     distantStars *= smoothstep(1.38, 0.28, length(uv));
@@ -2054,23 +2157,27 @@ vec3 evalLayer3Ribbons(vec2 uv, float motion) {
   return ribbons * radialMask;
 }
 
-// Layer 4 — Dust (1.35x–1.6x parallax, brisk foreground): motes moving along the shared travel/spiral/dive vector with velocity stretch
+// Layer 4 — Dust (1.35x–1.6x parallax, brisk foreground): motes with delicate dissolving velocity trails aligned to motion vector
 vec3 evalLayer4Dust(vec2 uv, float motion) {
   vec3 dust = vec3(0.0);
   vec2 shiftedUv = compRot(uv - uMotionCurve * (uParallax.z * 0.30), uMotionRoll * 0.45);
-  float stretch = 1.0 + clamp(uMotionVelocity * 0.38, 0.0, 0.58) * motion;
   float rShift = max(length(shiftedUv), 0.001);
 
-  // Local kinetic flow unit vector matching the active motion mode
+  // Local kinetic flow unit vector matching the active motion mode's true screen-space travel
   vec2 flowDir;
   if (uMotionMode == 0 || uMotionMode == 1) {
     flowDir = shiftedUv / rShift;
   } else if (uMotionMode == 2) {
-    flowDir = vec2(-shiftedUv.y, shiftedUv.x) / rShift;
+    flowDir = vec2(shiftedUv.y, -shiftedUv.x) / rShift;
   } else {
-    flowDir = normalize(vec2(0.82, -0.45) + uMotionCurve * 0.5);
+    flowDir = normalize(vec2(-0.86, 0.50) - uMotionCurve * 0.25);
   }
   vec2 perpDir = vec2(-flowDir.y, flowDir.x);
+
+  // Subtle exposure-blur tail length (kept especially restrained & clean on Chladni Plate mode 4)
+  float tailFactor = uMotionMode == 4
+    ? 1.75
+    : (2.75 + clamp(uMotionVelocity * 1.85, 0.0, 2.25) * motion);
 
   for (int layer = 0; layer < DUST_LAYERS; layer++) {
     float fl = float(layer);
@@ -2105,20 +2212,29 @@ vec3 evalLayer4Dust(vec2 uv, float motion) {
 
     if (h1 > 0.58) {
       vec2 motePos = vec2(
-        (h1 - 0.79) * 1.36 + 0.07 * sin(uMotionPhase * 0.55 + h2 * 6.2831),
-        (h2 - 0.5) * 0.64 + 0.07 * cos(uMotionPhase * 0.48 + h1 * 6.2831)
+        (h1 - 0.79) * 1.05 + 0.055 * sin(uMotionPhase * 0.55 + h2 * 6.2831),
+        (h2 - 0.5) * 0.52 + 0.055 * cos(uMotionPhase * 0.48 + h1 * 6.2831)
       );
       vec2 delta = gv - motePos;
-      // Subtle velocity stretch along flowDir (brisk foreground motion cue without harsh streaks)
-      float along = dot(delta, flowDir) / stretch;
-      float across = dot(delta, perpDir);
-      float d = length(vec2(along, across));
+      float s = dot(delta, flowDir);
+      float perp = abs(dot(delta, perpDir));
+      float headDist = length(delta);
 
-      float radius = mix(0.038, 0.088, fract(h1 * 17.3)) / (0.85 + fl * 0.2);
-      float bokeh = smoothstep(radius, radius * 0.14, d);
-      float glint = smoothstep(radius * 0.42, 0.0, d) * (0.28 + 0.55 * uHigh);
+      // Tiny luminous core + whisper-thin dissolving exposure trail behind direction of travel
+      float coreR = mix(0.024, 0.050, fract(h1 * 17.3)) / (0.85 + fl * 0.2);
+      float core = smoothstep(coreR, coreR * 0.16, headDist);
+      float glint = smoothstep(coreR * 0.52, 0.0, headDist) * (0.28 + 0.52 * uHigh);
+
+      float tailLen = coreR * tailFactor;
+      float uTail = clamp(-s / max(tailLen, 1e-4), 0.0, 1.0);
+      float tailWidth = coreR * mix(0.68, 0.20, uTail);
+      float crossProfile = exp(-(perp * perp) / max(tailWidth * tailWidth * 0.65, 1e-5));
+      float behindMask = smoothstep(coreR * 0.36, -coreR * 0.18, s);
+      float tailDissolve = pow(1.0 - uTail, 2.2) * exp(-uTail * 1.4) * smoothstep(1.0, 0.80, uTail) * behindMask;
+      float trail = crossProfile * tailDissolve * (0.34 + 0.22 * uEnergy);
+
       float twinkle = 0.58 + 0.42 * sin(uTime * (0.95 + h2 * 1.35) * motion + h1 * 25.0);
-      float intensity = (bokeh + glint * 0.45) * twinkle * alpha * (0.09 + 0.17 * uHigh + 0.06 * uEnergy) / depth;
+      float intensity = (core * 0.72 + glint * 0.45 + trail) * twinkle * alpha * (0.09 + 0.16 * uHigh + 0.06 * uEnergy) / depth;
       vec3 tint = mix(uColorHighlight, uColorAccent, fract(h2 * 13.7));
       dust += tint * intensity;
     }

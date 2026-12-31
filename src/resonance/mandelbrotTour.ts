@@ -17,18 +17,16 @@ export interface MandelbrotLandmark {
 }
 
 export interface MandelbrotTourState {
-  landmarkAIndex: number;
-  landmarkBIndex: number;
-  centerAX: number;
-  centerAY: number;
-  zoomA: number;
-  angleA: number;
-  centerBX: number;
-  centerBY: number;
-  zoomB: number;
-  angleB: number;
-  /** 0.0 during pure dive, smoothly ramps 0 -> 1 over the final 38% overlapping optical dissolve. */
-  blend: number;
+  landmarkIndex: number;
+  centerX: number;
+  centerY: number;
+  zoom: number;
+  angle: number;
+  /**
+   * 0.0 during pure dive; smoothly rises 0 -> 1 -> 0 across the brief atmospheric mist breath
+   * straddling each landmark seam (~0.6–0.9s total transition, zero double-exposure blending).
+   */
+  mist: number;
   /** Normalized progress within current leg [0..1). */
   legProgress: number;
 }
@@ -43,6 +41,12 @@ export const MANDELBROT_MAX_SAFE_ZOOM = 9800;
  * Minimum guaranteed viewport half-width in complex-plane units (0.5 / MANDELBROT_MAX_SAFE_ZOOM).
  */
 export const MANDELBROT_MIN_HALF_WIDTH = 0.5 / MANDELBROT_MAX_SAFE_ZOOM;
+
+/**
+ * Half-width (in normalized leg fraction) of the symmetric mist breath centered on each leg seam.
+ * Total transition span is 2 * 0.021 = 4.2% of a leg (~0.64–0.95s across active music and idle drift).
+ */
+export const MANDELBROT_MIST_HALF_SPAN = 0.021;
 
 /**
  * Curated boundary-hugging Mandelbrot landmarks aimed directly at high-detail spiral junctions,
@@ -92,13 +96,6 @@ export const MANDELBROT_LANDMARKS: readonly MandelbrotLandmark[] = [
   },
 ];
 
-/**
- * Fraction of each dive leg where the overlapping cross-fade into the next landmark begins.
- * Blending over the final 38% ensures the outgoing layer fades completely away well before
- * approaching float32 precision limits.
- */
-export const MANDELBROT_HANDOFF_START = 0.62;
-
 function cosineBlend01(t: number): number {
   const c = Math.max(0, Math.min(1, t));
   return 0.5 - 0.5 * Math.cos(Math.PI * c);
@@ -106,26 +103,20 @@ function cosineBlend01(t: number): number {
 
 export function createMandelbrotTourState(): MandelbrotTourState {
   const first = MANDELBROT_LANDMARKS[0];
-  const second = MANDELBROT_LANDMARKS[1];
   return {
-    landmarkAIndex: 0,
-    landmarkBIndex: 1,
-    centerAX: first.cx,
-    centerAY: first.cy,
-    zoomA: Math.exp(first.minLogZoom),
-    angleA: first.initialAngle,
-    centerBX: second.cx,
-    centerBY: second.cy,
-    zoomB: Math.exp(second.minLogZoom),
-    angleB: second.initialAngle,
-    blend: 0,
+    landmarkIndex: 0,
+    centerX: first.cx,
+    centerY: first.cy,
+    zoom: Math.exp(first.minLogZoom),
+    angle: first.initialAngle,
+    mist: 0,
     legProgress: 0,
   };
 }
 
 /**
  * Computes incremental exponential dive progression (in legs/sec) driven smoothly by bass and energy.
- * Idle / Silent Drift stays meditative (~23 seconds per landmark with ~8.6s silky optical dissolve).
+ * Idle / Silent Drift stays meditative (~22.7s per landmark); music lifts gently (~15–19s per leg).
  */
 export function computeMandelbrotDiveRate(
   bass: number,
@@ -138,12 +129,11 @@ export function computeMandelbrotDiveRate(
 }
 
 /**
- * Writes constant-velocity exponential log-zoom (`zoom = exp(logZoom)`) and continuous camera roll
- * for landmark A and incoming landmark B in-place.
+ * Writes constant-velocity exponential log-zoom (`zoom = exp(logZoom)`), continuous camera roll,
+ * and a symmetric raised-cosine mist breath envelope for the single active landmark in-place.
  *
- * Both layers glide at matched exponential zoom velocity and angular roll rate across the final 38%
- * raised-cosine dissolve, staying strictly inside the razor-sharp highp float32 envelope
- * (viewport half-width >= 5e-5, zoom <= 9,800) with exact C1 continuity across leg seams.
+ * Strictly bounded inside the razor-sharp highp float32 envelope (viewport half-width >= 5e-5,
+ * zoom <= 9,800) with zero dual-landmark alpha ghosting across leg transitions.
  */
 export function writeMandelbrotTourState(
   out: MandelbrotTourState,
@@ -153,51 +143,36 @@ export function writeMandelbrotTourState(
 ): MandelbrotTourState {
   const count = MANDELBROT_LANDMARKS.length;
   const wrapped = ((totalProgress % count) + count) % count;
-  const idxA = Math.floor(wrapped) % count;
-  const idxB = (idxA + 1) % count;
+  const idx = Math.floor(wrapped) % count;
   const localT = wrapped - Math.floor(wrapped);
 
-  const lmA = MANDELBROT_LANDMARKS[idxA];
-  const lmB = MANDELBROT_LANDMARKS[idxB];
+  const lm = MANDELBROT_LANDMARKS[idx];
 
-  // Constant-velocity exponential dive across the entire leg (zero slowdown or hitch at handoff)
-  const spanA = lmA.maxLogZoom - lmA.minLogZoom;
-  const logZoomBaseA = lmA.minLogZoom + spanA * localT;
+  // Constant-velocity exponential dive across the entire leg
+  const span = lm.maxLogZoom - lm.minLogZoom;
+  const logZoomBase = lm.minLogZoom + span * localT;
 
-  // Subtle bass breathing on dive magnification (tapered smoothly at leg seams for C1 continuity)
+  // Subtle bass breathing on dive magnification (tapered smoothly at leg seams)
   const edgeFade = Math.sin(Math.PI * localT);
-  const logZoomA = logZoomBaseA + bassPulse * 0.075 * edgeFade;
-  const angleA = lmA.initialAngle + lmA.spinRadians * localT + midDrift * 0.10 * edgeFade;
+  const logZoom = logZoomBase + bassPulse * 0.075 * edgeFade;
+  const angle = lm.initialAngle + lm.spinRadians * localT + midDrift * 0.10 * edgeFade;
 
-  let blend = 0;
-  let logZoomB = lmB.minLogZoom;
-  let angleB = lmB.initialAngle;
-
-  if (localT > MANDELBROT_HANDOFF_START) {
-    const u = (localT - MANDELBROT_HANDOFF_START) / (1 - MANDELBROT_HANDOFF_START);
-    blend = cosineBlend01(u);
-
-    // Incoming landmark glides forward at its exact native exponential dive & roll velocity
-    // so both magnification rate and camera spin are C1-continuous across the leg boundary
-    const spanB = lmB.maxLogZoom - lmB.minLogZoom;
-    const remaining = 1.0 - localT;
-    logZoomB = lmB.minLogZoom - spanB * remaining;
-    angleB = lmB.initialAngle - lmB.spinRadians * remaining;
+  // Brief optical mist breath peaking cleanly at 1.0 across the exact landmark seam
+  let mist = 0;
+  if (localT >= 1.0 - MANDELBROT_MIST_HALF_SPAN) {
+    const u = (localT - (1.0 - MANDELBROT_MIST_HALF_SPAN)) / MANDELBROT_MIST_HALF_SPAN;
+    mist = cosineBlend01(u);
+  } else if (localT <= MANDELBROT_MIST_HALF_SPAN) {
+    const u = localT / MANDELBROT_MIST_HALF_SPAN;
+    mist = 1.0 - cosineBlend01(u);
   }
 
-  out.landmarkAIndex = idxA;
-  out.landmarkBIndex = idxB;
-  out.centerAX = lmA.cx;
-  out.centerAY = lmA.cy;
-  out.zoomA = Math.min(MANDELBROT_MAX_SAFE_ZOOM, Math.exp(logZoomA));
-  out.angleA = angleA;
-
-  out.centerBX = lmB.cx;
-  out.centerBY = lmB.cy;
-  out.zoomB = Math.min(MANDELBROT_MAX_SAFE_ZOOM, Math.exp(logZoomB));
-  out.angleB = angleB;
-
-  out.blend = blend;
+  out.landmarkIndex = idx;
+  out.centerX = lm.cx;
+  out.centerY = lm.cy;
+  out.zoom = Math.min(MANDELBROT_MAX_SAFE_ZOOM, Math.exp(logZoom));
+  out.angle = angle;
+  out.mist = mist;
   out.legProgress = localT;
   return out;
 }
