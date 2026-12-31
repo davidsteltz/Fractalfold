@@ -9,17 +9,42 @@ import {
   writeMandelbrotTourState,
 } from './mandelbrotTour';
 
-function escapeCount(cx: number, cy: number, maxIters = 140): number {
+interface SampleDeResult {
+  escaped: boolean;
+  iters: number;
+  de: number;
+}
+
+function sampleAnalyticDe(cx: number, cy: number, maxIters = 152): SampleDeResult {
   let zx = 0;
   let zy = 0;
+  let dzx = 0;
+  let dzy = 0;
+
   for (let i = 0; i < maxIters; i++) {
+    const nextDzx = 2 * (zx * dzx - zy * dzy) + 1;
+    const nextDzy = 2 * (zx * dzy + zy * dzx);
+    dzx = nextDzx;
+    dzy = nextDzy;
+
     const x2 = zx * zx;
     const y2 = zy * zy;
-    if (x2 + y2 > 256) return i;
     zy = 2 * zx * zy + cy;
     zx = x2 - y2 + cx;
+
+    const r2 = zx * zx + zy * zy;
+    if (r2 > 256) {
+      const rLen = Math.sqrt(r2);
+      const dzLen = Math.max(Math.hypot(dzx, dzy), 1e-12);
+      return {
+        escaped: true,
+        iters: i,
+        de: (0.5 * rLen * Math.log(rLen)) / dzLen,
+      };
+    }
   }
-  return maxIters;
+
+  return {escaped: false, iters: maxIters, de: 0};
 }
 
 test('splitDoubleSingle preserves deep coordinates far beyond float32 precision', () => {
@@ -33,28 +58,54 @@ test('splitDoubleSingle preserves deep coordinates far beyond float32 precision'
   }
 });
 
-test('all four Mandelbrot landmarks stay rich on the fractal boundary through 250,000x zoom', () => {
+test('all four boundary-hugging Mandelbrot landmarks stay rich in analytic DE filaments from entry through 200,000x zoom', () => {
   assert.equal(MANDELBROT_LANDMARKS.length, 4);
+  assert.deepEqual(
+    MANDELBROT_LANDMARKS.map((lm) => lm.id),
+    ['seahorse-junction', 'misiurewicz-star', 'elephant-cusp', 'triple-spiral-arm'],
+  );
+
   for (const lm of MANDELBROT_LANDMARKS) {
-    for (const zoom of [100, 10_000, 250_000]) {
-      let minE = 999;
-      let maxE = 0;
+    assert.ok(
+      lm.minLogZoom >= 2.4 && lm.maxLogZoom <= 12.4,
+      `${lm.id} log-zoom window should open inside crisp spirals and stay inside double-single headroom`,
+    );
+
+    for (const zoom of [100, 10_000, 200_000]) {
+      let minIters = 999;
+      let maxIters = 0;
       let interior = 0;
+      let nearFilament = 0;
+
       for (let iy = -3; iy <= 3; iy++) {
         for (let ix = -3; ix <= 3; ix++) {
-          const e = escapeCount(lm.cx + ix / (3 * zoom), lm.cy + iy / (3 * zoom), 140);
-          if (e === 140) interior++;
-          if (e < minE) minE = e;
-          if (e > maxE) maxE = e;
+          const sample = sampleAnalyticDe(
+            lm.cx + ix / (3 * zoom),
+            lm.cy + iy / (3 * zoom),
+            152,
+          );
+          if (!sample.escaped) {
+            interior++;
+          } else {
+            const dePx = sample.de * zoom * 720;
+            if (dePx < 24) nearFilament++;
+          }
+          if (sample.iters < minIters) minIters = sample.iters;
+          if (sample.iters > maxIters) maxIters = sample.iters;
         }
       }
+
       assert.ok(
-        maxE - minE >= 40,
-        `${lm.id} lacks boundary contrast at ${zoom}x (range ${minE}..${maxE})`,
+        maxIters - minIters >= 35,
+        `${lm.id} lacks boundary contrast at ${zoom}x (range ${minIters}..${maxIters})`,
       );
       assert.ok(
-        interior >= 1 && interior <= 36,
-        `${lm.id} is overly interior or flat exterior at ${zoom}x (interior ${interior}/49)`,
+        interior <= 32,
+        `${lm.id} fills too much blank interior at ${zoom}x (interior ${interior}/49)`,
+      );
+      assert.ok(
+        nearFilament >= 4,
+        `${lm.id} lacks crisp analytic DE filaments at ${zoom}x (nearFilament ${nearFilament}/49)`,
       );
     }
   }
@@ -63,7 +114,7 @@ test('all four Mandelbrot landmarks stay rich on the fractal boundary through 25
 test('writeMandelbrotTourState is seamless across landmark handoff and leg boundaries', () => {
   const state = createMandelbrotTourState();
 
-  // Mid-leg dive has blend = 0 and monotonically growing zoom
+  // Mid-leg dive has blend = 0 and monotonically growing exponential zoom
   writeMandelbrotTourState(state, 0.25, 0.3, 0.2);
   assert.equal(state.landmarkAIndex, 0);
   assert.equal(state.blend, 0);

@@ -22,7 +22,11 @@ import {
   writeMandelbrotTourState,
 } from './mandelbrotTour';
 import {getResonancePalette} from './palettes';
-import {getResonanceFragmentSource, RESONANCE_VERTEX_SHADER} from './shaders';
+import {
+  getResonanceFragmentSource,
+  RESONANCE_VERTEX_SHADER,
+  STARFIELD_OVERLAY_FRAGMENT_SOURCE,
+} from './shaders';
 import type {
   AudioBands,
   QualityTier,
@@ -46,6 +50,7 @@ interface ResonanceCanvasProps {
   onBandsFrame?: (bands: AudioBands) => void;
   sensitivity: number;
   reducedMotion: boolean;
+  starfieldOverlay: boolean;
 }
 
 interface CompiledProgram {
@@ -82,6 +87,17 @@ interface BlendProgram {
   locTexA: WebGLUniformLocation | null;
   locTexB: WebGLUniformLocation | null;
   locMix: WebGLUniformLocation | null;
+}
+
+interface OverlayProgram {
+  program: WebGLProgram;
+  locResolution: WebGLUniformLocation | null;
+  locTime: WebGLUniformLocation | null;
+  locEnergy: WebGLUniformLocation | null;
+  locHigh: WebGLUniformLocation | null;
+  locReducedMotion: WebGLUniformLocation | null;
+  locColorHighlight: WebGLUniformLocation | null;
+  locColorAccent: WebGLUniformLocation | null;
 }
 
 const BLEND_FRAGMENT_SHADER = `#version 300 es
@@ -138,6 +154,24 @@ function buildCompiledProgram(
   };
 }
 
+function buildOverlayProgram(
+  gl: WebGL2RenderingContext,
+  vertexShader: WebGLShader,
+): OverlayProgram | null {
+  const program = linkProgram(gl, vertexShader, STARFIELD_OVERLAY_FRAGMENT_SOURCE, 'StarfieldOverlay');
+  if (!program) return null;
+  return {
+    program,
+    locResolution: gl.getUniformLocation(program, 'uResolution'),
+    locTime: gl.getUniformLocation(program, 'uTime'),
+    locEnergy: gl.getUniformLocation(program, 'uEnergy'),
+    locHigh: gl.getUniformLocation(program, 'uHigh'),
+    locReducedMotion: gl.getUniformLocation(program, 'uReducedMotion'),
+    locColorHighlight: gl.getUniformLocation(program, 'uColorHighlight'),
+    locColorAccent: gl.getUniformLocation(program, 'uColorAccent'),
+  };
+}
+
 export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvasProps>(
   function ResonanceCanvas(
     {
@@ -148,6 +182,7 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
       onBandsFrame,
       sensitivity,
       reducedMotion,
+      starfieldOverlay,
     },
     ref,
   ) {
@@ -162,6 +197,7 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
       qualityTier,
       sensitivity,
       reducedMotion,
+      starfieldOverlay,
     });
     propsRef.current = {
       shaderId,
@@ -169,6 +205,7 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
       qualityTier,
       sensitivity,
       reducedMotion,
+      starfieldOverlay,
     };
 
     const sampleBandsRef = useRef(sampleBands);
@@ -252,6 +289,17 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
         const compiled = buildCompiledProgram(gl, sharedVs, id, tier);
         if (compiled) programCache.set(key, compiled);
         return compiled;
+      };
+
+      // Lazy Starfield overlay program: zero startup compile cost until toggled on
+      let starfieldProgram: OverlayProgram | null = null;
+      let starfieldCompileAttempted = false;
+      const getStarfieldProgram = (): OverlayProgram | null => {
+        if (!starfieldCompileAttempted) {
+          starfieldCompileAttempted = true;
+          starfieldProgram = buildOverlayProgram(gl, sharedVs);
+        }
+        return starfieldProgram;
       };
 
       let targetA: RenderTarget | null = null;
@@ -415,6 +463,39 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
         gl.drawArrays(gl.TRIANGLES, 0, 6);
       };
 
+      const renderStarfieldOverlay = (
+        timeSec: number,
+        w: number,
+        h: number,
+        bands: AudioBands,
+      ) => {
+        if (!propsRef.current.starfieldOverlay) return;
+        const overlay = getStarfieldProgram();
+        if (!overlay) return;
+
+        const pal = getResonancePalette(propsRef.current.paletteId);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.viewport(0, 0, w, h);
+        gl.useProgram(overlay.program);
+        gl.bindVertexArray(vao);
+
+        if (overlay.locResolution) gl.uniform2f(overlay.locResolution, w, h);
+        if (overlay.locTime) gl.uniform1f(overlay.locTime, timeSec);
+        if (overlay.locEnergy) gl.uniform1f(overlay.locEnergy, bands.energy);
+        if (overlay.locHigh) gl.uniform1f(overlay.locHigh, bands.high);
+        if (overlay.locReducedMotion) {
+          gl.uniform1f(overlay.locReducedMotion, propsRef.current.reducedMotion ? 1.0 : 0.0);
+        }
+        if (overlay.locColorHighlight) gl.uniform3fv(overlay.locColorHighlight, pal.highlightRgb);
+        if (overlay.locColorAccent) gl.uniform3fv(overlay.locColorAccent, pal.accentRgb);
+
+        // Soft screen blend keeps foreground ridges crisp without clipping highlights
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_COLOR);
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+        gl.disable(gl.BLEND);
+      };
+
       loopPolicyFnRef.current = () =>
         resolveLoopCapturePolicy({
           sourceWidth: canvas.width || 1280,
@@ -465,6 +546,7 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
         try {
           // Render fresh frame directly to default framebuffer right before drawImage
           renderPass(prog, null, effectiveTime, srcW, srcH, latestBands);
+          renderStarfieldOverlay(effectiveTime, srcW, srcH, latestBands);
           if (gl.getError() === gl.OUT_OF_MEMORY) {
             releaseCanvasMemory(snapCanvas);
             return null;
@@ -593,6 +675,9 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
           }
         }
 
+        // Layer restrained parallax starfield over any active preset when enabled
+        renderStarfieldOverlay(effectiveTime, targetW, targetH, latestBands);
+
         // Hot-frame tap for active WebM loop recording (no-op when idle)
         const loopTap = loopCaptureCallbackRef.current;
         if (loopTap) {
@@ -615,6 +700,7 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
         destroyRenderTarget(gl, targetA);
         destroyRenderTarget(gl, targetB);
         if (blendProgram) gl.deleteProgram(blendProgram.program);
+        if (starfieldProgram) gl.deleteProgram(starfieldProgram.program);
         for (const p of programCache.values()) {
           gl.deleteProgram(p.program);
         }

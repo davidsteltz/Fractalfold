@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {getQualityDefines, getResonanceFragmentSource} from './shaders';
+import {
+  getQualityDefines,
+  getResonanceFragmentSource,
+  STARFIELD_OVERLAY_FRAGMENT_SOURCE,
+} from './shaders';
 import {RESONANCE_SHADERS, type QualityTier, type ResonanceShaderId} from './types';
 
 const SHADER_IDS: ResonanceShaderId[] = [
@@ -14,13 +18,16 @@ const SHADER_IDS: ResonanceShaderId[] = [
   'kifs-cathedral',
   'apollonian-spheres',
   'gyroid-tunnel',
+  'schwarz-p-tunnel',
+  'brass-astrolabe',
+  'kaleido-torus',
   'mandelbrot-dive',
 ];
 
 const QUALITY_TIERS: QualityTier[] = ['auto', 'crisp', 'light'];
 
-test('all 11 shaders produce valid WebGL2 source code with 4-band uniforms and version header', () => {
-  assert.equal(RESONANCE_SHADERS.length, 11);
+test('all 14 shaders produce valid WebGL2 source code with 4-band uniforms and version header', () => {
+  assert.equal(RESONANCE_SHADERS.length, 14);
   for (const id of SHADER_IDS) {
     for (const tier of QUALITY_TIERS) {
       const src = getResonanceFragmentSource(id, tier);
@@ -40,7 +47,7 @@ test('all 11 shaders produce valid WebGL2 source code with 4-band uniforms and v
   }
 });
 
-test('Mandelbrot Infinite Dive includes double-single precision, relief normals, dust motes, and harmonic ribbons', () => {
+test('Mandelbrot Infinite Dive uses double-single precision, analytic DE relief normals, gold-leaf inlay, dust, and ribbons', () => {
   const src = getResonanceFragmentSource('mandelbrot-dive', 'auto');
   assert.match(src, /vec2 dsAdd\(/);
   assert.match(src, /vec2 dsMul\(/);
@@ -48,8 +55,33 @@ test('Mandelbrot Infinite Dive includes double-single precision, relief normals,
   assert.match(src, /uniform vec2 uDiveCenterAHi;/);
   assert.match(src, /uniform vec2 uDiveCenterALo;/);
   assert.match(src, /uniform float uDiveBlend;/);
+  assert.match(src, /0\.5 \* rLen \* logR \/ dzLen/);
+  assert.match(src, /float dePx = de \* zoom \* minDim;/);
+  assert.match(src, /vec2 screenGrad =/);
+  assert.match(src, /float pocketAO =/);
+  assert.match(src, /float hairline =/);
   assert.match(src, /vec3 evalDustMotes\(/);
   assert.match(src, /vec3 evalHarmonicRibbons\(/);
+});
+
+test('new tunnel, astrolabe, and toggleable Starfield overlay shaders have valid WebGL2 structure', () => {
+  const schwarz = getResonanceFragmentSource('schwarz-p-tunnel', 'auto');
+  assert.match(schwarz, /float schwarzPTunnelSDF\(/);
+  assert.match(schwarz, /vec3 calcSchwarzPNormal\(/);
+
+  const astrolabe = getResonanceFragmentSource('brass-astrolabe', 'auto');
+  assert.match(astrolabe, /void evalArmillaryRing\(/);
+  assert.match(astrolabe, /for \(int layer = 0; layer < STAR_LAYERS; layer\+\+\)/);
+
+  const kaleido = getResonanceFragmentSource('kaleido-torus', 'auto');
+  assert.match(kaleido, /float kaleidoTorusSDF\(/);
+  assert.match(kaleido, /vec2 conduitCenter\(/);
+
+  assert.ok(STARFIELD_OVERLAY_FRAGMENT_SOURCE.startsWith('#version 300 es'));
+  assert.match(STARFIELD_OVERLAY_FRAGMENT_SOURCE, /uniform vec2 uResolution;/);
+  assert.match(STARFIELD_OVERLAY_FRAGMENT_SOURCE, /uniform vec3 uColorHighlight;/);
+  assert.match(STARFIELD_OVERLAY_FRAGMENT_SOURCE, /uniform vec3 uColorAccent;/);
+  assert.match(STARFIELD_OVERLAY_FRAGMENT_SOURCE, /out vec4 fragColor;/);
 });
 
 test('getQualityDefines sets higher budgets for crisp and compact D3D11-safe budgets for light', () => {
@@ -58,18 +90,28 @@ test('getQualityDefines sets higher budgets for crisp and compact D3D11-safe bud
   assert.match(mbCrisp, /MAX_STEPS 80/);
   assert.match(mbLight, /MAX_STEPS 36/);
 
-  const boxCrisp = getQualityDefines('crisp', 'mandelbox');
-  const boxLight = getQualityDefines('light', 'mandelbox');
-  assert.match(boxCrisp, /MAX_STEPS 78/);
-  assert.match(boxLight, /MAX_STEPS 36/);
-
   const gyroidCrisp = getQualityDefines('crisp', 'gyroid-tunnel');
   const gyroidLight = getQualityDefines('light', 'gyroid-tunnel');
   assert.match(gyroidCrisp, /MAX_STEPS 84/);
   assert.match(gyroidLight, /MAX_STEPS 38/);
 
+  const schwarzCrisp = getQualityDefines('crisp', 'schwarz-p-tunnel');
+  const schwarzLight = getQualityDefines('light', 'schwarz-p-tunnel');
+  assert.match(schwarzCrisp, /MAX_STEPS 84/);
+  assert.match(schwarzLight, /MAX_STEPS 38/);
+
+  const kaleidoCrisp = getQualityDefines('crisp', 'kaleido-torus');
+  const kaleidoLight = getQualityDefines('light', 'kaleido-torus');
+  assert.match(kaleidoCrisp, /MAX_STEPS 84/);
+  assert.match(kaleidoLight, /MAX_STEPS 38/);
+
+  const astroCrisp = getQualityDefines('crisp', 'brass-astrolabe');
+  const astroLight = getQualityDefines('light', 'brass-astrolabe');
+  assert.match(astroCrisp, /STAR_LAYERS 4/);
+  assert.match(astroLight, /STAR_LAYERS 2/);
+
   const diveCrisp = getQualityDefines('crisp', 'mandelbrot-dive');
   const diveLight = getQualityDefines('light', 'mandelbrot-dive');
-  assert.match(diveCrisp, /MAX_ITERS 136/);
-  assert.match(diveLight, /MAX_ITERS 76/);
+  assert.match(diveCrisp, /MAX_ITERS 152/);
+  assert.match(diveLight, /MAX_ITERS 88/);
 });

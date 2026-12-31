@@ -15,6 +15,7 @@ import {
   Play,
   SlidersHorizontal,
   Square,
+  Star,
   Volume2,
   VolumeX,
   X,
@@ -55,13 +56,31 @@ function formatAudioTime(seconds?: number): string {
 
 const FEATURED_WHISPER_IDS: readonly ResonanceShaderId[] = [
   'mandelbrot-dive',
+  'schwarz-p-tunnel',
+  'brass-astrolabe',
+  'kaleido-torus',
+  'gyroid-tunnel',
+];
+
+const ORRERY_CHAMBER_IDS = new Set<ResonanceShaderId>([
   'mandelbox',
   'kifs-cathedral',
   'apollonian-spheres',
   'gyroid-tunnel',
-];
+  'schwarz-p-tunnel',
+  'brass-astrolabe',
+  'kaleido-torus',
+  'mandelbrot-dive',
+]);
 
-const NEW_SHADER_IDS = new Set<ResonanceShaderId>(FEATURED_WHISPER_IDS);
+function getPresetBadge(id: ResonanceShaderId): string {
+  if (id === 'mandelbrot-dive') return '2D + 3D DE';
+  if (id === 'brass-astrolabe') return '3D Space';
+  if (id === 'gyroid-tunnel' || id === 'schwarz-p-tunnel' || id === 'kaleido-torus') {
+    return '3D Tunnel';
+  }
+  return '3D SDF';
+}
 
 export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
   const isEmbedded = useMemo(() => isEmbeddedPreviewContext(), []);
@@ -77,6 +96,7 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
     if (typeof window === 'undefined') return false;
     return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   });
+  const [starfieldOverlay, setStarfieldOverlay] = useState<boolean>(false);
 
   // Stay tucked away by default for clean gallery viewing (opened via Controls toggle or 'H')
   const [hudCollapsed, setHudCollapsed] = useState<boolean>(true);
@@ -118,12 +138,19 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
     RESONANCE_PALETTES.find((p) => p.id === paletteId) ?? RESONANCE_PALETTES[0];
   const accentHex = activePalette.accent;
 
-  const newPresets = useMemo(
-    () => RESONANCE_SHADERS.filter((s) => NEW_SHADER_IDS.has(s.id)),
+  const orreryPresets = useMemo(
+    () => RESONANCE_SHADERS.filter((s) => ORRERY_CHAMBER_IDS.has(s.id)),
     [],
   );
   const classicPresets = useMemo(
-    () => RESONANCE_SHADERS.filter((s) => !NEW_SHADER_IDS.has(s.id)),
+    () => RESONANCE_SHADERS.filter((s) => !ORRERY_CHAMBER_IDS.has(s.id)),
+    [],
+  );
+  const featuredWhisperPresets = useMemo(
+    () =>
+      FEATURED_WHISPER_IDS.map((id) => RESONANCE_SHADERS.find((s) => s.id === id)).filter(
+        (s): s is (typeof RESONANCE_SHADERS)[number] => Boolean(s),
+      ),
     [],
   );
   const mineralPalettes = useMemo(
@@ -460,7 +487,7 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
     onNavigateToFlight();
   }, [onNavigateToFlight]);
 
-  // Global keyboard shortcuts (1-9, 0, - geometries; [ ] step; P palette; G gallery; H controls; F fullscreen; Esc; M; Space)
+  // Global keyboard shortcuts (1-9, 0, -, =, K, D geometries; [ ] step; P palette; S starfield; G gallery; H controls; F fullscreen; Esc; M; Space)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target;
@@ -520,13 +547,19 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
         return;
       }
 
-      if (!e.repeat && e.code === 'KeyP') {
+      if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && e.code === 'KeyP') {
         e.preventDefault();
         handleCyclePalette();
         return;
       }
 
-      if (!e.repeat && e.code === 'KeyG') {
+      if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && e.code === 'KeyS') {
+        e.preventDefault();
+        setStarfieldOverlay((prev) => !prev);
+        return;
+      }
+
+      if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && e.code === 'KeyG') {
         e.preventDefault();
         setGalleryMode((prev) => !prev);
         return;
@@ -626,6 +659,7 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
           onBandsFrame={handleBandsFrame}
           sensitivity={sensitivity}
           reducedMotion={reducedMotion}
+          starfieldOverlay={starfieldOverlay}
         />
       </div>
 
@@ -781,6 +815,30 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
                 </span>
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => setStarfieldOverlay((prev) => !prev)}
+              aria-pressed={starfieldOverlay}
+              data-testid="toggle-starfield-overlay"
+              className={`flex h-9 w-9 items-center justify-center rounded-sm transition-colors cursor-pointer focus-visible:outline-1 focus-visible:outline-offset-2 ${
+                starfieldOverlay
+                  ? 'bg-white/12 text-white'
+                  : 'text-[#dce3ef]/85 hover:text-white hover:bg-white/8'
+              }`}
+              style={{
+                outlineColor: accentHex,
+                color: starfieldOverlay ? accentHex : undefined,
+              }}
+              title={starfieldOverlay ? 'Starfield Overlay: On (S)' : 'Starfield Overlay: Off (S)'}
+              aria-label="Toggle Starfield Overlay (S)"
+            >
+              <Star
+                className="h-4 w-4"
+                fill={starfieldOverlay ? 'currentColor' : 'none'}
+                aria-hidden="true"
+              />
+            </button>
 
             <button
               type="button"
@@ -1119,15 +1177,15 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
                 <div className="mt-2.5 pt-2.5 border-t border-white/8">
                   <div className="flex items-center justify-between mb-1.5">
                     <span className="text-[11px] font-mono-tabular text-[#8e9ab0]">
-                      Orrery Chamber &amp; Infinite Dive
+                      Orrery, Tunnels &amp; Infinite Dive
                     </span>
                     <span className="text-[10.5px] font-mono-tabular text-[#7a869c]">
-                      Keys 7–0, -
+                      Keys 7–=, K, D
                     </span>
                   </div>
 
                   <div className="grid grid-cols-2 gap-1.5">
-                    {newPresets.map((s) => {
+                    {orreryPresets.map((s) => {
                       const active = s.id === shaderId;
                       return (
                         <button
@@ -1136,8 +1194,6 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
                           onClick={() => handleSelectShader(s.id)}
                           aria-pressed={active}
                           className={`flex flex-col items-start px-2.5 py-1.5 rounded-xs border text-left transition-colors cursor-pointer focus-visible:outline-1 focus-visible:outline-offset-1 ${
-                            s.id === 'mandelbrot-dive' ? 'col-span-2' : ''
-                          } ${
                             active
                               ? 'bg-white/12 border-white/30 text-white'
                               : 'bg-black/25 border-white/8 text-[#9aa6bc] hover:text-white hover:bg-white/6'
@@ -1146,9 +1202,7 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
                         >
                           <div className="flex items-center justify-between w-full text-[10px] font-mono-tabular">
                             <span style={{color: accentHex}}>{s.keyNumber}</span>
-                            <span className="opacity-65">
-                              {s.id === 'mandelbrot-dive' ? '2D + 3D Layers' : '3D SDF'}
-                            </span>
+                            <span className="opacity-65">{getPresetBadge(s.id)}</span>
                           </div>
                           <span className="mt-0.5 text-xs font-medium truncate w-full">
                             {s.name}
@@ -1366,19 +1420,35 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
                       )}
                     </div>
 
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={reducedMotion}
-                      onClick={() => setReducedMotion((prev) => !prev)}
-                      className="py-1 text-[11px] font-mono-tabular transition-colors cursor-pointer whitespace-nowrap"
-                      style={{color: reducedMotion ? '#f4f6fa' : '#9aa6bc'}}
-                    >
-                      Reduced Motion ·{' '}
-                      <span style={{color: reducedMotion ? accentHex : '#748096'}}>
-                        {reducedMotion ? 'On' : 'Off'}
-                      </span>
-                    </button>
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={starfieldOverlay}
+                        onClick={() => setStarfieldOverlay((prev) => !prev)}
+                        className="py-1 text-[11px] font-mono-tabular transition-colors cursor-pointer whitespace-nowrap"
+                        style={{color: starfieldOverlay ? '#f4f6fa' : '#9aa6bc'}}
+                      >
+                        Starfield ·{' '}
+                        <span style={{color: starfieldOverlay ? accentHex : '#748096'}}>
+                          {starfieldOverlay ? 'On' : 'Off'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={reducedMotion}
+                        onClick={() => setReducedMotion((prev) => !prev)}
+                        className="py-1 text-[11px] font-mono-tabular transition-colors cursor-pointer whitespace-nowrap"
+                        style={{color: reducedMotion ? '#f4f6fa' : '#9aa6bc'}}
+                      >
+                        Reduced Motion ·{' '}
+                        <span style={{color: reducedMotion ? accentHex : '#748096'}}>
+                          {reducedMotion ? 'On' : 'Off'}
+                        </span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               </section>
@@ -1411,7 +1481,7 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
 
               <span aria-hidden="true" className="h-3.5 w-px bg-white/15 shrink-0" />
 
-              {/* Compact prev/next stepper covering all 11 presets cleanly on every viewport */}
+              {/* Compact prev/next stepper covering all 14 presets cleanly on every viewport */}
               <div className="flex items-center gap-2 text-xs font-mono-tabular min-w-0">
                 <button
                   type="button"
@@ -1436,10 +1506,10 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
                 </button>
               </div>
 
-              {/* Desktop quick-access buttons for the 5 Orrery & Infinite Dive modes */}
+              {/* Desktop quick-access buttons for featured Tunnels, Starfield & Infinite Dive */}
               <span aria-hidden="true" className="hidden lg:inline-block h-3.5 w-px bg-white/15 shrink-0" />
               <div className="hidden lg:flex items-center gap-3.5 text-xs font-mono-tabular">
-                {newPresets.map((s) => {
+                {featuredWhisperPresets.map((s) => {
                   const active = s.id === shaderId;
                   return (
                     <button

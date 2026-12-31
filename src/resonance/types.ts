@@ -13,6 +13,9 @@ export type ResonanceShaderId =
   | 'kifs-cathedral'
   | 'apollonian-spheres'
   | 'gyroid-tunnel'
+  | 'schwarz-p-tunnel'
+  | 'brass-astrolabe'
+  | 'kaleido-torus'
   | 'mandelbrot-dive';
 
 export type ResonancePaletteId =
@@ -55,7 +58,7 @@ export interface ShaderDescriptor {
   keyCode: string;
   name: string;
   shortName: string;
-  category: '2D Analytical' | '3D Raymarched SDF' | '2D + Pseudo-3D Dive';
+  category: '2D Analytical' | '3D Raymarched SDF' | '3D Orrery Space' | '2D + Pseudo-3D Dive';
   formula: string;
   description: string;
   reactiveDescription: string;
@@ -183,16 +186,52 @@ export const RESONANCE_SHADERS: readonly ShaderDescriptor[] = [
     reactiveDescription: 'Bass & Beat drive smooth forward glide; Mids morph Gyroid/Schwarz D relief; Treble glazes curved walls.',
   },
   {
-    id: 'mandelbrot-dive',
+    id: 'schwarz-p-tunnel',
     index: 10,
     keyNumber: '-',
     keyCode: 'Minus',
+    name: 'Schwarz P / Neovius Tunnel',
+    shortName: 'Schwarz P',
+    category: '3D Raymarched SDF',
+    formula: 'cos(x) + cos(y) + cos(z) + 4/3·cos(x)cos(y)cos(z) = 0',
+    description: 'Pillared minimal-surface twin to the Gyroid, gliding through carved stone-and-brass vaults.',
+    reactiveDescription: 'Bass breathes soaring vaulted arches open; Mids morph Schwarz P & Neovius buttresses; Treble glints brass cornices.',
+  },
+  {
+    id: 'brass-astrolabe',
+    index: 11,
+    keyNumber: '=',
+    keyCode: 'Equal',
+    name: 'Brass Astrolabe Starfield',
+    shortName: 'Astrolabe',
+    category: '3D Orrery Space',
+    formula: '3D gimbaled armillary rings + 4-plane parallax starfield',
+    description: 'Deep cosmic starfield interwoven with crisp rotating armillary rings, meridian arcs, and etched compass ticks.',
+    reactiveDescription: 'Bass paces starfield flight & ring breathing; Mids orbit gimbaled brass arcs; Treble sparkles etched degree ticks.',
+  },
+  {
+    id: 'kaleido-torus',
+    index: 12,
+    keyNumber: 'K',
+    keyCode: 'KeyK',
+    name: 'Infinite Kaleido-Torus Conduit',
+    shortName: 'Kaleido-Torus',
+    category: '3D Raymarched SDF',
+    formula: '8-fold curved acoustic conduit + Chladni ribbed rings',
+    description: 'Endless curved acoustic tunnel lined with crisp Chladni-inspired metallic ribbed rings sweeping into deep shadow.',
+    reactiveDescription: 'Bass & Beat send resonant light pulses down the ribbed rings; Mids modulate fold harmonics; Treble sharpens brass rims.',
+  },
+  {
+    id: 'mandelbrot-dive',
+    index: 13,
+    keyNumber: 'D',
+    keyCode: 'KeyD',
     name: 'Mandelbrot Infinite Dive',
     shortName: 'Mandelbrot Dive',
     category: '2D + Pseudo-3D Dive',
-    formula: 'z_{k+1} = z_k² + c (double-single relief + harmonic arcs)',
-    description: 'Continuous deep-zoom tour through curated Mandelbrot landmarks with carved relief, dust motes, and harmonic ribbons.',
-    reactiveDescription: 'Bass pulses dive cadence; Low- & High-Mid flow silk-and-brass ribbons; Treble lifts satin relief and drifting dust.',
+    formula: 'z_{k+1} = z_k² + c (analytic DE carved relief + double-single)',
+    description: 'Heirloom etched-mineral deep-zoom tour through boundary-hugging Mandelbrot landmarks with gold-leaf ridge inlay.',
+    reactiveDescription: 'Bass breathes dive cadence & rim gleam; Mids flow warm harmonic ribbons; Treble lifts raking speculars and dust.',
   },
 ];
 
