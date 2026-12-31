@@ -41,6 +41,7 @@ interface HudChromeProps {
   progressiveState?: {active: boolean; progress: number; converged: boolean};
   loopExportSupported?: boolean;
   loopRecording?: LoopRecordingStatus;
+  exportBusy?: boolean;
   linkCopied: boolean;
   muted: boolean;
   hudVisible: boolean;
@@ -75,6 +76,7 @@ export function HudChrome({
   progressiveState,
   loopExportSupported = false,
   loopRecording,
+  exportBusy = false,
   linkCopied,
   muted,
   hudVisible,
@@ -364,6 +366,7 @@ export function HudChrome({
               <button
                 type="button"
                 tabIndex={0}
+                disabled={exportBusy}
                 data-testid="hud-export-frame-btn"
                 aria-label="Export lossless PNG frame"
                 title="Export Frame (lossless PNG · 1× / 2×)"
@@ -371,7 +374,7 @@ export function HudChrome({
                   e.currentTarget.blur();
                   onExportFrame();
                 }}
-                className="flex h-9 w-9 items-center justify-center rounded-sm text-[#dce3ef]/85 hover:text-white hover:bg-white/8 hover:backdrop-blur-md transition-all cursor-pointer hud-text-shadow focus-visible:ring-1 focus-visible:ring-white/40 focus:outline-none"
+                className="flex h-9 w-9 items-center justify-center rounded-sm text-[#dce3ef]/85 hover:text-white hover:bg-white/8 hover:backdrop-blur-md transition-all cursor-pointer hud-text-shadow focus-visible:ring-1 focus-visible:ring-white/40 focus:outline-none disabled:opacity-40 disabled:cursor-not-allowed"
                 style={{color: accentHex}}
               >
                 <Download className="h-4 w-4" />
@@ -381,6 +384,7 @@ export function HudChrome({
                 <button
                   type="button"
                   tabIndex={0}
+                  disabled={exportBusy && !isRecordingLoop}
                   data-testid="hud-record-loop-btn"
                   aria-label="Record seamless WebM loop"
                   title="Record 8s seamless loop (WebM)"
@@ -388,7 +392,7 @@ export function HudChrome({
                     e.currentTarget.blur();
                     onStartLoopRecording();
                   }}
-                  className="flex h-9 w-9 items-center justify-center rounded-sm text-[#dce3ef]/85 hover:text-white hover:bg-white/8 hover:backdrop-blur-md transition-all cursor-pointer hud-text-shadow focus-visible:ring-1 focus-visible:ring-white/40 focus:outline-none"
+                  className="flex h-9 w-9 items-center justify-center rounded-sm text-[#dce3ef]/85 hover:text-white hover:bg-white/8 hover:backdrop-blur-md transition-all cursor-pointer hud-text-shadow focus-visible:ring-1 focus-visible:ring-white/40 focus:outline-none disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   <Film className="h-4 w-4" />
                 </button>
@@ -397,13 +401,14 @@ export function HudChrome({
               <button
                 type="button"
                 tabIndex={0}
+                disabled={exportBusy}
                 aria-label="Capture archival postcard (K)"
                 title="Archival Postcard (K)"
                 onClick={(e) => {
                   e.currentTarget.blur();
                   onCapturePostcard();
                 }}
-                className="flex h-9 w-9 items-center justify-center rounded-sm text-[#dce3ef]/85 hover:text-white hover:bg-white/8 hover:backdrop-blur-md transition-all cursor-pointer hud-text-shadow focus-visible:ring-1 focus-visible:ring-white/40 focus:outline-none"
+                className="flex h-9 w-9 items-center justify-center rounded-sm text-[#dce3ef]/85 hover:text-white hover:bg-white/8 hover:backdrop-blur-md transition-all cursor-pointer hud-text-shadow focus-visible:ring-1 focus-visible:ring-white/40 focus:outline-none disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 <Camera className="h-4 w-4" />
               </button>

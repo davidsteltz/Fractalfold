@@ -28,19 +28,13 @@ export function TitleOverlay({
         exiting ? 'opacity-0 -translate-y-2.5' : 'opacity-100 translate-y-0'
       }`}
     >
-      {/* Translucent atmospheric left scrim with feathered progressive optical blur */}
+      {/* Translucent atmospheric left scrim without full-viewport backdrop readback overhead */}
       <div
         aria-hidden="true"
         className="absolute inset-0 -z-10 pointer-events-none"
         style={{
           background:
-            'linear-gradient(96deg, rgba(8, 10, 15, 0.78) 0%, rgba(8, 10, 15, 0.44) 36%, rgba(8, 10, 15, 0.08) 64%, transparent 100%)',
-          backdropFilter: 'blur(9px)',
-          WebkitBackdropFilter: 'blur(9px)',
-          maskImage:
-            'linear-gradient(96deg, black 0%, rgba(0, 0, 0, 0.78) 28%, rgba(0, 0, 0, 0.22) 48%, transparent 66%)',
-          WebkitMaskImage:
-            'linear-gradient(96deg, black 0%, rgba(0, 0, 0, 0.78) 28%, rgba(0, 0, 0, 0.22) 48%, transparent 66%)',
+            'linear-gradient(96deg, rgba(8, 10, 15, 0.82) 0%, rgba(8, 10, 15, 0.48) 36%, rgba(8, 10, 15, 0.09) 64%, transparent 100%)',
         }}
       />
       {/* Quiet Top Exhibition Plate Bar */}

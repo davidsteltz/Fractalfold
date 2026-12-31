@@ -31,7 +31,9 @@ import {
 import {
   DEFAULT_LOOP_DURATION_SEC,
   buildExportFilename,
+  createExportConcurrencyGate,
   detectLoopExportSupport,
+  releaseCanvasMemory,
   type ExportScaleChoice,
   type ExportScalePolicy,
 } from './fractal/export';
@@ -148,6 +150,8 @@ export default function App() {
   const [shutterFlash, setShutterFlash] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [exportScale, setExportScale] = useState<ExportScaleChoice>(1);
+  const [exportBusy, setExportBusy] = useState(false);
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
   const [capturedPostcard, setCapturedPostcard] = useState<{
     canvas: HTMLCanvasElement;
     policy: ExportScalePolicy;
@@ -179,6 +183,8 @@ export default function App() {
 
   const canvasRef = useRef<FractalCanvasHandle | null>(null);
   const loopRecorderRef = useRef<LoopRecorderController | null>(null);
+  const exportGateRef = useRef(createExportConcurrencyGate());
+  const exportNoticeTimerRef = useRef<number>(0);
   const prevMotionBeforeLoopRef = useRef<MotionMode | null>(null);
   const capturedCanvasRef = useRef<HTMLCanvasElement | null>(null);
   capturedCanvasRef.current = capturedPostcard?.canvas ?? null;
@@ -216,10 +222,24 @@ export default function App() {
     };
   }, []);
 
+  const showExportNotice = useCallback((message: string) => {
+    setExportNotice(message);
+    if (exportNoticeTimerRef.current) {
+      window.clearTimeout(exportNoticeTimerRef.current);
+    }
+    exportNoticeTimerRef.current = window.setTimeout(() => {
+      exportNoticeTimerRef.current = 0;
+      setExportNotice(null);
+    }, 5200);
+  }, []);
+
   const navigateToWing = useCallback((nextWing: WingRoute) => {
     if (nextWing !== 'flight' && loopRecorderRef.current) {
+      canvasRef.current?.setLoopCaptureCallback(null);
       loopRecorderRef.current.dispose();
       loopRecorderRef.current = null;
+      exportGateRef.current.release('loop');
+      setExportBusy(false);
       setLoopRecording({active: false, elapsedSec: 0, durationSec: DEFAULT_LOOP_DURATION_SEC});
     }
     setActiveWing(nextWing);
@@ -285,18 +305,19 @@ export default function App() {
   }, [mode, dockCollapsed, galleryMode, capturedPostcard, loopRecording.active]);
 
   useEffect(() => {
+    const exportGate = exportGateRef.current;
     return () => {
       if (focusReticleTimerRef.current) window.clearTimeout(focusReticleTimerRef.current);
       if (realmCurtainTimerRef.current) window.clearTimeout(realmCurtainTimerRef.current);
       if (titleExitTimerRef.current) window.clearTimeout(titleExitTimerRef.current);
+      if (exportNoticeTimerRef.current) window.clearTimeout(exportNoticeTimerRef.current);
+      canvasRef.current?.setLoopCaptureCallback(null);
       if (loopRecorderRef.current) {
         loopRecorderRef.current.dispose();
         loopRecorderRef.current = null;
       }
-      if (capturedCanvasRef.current) {
-        capturedCanvasRef.current.width = 0;
-        capturedCanvasRef.current.height = 0;
-      }
+      exportGate.release();
+      releaseCanvasMemory(capturedCanvasRef.current);
     };
   }, []);
 
@@ -537,75 +558,106 @@ export default function App() {
 
   const handleOpenExport = useCallback(
     (initialStyle: PostcardStyle, scaleOverride?: ExportScaleChoice) => {
-      const requested = scaleOverride ?? exportScale;
-      const result = canvasRef.current?.captureExportFrame(requested);
-      if (!result) return;
-      const {hash, shareUrl} = buildShareDetails();
-      const vista = activeVistaId ? getVistaById(activeVistaId) : null;
-      fractalAudio.playChime(1.36);
-      setShutterFlash(true);
-      window.setTimeout(() => setShutterFlash(false), 180);
-      const t = telemetryRef.current;
-      setCapturedPostcard((prev) => {
-        if (prev?.canvas) {
-          prev.canvas.width = 0;
-          prev.canvas.height = 0;
+      if (!exportGateRef.current.tryAcquire('frame')) return;
+      setExportBusy(true);
+      setExportNotice(null);
+      try {
+        const requested = scaleOverride ?? exportScale;
+        const result = canvasRef.current?.captureExportFrame(requested);
+        if (!result) {
+          showExportNotice(
+            requested === 2
+              ? 'Unable to capture 2× frame under current GPU memory pressure — try 1× Viewport.'
+              : 'Unable to capture frame right now — wait a moment and try again.',
+          );
+          return;
         }
-        return {
-          canvas: result.canvas,
-          policy: result.policy,
-          initialStyle,
-          presetId: activeVistaId,
-          vistaName: vista?.name ?? null,
-          shareHash: hash,
-          shareUrl,
-          metadata: {
-            realmId: realm.id,
-            plate: realm.plate,
-            realmName: realm.name,
-            formula: realm.formula,
-            x: t.x,
-            y: t.y,
-            z: t.z,
-            accentHex,
-          },
-        };
-      });
+        const {hash, shareUrl} = buildShareDetails();
+        const vista = activeVistaId ? getVistaById(activeVistaId) : null;
+        fractalAudio.playChime(1.36);
+        setShutterFlash(true);
+        window.setTimeout(() => setShutterFlash(false), 180);
+        const t = telemetryRef.current;
+        setCapturedPostcard((prev) => {
+          releaseCanvasMemory(prev?.canvas);
+          return {
+            canvas: result.canvas,
+            policy: result.policy,
+            initialStyle,
+            presetId: activeVistaId,
+            vistaName: vista?.name ?? null,
+            shareHash: hash,
+            shareUrl,
+            metadata: {
+              realmId: realm.id,
+              plate: realm.plate,
+              realmName: realm.name,
+              formula: realm.formula,
+              x: t.x,
+              y: t.y,
+              z: t.z,
+              accentHex,
+            },
+          };
+        });
+      } finally {
+        exportGateRef.current.release('frame');
+        setExportBusy(false);
+      }
     },
-    [exportScale, buildShareDetails, activeVistaId, realm.id, realm.plate, realm.name, realm.formula, accentHex],
+    [
+      exportScale,
+      buildShareDetails,
+      activeVistaId,
+      realm.id,
+      realm.plate,
+      realm.name,
+      realm.formula,
+      accentHex,
+      showExportNotice,
+    ],
   );
 
   const handleChangeExportScale = useCallback(
     (nextScale: ExportScaleChoice) => {
-      setExportScale(nextScale);
-      const result = canvasRef.current?.captureExportFrame(nextScale);
-      if (!result) return;
-      setCapturedPostcard((prev) => {
-        if (!prev) {
-          result.canvas.width = 0;
-          result.canvas.height = 0;
-          return null;
+      if (!exportGateRef.current.tryAcquire('frame')) return;
+      setExportBusy(true);
+      try {
+        const result = canvasRef.current?.captureExportFrame(nextScale);
+        if (!result) {
+          showExportNotice(
+            nextScale === 2
+              ? '2× export exceeded available GPU memory — keeping current resolution.'
+              : 'Unable to re-capture frame right now.',
+          );
+          return;
         }
-        if (prev.canvas && prev.canvas !== result.canvas) {
-          prev.canvas.width = 0;
-          prev.canvas.height = 0;
-        }
-        return {
-          ...prev,
-          canvas: result.canvas,
-          policy: result.policy,
-        };
-      });
+        setExportScale(nextScale);
+        setCapturedPostcard((prev) => {
+          if (!prev) {
+            releaseCanvasMemory(result.canvas);
+            return null;
+          }
+          if (prev.canvas && prev.canvas !== result.canvas) {
+            releaseCanvasMemory(prev.canvas);
+          }
+          return {
+            ...prev,
+            canvas: result.canvas,
+            policy: result.policy,
+          };
+        });
+      } finally {
+        exportGateRef.current.release('frame');
+        setExportBusy(false);
+      }
     },
-    [],
+    [showExportNotice],
   );
 
   const handleCloseExportModal = useCallback(() => {
     setCapturedPostcard((prev) => {
-      if (prev?.canvas) {
-        prev.canvas.width = 0;
-        prev.canvas.height = 0;
-      }
+      releaseCanvasMemory(prev?.canvas);
       return null;
     });
   }, []);
@@ -619,25 +671,38 @@ export default function App() {
   }, [handleOpenExport]);
 
   const handleStopLoopRecording = useCallback(() => {
+    canvasRef.current?.setLoopCaptureCallback(null);
     loopRecorderRef.current?.stop();
   }, []);
 
   const handleStartLoopRecording = useCallback(() => {
     if (loopRecording.active) {
+      canvasRef.current?.setLoopCaptureCallback(null);
       loopRecorderRef.current?.stop();
       return;
     }
-    if (!loopExportSupport.supported || !loopExportSupport.mimeType) return;
+    if (capturedPostcard) return;
+    if (!loopExportSupport.supported || !loopExportSupport.mimeType) {
+      showExportNotice('WebM loop recording is not supported in this browser.');
+      return;
+    }
+    if (!exportGateRef.current.tryAcquire('loop')) return;
+
     const canvas = canvasRef.current?.getCanvasElement();
-    if (!canvas) return;
+    const policy = canvasRef.current?.getLoopCapturePolicy();
+    if (!canvas || !policy) {
+      exportGateRef.current.release('loop');
+      showExportNotice('Viewport is not ready for loop recording yet.');
+      return;
+    }
 
     const {hash} = buildShareDetails();
     const filename = buildExportFilename({
       realmId: realm.id,
       presetId: activeVistaId,
       shareHash: hash,
-      width: canvas.width,
-      height: canvas.height,
+      width: policy.width,
+      height: policy.height,
       kind: 'loop',
     });
 
@@ -648,6 +713,8 @@ export default function App() {
       prevMotionBeforeLoopRef.current = null;
     }
 
+    setExportNotice(null);
+    setExportBusy(true);
     setDockCollapsed(true);
     setGalleryMode(false);
     setLoopRecording({
@@ -657,8 +724,11 @@ export default function App() {
     });
     fractalAudio.playChime(1.22);
 
-    const finishLoop = () => {
+    const teardownLoopState = () => {
+      canvasRef.current?.setLoopCaptureCallback(null);
       loopRecorderRef.current = null;
+      exportGateRef.current.release('loop');
+      setExportBusy(false);
       if (prevMotionBeforeLoopRef.current !== null) {
         setMotionMode(prevMotionBeforeLoopRef.current);
         prevMotionBeforeLoopRef.current = null;
@@ -670,19 +740,37 @@ export default function App() {
       });
     };
 
-    loopRecorderRef.current = startCanvasLoopRecording({
+    const controller = startCanvasLoopRecording({
       canvas,
       mimeType: loopExportSupport.mimeType,
       durationSec: DEFAULT_LOOP_DURATION_SEC,
       filename,
+      policy,
       onProgress: (elapsedSec, durationSec) => {
         setLoopRecording({active: true, elapsedSec, durationSec});
       },
-      onComplete: finishLoop,
-      onError: finishLoop,
+      onComplete: ({notice}) => {
+        teardownLoopState();
+        if (notice) {
+          showExportNotice(notice);
+        }
+      },
+      onError: (message) => {
+        teardownLoopState();
+        showExportNotice(message);
+      },
     });
+
+    // Only attach frame tap if initialization succeeded (synchronous failure invokes onError immediately)
+    if (exportGateRef.current.activeKind() === 'loop') {
+      loopRecorderRef.current = controller;
+      canvasRef.current?.setLoopCaptureCallback((srcCanvas) => {
+        controller.pushFrame(srcCanvas);
+      });
+    }
   }, [
     loopRecording.active,
+    capturedPostcard,
     loopExportSupport.supported,
     loopExportSupport.mimeType,
     buildShareDetails,
@@ -690,6 +778,7 @@ export default function App() {
     activeVistaId,
     motionMode,
     livingDrift,
+    showExportNotice,
   ]);
 
   const handleGamepadAction = useCallback(
@@ -1014,6 +1103,7 @@ export default function App() {
             progressiveState={progressiveState}
             loopExportSupported={loopExportSupport.supported}
             loopRecording={loopRecording}
+            exportBusy={exportBusy}
             linkCopied={linkCopied}
             muted={muted}
             hudVisible={hudVisible && !capturedPostcard}
@@ -1043,6 +1133,26 @@ export default function App() {
             }
             onReturnToTitle={handleReturnToTitle}
           />
+
+          {/* Quiet transient export status / memory-pressure fallback notice */}
+          {exportNotice && !capturedPostcard && (
+            <div
+              role="status"
+              aria-live="polite"
+              data-testid="export-status-notice"
+              className="fixed top-16 left-1/2 -translate-x-1/2 z-40 max-w-[min(460px,calc(100vw-32px))] rounded-sm gallery-glass px-3.5 py-2 flex items-center gap-3 text-[11px] font-mono-tabular text-[#e8d5b8]"
+            >
+              <span className="leading-snug">{exportNotice}</span>
+              <button
+                type="button"
+                aria-label="Dismiss export notice"
+                onClick={() => setExportNotice(null)}
+                className="text-[#9aa6bc] hover:text-white cursor-pointer shrink-0"
+              >
+                ×
+              </button>
+            </div>
+          )}
 
           <TouchFlightOverlay
             visible={
@@ -1102,6 +1212,7 @@ export default function App() {
               livingDrift={livingDrift}
               onToggleLivingDrift={() => setLivingDrift((prev) => !prev)}
               exportScale={exportScale}
+              exportBusy={exportBusy}
               onChangeExportScale={setExportScale}
               onExportFrame={handleExportFrame}
               loopExportSupported={loopExportSupport.supported}
@@ -1117,6 +1228,7 @@ export default function App() {
               initialStyle={capturedPostcard.initialStyle}
               requestedScale={exportScale}
               exportPolicy={capturedPostcard.policy}
+              exportBusy={exportBusy}
               onChangeScale={handleChangeExportScale}
               presetId={capturedPostcard.presetId}
               vistaName={capturedPostcard.vistaName}

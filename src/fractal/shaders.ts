@@ -583,6 +583,8 @@ uniform vec2 uJitter;
 uniform vec2 uApertureOffset;
 uniform float uDofAperture;
 uniform float uFocusDist;
+uniform float uStillRefine;
+uniform vec2 uSampleSeed;
 uniform float uDiveCrossfade;
 uniform float uDiveNextZoom;
 uniform float uDiveNextOctaves;
@@ -657,9 +659,9 @@ float valueNoise2D(vec2 p) {
 
 float fbm2D(vec2 p) {
   float v = 0.0;
-  float a = 0.52;
+  float a = 0.54;
   mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
-  for (int i = 0; i < 4; i++) {
+  for (int i = 0; i < 3; i++) {
     v += a * valueNoise2D(p);
     p = rot * p * 2.04 + vec2(11.3, 7.1);
     a *= 0.48;
@@ -726,40 +728,80 @@ vec3 calcFastNormal(vec3 p, float eps) {
   );
 }
 
-float calcAO(vec3 p, vec3 n) {
+void buildOrthonormalBasis(vec3 n, out vec3 t1, out vec3 t2) {
+  vec3 upVec = abs(n.y) < 0.92 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+  t1 = normalize(cross(upVec, n));
+  t2 = cross(n, t1);
+}
+
+// Restrained world-space micro-grain (honed slate / cast bronze tooth), distance- & cone-faded against shimmer
+vec3 microNormalGrain(vec3 p, vec3 n, float t, float pixelCone) {
+  float distMask = (1.0 - smoothstep(0.65, 3.4, t)) * (1.0 - smoothstep(0.0014, 0.0068, t * pixelCone * 2.2));
+  if (distMask < 0.005) return vec3(0.0);
+  vec3 gp = p * 54.0;
+  vec3 gA = cos(gp) * sin(gp.yzx);
+  vec3 gB = sin(gp * 2.13 + vec3(1.7, 3.1, 5.3)) * cos(gp.zxy * 2.13);
+  vec3 raw = gA * 0.65 + gB * 0.35;
+  vec3 tangentGrain = raw - n * dot(raw, n);
+  return tangentGrain * (0.042 * distMask);
+}
+
+float calcAO(vec3 p, vec3 n, float curvature, float dither) {
   if (uAoStrength < 0.01) return 1.0;
   float occ = 0.0;
   float sca = 1.0;
   int taps = clamp((uSampleIndex > 0 && uBootLight == 0) ? 5 : 3, 1, 5);
+  vec3 aoT1, aoT2;
+  buildOrthonormalBasis(n, aoT1, aoT2);
+  float coneSpread = (uSampleIndex > 0 && uBootLight == 0) ? mix(0.16, 0.42, uStillRefine) : 0.0;
+  float baseAngle = (dither + uSampleSeed.x) * 6.2831853;
   for (int i = 0; i < 5; i++) {
     if (i >= taps) break;
-    float h = 0.024 + 0.082 * float(i);
-    float d = mapDistFast(p + n * h);
-    occ += (h - d) * sca;
-    sca *= 0.64;
+    float fi = float(i);
+    float h = 0.016 + 0.068 * fi + 0.012 * fi * fi;
+    vec3 aoDir = n;
+    if (coneSpread > 0.001) {
+      float ang = baseAngle + fi * 2.3999632;
+      float rad = coneSpread * (0.35 + 0.65 * fract(uSampleSeed.y + fi * 0.381966));
+      aoDir = normalize(n + (aoT1 * cos(ang) + aoT2 * sin(ang)) * rad);
+    }
+    float d = mapDistFast(p + aoDir * h);
+    occ += max(h - d, 0.0) * sca;
+    sca *= 0.62;
   }
-  float rawAo = clamp(1.0 - 2.65 * occ, 0.06, 1.0);
+  float creviceFold = smoothstep(-0.04, -0.58, curvature);
+  float rawAo = clamp(1.0 - 2.95 * occ, 0.04, 1.0);
+  rawAo *= mix(1.0, 0.64, creviceFold * 0.75);
   return mix(1.0, rawAo, clamp(uAoStrength, 0.0, 1.0));
 }
 
-float calcSoftShadow(vec3 ro, vec3 rd) {
+float calcSoftShadow(vec3 ro, vec3 rd, float dither) {
   #if IS_SOFTWARE_GL == 1
   return 1.0;
   #else
-  if (uBootLight == 1) return 1.0;
+  if (uBootLight >= 2) return 1.0;
+  vec3 shadowDir = rd;
+  if (uSampleIndex > 0 && uBootLight == 0 && uStillRefine > 0.005) {
+    vec3 sT1, sT2;
+    buildOrthonormalBasis(rd, sT1, sT2);
+    float ang = (dither + uSampleSeed.x) * 6.2831853;
+    float rad = sqrt(fract(uSampleSeed.y + dither * 0.618034)) * (0.028 * uStillRefine);
+    shadowDir = normalize(rd + (sT1 * cos(ang) + sT2 * sin(ang)) * rad);
+  }
   float res = 1.0;
-  float t = 0.035;
+  float t = 0.032 + dither * 0.014 * uStillRefine;
   float ph = 1e10;
-  int maxShadowSteps = clamp((uSampleIndex > 0) ? 16 : 12, 1, 16);
+  int maxShadowSteps = uBootLight == 1 ? 6 : clamp((uSampleIndex > 0) ? 16 : 12, 1, 16);
+  float maxShadowT = uBootLight == 1 ? 2.6 : 3.8;
   for (int i = 0; i < 16; i++) {
     if (i >= maxShadowSteps) break;
-    float h = mapDistFast(ro + rd * t);
+    float h = mapDistFast(ro + shadowDir * t);
     float y = h * h / max(2.0 * ph, 1e-5);
     float d = sqrt(max(0.0, h * h - y * y));
-    res = min(res, 8.0 * d / max(0.001, t - y));
+    res = min(res, 7.2 * d / max(0.001, t - y));
     ph = h;
     t += clamp(h, 0.024, 0.28);
-    if (res < 0.03 || t > 3.8) break;
+    if (res < 0.03 || t > maxShadowT) break;
   }
   return clamp(res, 0.08, 1.0);
   #endif
@@ -933,6 +975,7 @@ SurfaceMaterialSample evaluateSurfaceMaterial(
   vec3 p,
   vec3 n,
   float curvature,
+  float trap,
   vec3 baseAlbedo,
   PaletteLinear pal,
   float t,
@@ -941,17 +984,26 @@ SurfaceMaterialSample evaluateSurfaceMaterial(
   SurfaceMaterialSample mat;
   mat.albedo = baseAlbedo;
   mat.normal = n;
-  mat.roughness = 0.48;
-  mat.metallic = 0.05;
+  mat.roughness = 0.68;
+  mat.metallic = 0.04;
   mat.sssStrength = 0.0;
   mat.sssTint = pal.highlight;
 
   float convexWear = smoothstep(0.10, 0.62, curvature);
   float concaveDust = smoothstep(-0.06, -0.48, curvature);
+  // Broad flat planes read as matte carved mineral/stone; sharp ridges catch a restrained satin sheen
+  float broadPlane = (1.0 - smoothstep(0.06, 0.44, abs(curvature))) * (1.0 - smoothstep(0.52, 0.90, trap));
+  float ridgeSheen = smoothstep(0.14, 0.64, curvature) * (0.45 + 0.55 * smoothstep(0.35, 0.88, trap));
+  float pixelCurv = clamp(abs(curvature) * t * pixelCone * 28.0, 0.0, 0.42);
+  float distRoughLift = smoothstep(1.2, 6.0, t) * 0.08;
+  vec3 microGrain = microNormalGrain(p, n, t, pixelCone);
 
   float rawStrength = clamp(uTextureStrength, 0.0, 1.0);
   if (rawStrength < 0.005) {
-    mat.albedo = mix(mat.albedo, mat.albedo * 1.15 + pal.highlight * 0.08, convexWear * 0.25);
+    mat.albedo = mix(mat.albedo, mat.albedo * 1.12 + pal.highlight * 0.06, convexWear * 0.22);
+    float baseRough = clamp(mix(0.74, 0.40, ridgeSheen) + broadPlane * 0.14 + concaveDust * 0.10, 0.28, 0.95);
+    mat.roughness = clamp(sqrt(baseRough * baseRough + pixelCurv * pixelCurv) + distRoughLift, 0.26, 0.96);
+    mat.normal = normalize(n + microGrain * (0.55 + 0.45 * mat.roughness));
     return mat;
   }
 
@@ -1061,9 +1113,9 @@ SurfaceMaterialSample evaluateSurfaceMaterial(
 
   mat.albedo = mix(baseAlbedo, texturedCol, texAmt);
   mat.normal = normalize(n - tangentGrad * (0.012 * texAmt));
-  mat.roughness = mix(0.48, clamp(mix(0.84, 0.28, crest) + pore * 0.14 - convexWear * 0.06, 0.16, 0.94), texAmt);
-  mat.metallic = mix(0.05, mix(0.02, 0.48, crest) * (1.0 - pore * 0.7), texAmt);
-  mat.sssStrength = 0.52 * (1.0 - mat.metallic * 0.6);
+  mat.roughness = mix(0.68, clamp(mix(0.86, 0.36, crest) + pore * 0.12 - ridgeSheen * 0.09, 0.28, 0.95), texAmt);
+  mat.metallic = mix(0.04, mix(0.02, 0.42, crest) * (1.0 - pore * 0.7), texAmt);
+  mat.sssStrength = 0.50 * (1.0 - mat.metallic * 0.6);
   mat.sssTint = mix(vec3(0.95, 0.42, 0.16), pal.highlight, 0.48);
 
   #elif MATERIAL_ID == 1
@@ -1083,8 +1135,8 @@ SurfaceMaterialSample evaluateSurfaceMaterial(
 
   mat.albedo = mix(baseAlbedo, texturedCol, texAmt);
   mat.normal = normalize(n - tangentGrad * (0.014 * texAmt));
-  mat.roughness = mix(0.52, clamp(mix(0.86, 0.18, brassBand) + mortar * 0.10, 0.14, 0.95), texAmt);
-  mat.metallic = mix(0.04, mix(0.0, 0.92, brassBand) * (1.0 - mortar), texAmt);
+  mat.roughness = mix(0.74, clamp(mix(0.89, 0.28, brassBand) + mortar * 0.08 - ridgeSheen * 0.06, 0.24, 0.96), texAmt);
+  mat.metallic = mix(0.03, mix(0.0, 0.86, brassBand) * (1.0 - mortar), texAmt);
   mat.sssStrength = 0.16 * (1.0 - brassBand);
   mat.sssTint = mix(vec3(0.92, 0.56, 0.26), pal.highlight, 0.4);
 
@@ -1098,13 +1150,13 @@ SurfaceMaterialSample evaluateSurfaceMaterial(
   vec3 darkVein = mix(baseAlbedo * 0.62, pal.shadow * 0.92, 0.38);
   vec3 quartzLayer = mix(baseAlbedo * 1.18, pal.highlight * 1.22 + vec3(0.04), 0.42);
   vec3 texturedCol = mix(darkVein, quartzLayer, band);
-  texturedCol = mix(texturedCol, pal.highlight * 1.35 + vec3(0.08), (crystalSpark * 0.22 + convexWear * 0.26));
+  texturedCol = mix(texturedCol, pal.highlight * 1.28 + vec3(0.06), (crystalSpark * 0.18 + convexWear * 0.22));
 
   mat.albedo = mix(baseAlbedo, texturedCol, texAmt);
   mat.normal = normalize(n - tangentGrad * (0.013 * texAmt));
-  mat.roughness = mix(0.30, clamp(mix(0.30, 0.09, crystalSpark) - band * 0.08, 0.08, 0.52), texAmt);
-  mat.metallic = mix(0.04, mix(0.06, 0.30, crystalSpark), texAmt);
-  mat.sssStrength = 0.72;
+  mat.roughness = mix(0.56, clamp(mix(0.62, 0.24, crystalSpark) - band * 0.08 - ridgeSheen * 0.08, 0.22, 0.78), texAmt);
+  mat.metallic = mix(0.04, mix(0.05, 0.26, crystalSpark), texAmt);
+  mat.sssStrength = 0.68;
   mat.sssTint = mix(vec3(0.14, 0.85, 0.78), pal.highlight * 1.25, 0.52);
 
   #else
@@ -1123,8 +1175,8 @@ SurfaceMaterialSample evaluateSurfaceMaterial(
 
   mat.albedo = mix(baseAlbedo, texturedCol, texAmt);
   mat.normal = normalize(n - tangentGrad * (0.015 * texAmt));
-  mat.roughness = mix(0.64, clamp(mix(0.88, 0.16, veinMask) - convexWear * 0.06, 0.12, 0.95), texAmt);
-  mat.metallic = mix(0.04, mix(0.02, 0.94, veinMask), texAmt);
+  mat.roughness = mix(0.76, clamp(mix(0.91, 0.26, veinMask) - ridgeSheen * 0.08, 0.24, 0.96), texAmt);
+  mat.metallic = mix(0.03, mix(0.02, 0.88, veinMask), texAmt);
   mat.sssStrength = 0.06;
   mat.sssTint = oreCol;
   #endif
@@ -1136,23 +1188,28 @@ SurfaceMaterialSample evaluateSurfaceMaterial(
     #if MATERIAL_ID == 0
     vec3 verdigris = mix(vec3(0.08, 0.44, 0.38), vec3(0.24, 0.68, 0.58), noiseWash);
     mat.albedo = mix(mat.albedo, verdigris, patinaMask * 0.88);
-    mat.roughness = mix(mat.roughness, 0.86, patinaMask * 0.8);
+    mat.roughness = mix(mat.roughness, 0.88, patinaMask * 0.8);
     mat.metallic = mix(mat.metallic, 0.02, patinaMask * 0.95);
     #elif MATERIAL_ID == 1
     vec3 mossWash = mix(vec3(0.09, 0.16, 0.08), vec3(0.22, 0.34, 0.14), noiseWash);
     mat.albedo = mix(mat.albedo, mossWash, patinaMask * 0.78);
-    mat.roughness = mix(mat.roughness, 0.92, patinaMask * 0.7);
+    mat.roughness = mix(mat.roughness, 0.93, patinaMask * 0.7);
     #elif MATERIAL_ID == 2
     vec3 mineralFrost = mix(vec3(0.85, 0.92, 0.95), pal.highlight * 1.15, 0.4);
     mat.albedo = mix(mat.albedo, mineralFrost, patinaMask * 0.72);
-    mat.roughness = mix(mat.roughness, 0.68, patinaMask * 0.6);
+    mat.roughness = mix(mat.roughness, 0.72, patinaMask * 0.6);
     #else
     vec3 rustCrust = mix(vec3(0.38, 0.14, 0.08), vec3(0.68, 0.28, 0.12), noiseWash);
     mat.albedo = mix(mat.albedo, rustCrust, patinaMask * 0.82);
-    mat.roughness = mix(mat.roughness, 0.88, patinaMask * 0.75);
+    mat.roughness = mix(mat.roughness, 0.90, patinaMask * 0.75);
     mat.metallic = mix(mat.metallic, 0.04, patinaMask * 0.9);
     #endif
   }
+
+  // Orbit-trap + curvature varied roughness + geometric specular AA + distance-faded micro-grain
+  float variedRough = clamp(mat.roughness + broadPlane * 0.13 + concaveDust * 0.08 - ridgeSheen * 0.07, 0.24, 0.96);
+  mat.roughness = clamp(sqrt(variedRough * variedRough + pixelCurv * pixelCurv) + distRoughLift, 0.24, 0.96);
+  mat.normal = normalize(mat.normal + microGrain * (0.45 + 0.55 * mat.roughness));
 
   return mat;
 }
@@ -1214,12 +1271,12 @@ vec3 traceInterSurfaceReflection(
   return mix(rCol, fallbackEnv, clamp(rFog, 0.0, 1.0));
 }
 
-// Lightweight 4-tap IGN-dithered volumetric sun-shaft scatter (hardware GPU path only)
+// Lightweight 4-tap IGN-dithered volumetric sun-shaft scatter (stillness GPU path)
 float sampleVolumetricScatter(vec3 ro, vec3 rd, float maxT, vec3 sunDir, float dither) {
   #if IS_SOFTWARE_GL == 1
   return 0.0;
   #else
-  if (uBootLight == 1) return 0.0;
+  if (uBootLight >= 1) return 0.0;
   float marchDist = min(maxT, 4.6);
   if (marchDist < 0.35) return 0.0;
   float stepLen = marchDist * 0.25;
@@ -1277,6 +1334,9 @@ vec3 renderSceneLayer(
   float surfScale = clamp(0.48 + 0.52 * smoothstep(0.08, 1.8, uSurfaceDist), 0.45, 1.0);
   int maxSteps = clamp(uMaxSteps, 1, 100);
 
+  float detailScale = mix(1.0, 0.58, uStillRefine);
+  float coneDetailScale = mix(1.0, 0.68, uStillRefine);
+
   // Enhanced Sphere Tracing (over-relaxation in empty air + safe rollback, zero continue statements for D3D11)
   if (shouldMarch) {
     bool isBudding = uDiveMix > 0.001 && fract(gDiveOctaves) > 0.01;
@@ -1293,7 +1353,7 @@ vec3 renderSceneLayer(
         prevD = 0.0;
         prevStep = 0.0;
       } else {
-        float eps = max(0.00072 * surfScale, t * pixelCone);
+        float eps = max(0.00072 * surfScale * detailScale, t * pixelCone * coneDetailScale);
         if (d < eps) {
           t = max(0.0, t - max(0.0, eps - d) * 0.45);
           hit = true;
@@ -1316,7 +1376,7 @@ vec3 renderSceneLayer(
     col = getSkyColor(rd, sunDir, pal, true);
   } else {
     vec3 p = ro + rd * t;
-    float eps = max(0.001 * surfScale, t * pixelCone * 1.4);
+    float eps = max(0.001 * surfScale * mix(1.0, 0.72, uStillRefine), t * pixelCone * mix(1.4, 1.05, uStillRefine));
     vec4 nCurv = calcNormalAndCurvature(p, eps);
     vec3 geomN = nCurv.xyz;
     float curvature = nCurv.w;
@@ -1329,6 +1389,7 @@ vec3 renderSceneLayer(
       p,
       geomN,
       curvature,
+      trap,
       baseAlbedo,
       pal,
       t,
@@ -1338,14 +1399,15 @@ vec3 renderSceneLayer(
     vec3 v = -rd;
     vec3 albedo = surf.albedo;
 
-    float NdotL = max(dot(n, sunDir), 0.0);
+    float rawNdotL = dot(n, sunDir);
+    float NdotL = max(rawNdotL, 0.0);
     float NdotV = max(dot(n, v), 0.001);
-    float ao = calcAO(p, geomN);
+    float ao = calcAO(p, geomN, curvature, dither);
     vec3 coloredAO = multiBounceAO(ao, albedo);
 
-    float shadow = dot(geomN, sunDir) > 0.001 ? calcSoftShadow(p + geomN * 0.015, sunDir) : 0.08;
+    float shadow = dot(geomN, sunDir) > 0.001 ? calcSoftShadow(p + geomN * 0.015, sunDir, dither) : 0.08;
 
-    // --- Direct Sunlight: Energy-Conserving Cook-Torrance GGX BRDF ---
+    // --- Direct Sunlight: Tactile Wrap Diffuse + Soft-Knee Cook-Torrance GGX ---
     vec3 h = normalize(sunDir + v);
     float NdotH = max(dot(n, h), 0.0);
     float HdotV = max(dot(h, v), 0.0);
@@ -1355,12 +1417,20 @@ vec3 renderSceneLayer(
     float G = geometrySmith(NdotV, NdotL, surf.roughness);
     vec3 F = fresnelSchlick(HdotV, F0);
 
-    float specControl = clamp(uSpecular / 0.42, 0.0, 2.8);
-    vec3 specBRDF = (D * G * F) / max(4.0 * NdotV * NdotL, 0.001) * specControl;
+    float specControl = clamp(uSpecular / 0.48, 0.0, 2.2);
+    vec3 rawSpec = (D * G * F) / max(4.0 * NdotV * NdotL, 0.001) * specControl;
+    // Soft knee tames harsh pinpoint specular glints into satin mineral sheen
+    vec3 specBRDF = rawSpec / (vec3(1.0) + rawSpec * 0.42);
     vec3 kD = (vec3(1.0) - F) * (1.0 - surf.metallic);
-    vec3 keyRadiance = sunColor * clamp(uKeyIntensity, 0.2, 2.8) * 2.85;
+    vec3 keyRadiance = sunColor * clamp(uKeyIntensity, 0.2, 2.8) * 2.75;
 
-    vec3 directLight = (kD * albedo / PI + specBRDF) * keyRadiance * NdotL * shadow;
+    // Subtle wrap diffuse softens stone/alabaster terminator transitions without flattening relief
+    const float diffWrap = 0.26;
+    float wrapNdotL = clamp((rawNdotL + diffWrap) / (1.0 + diffWrap), 0.0, 1.0);
+    float wrapShadow = mix(shadow, max(shadow, 0.16), 0.25);
+    vec3 directLight =
+      (kD * albedo / PI) * keyRadiance * wrapNdotL * wrapShadow +
+      specBRDF * keyRadiance * NdotL * shadow;
 
     // --- Indirect IBL + True One-Bounce Raymarched Inter-Surface Reflections ---
     float hemi = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
@@ -1376,8 +1446,8 @@ vec3 renderSceneLayer(
     vec3 reflDir = reflect(rd, n);
     vec3 envRefl = sampleEnvIBL(reflDir, sunDir, pal, surf.roughness);
 
-    // Cast real secondary reflection ray on glossy quartz, brass inlays, and gilded ore veins
-    float glossFactor = 1.0 - smoothstep(0.10, 0.36, surf.roughness);
+    // Cast real secondary reflection ray on honed satin quartz, brass inlays, and gilded ore veins
+    float glossFactor = 1.0 - smoothstep(0.22, 0.44, surf.roughness);
     float reflTrigger = max(glossFactor, surf.metallic * 0.85);
     if (uBootLight == 0 && reflTrigger > 0.18 && specControl > 0.05) {
       vec3 bounceCol = traceInterSurfaceReflection(
@@ -1392,14 +1462,20 @@ vec3 renderSceneLayer(
     }
 
     float specAO = computeSpecularAO(NdotV, ao, surf.roughness);
-    vec3 indirectSpec = envRefl * F_ibl * specAO * clamp(0.45 + specControl * 0.60, 0.0, 1.9);
+    vec3 indirectSpec = envRefl * F_ibl * specAO * clamp(0.38 + specControl * 0.52, 0.0, 1.55);
 
-    col = directLight + indirectDiffuse + indirectSpec;
+    // Gentle Fresnel-weighted atmospheric rim separating silhouettes from recessed cavities
+    float rimFresnel = pow(1.0 - NdotV, 3.6);
+    float rimDirBias = 0.45 + 0.55 * clamp(dot(n, normalize(vec3(-sunDir.x, 0.45, -sunDir.z))) * 0.5 + 0.5, 0.0, 1.0);
+    vec3 rimTint = mix(skyAmb * 0.95 + pal.highlight * 0.28, sunColor * 0.55, 0.32);
+    vec3 rimLight = rimTint * rimFresnel * rimDirBias * (0.14 + 0.22 * (1.0 - surf.roughness * 0.45)) * (0.28 + 0.72 * ao);
+
+    col = directLight + indirectDiffuse + indirectSpec + rimLight;
 
     // --- Real-Time Subsurface Scattering through thin fractal ridges & spires ---
     if (surf.sssStrength > 0.02) {
-      float thickSun = clamp(mapDist(p + sunDir * 0.14) / 0.14, 0.0, 1.0);
-      float thickView = clamp(mapDist(p + rd * 0.11) / 0.11, 0.0, 1.0);
+      float thickSun = clamp(mapDistFast(p + sunDir * 0.14) / 0.14, 0.0, 1.0);
+      float thickView = clamp(mapDistFast(p + rd * 0.11) / 0.11, 0.0, 1.0);
       float thinness = pow(clamp(0.58 * thickSun + 0.42 * thickView, 0.0, 1.0), 1.65);
       float backScatter = pow(clamp(dot(rd, sunDir), 0.0, 1.0), 3.0) * 0.85 + 0.24;
       float wrapDiff = clamp((dot(geomN, sunDir) + 0.45) / 1.45, 0.0, 1.0);

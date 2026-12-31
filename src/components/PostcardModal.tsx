@@ -4,10 +4,13 @@ import {
   buildCoordinateSidecarNote,
   buildExportFilename,
   embedPngTextMetadata,
+  EXPORT_MEMORY_LIMITS,
+  releaseCanvasMemory,
   type ExportScaleChoice,
   type ExportScalePolicy,
 } from '../fractal/export';
 import {
+  computePostcardLayout,
   renderPostcardCanvas,
   type PostcardMetadata,
   type PostcardStyle,
@@ -20,6 +23,7 @@ interface PostcardModalProps {
   initialStyle?: PostcardStyle;
   requestedScale: ExportScaleChoice;
   exportPolicy: ExportScalePolicy;
+  exportBusy?: boolean;
   onChangeScale?: (scale: ExportScaleChoice) => void;
   presetId?: string | null;
   vistaName?: string | null;
@@ -37,6 +41,7 @@ export function PostcardModal({
   initialStyle = 'clean',
   requestedScale,
   exportPolicy,
+  exportBusy = false,
   onChangeScale,
   presetId,
   vistaName,
@@ -50,32 +55,86 @@ export function PostcardModal({
   const [caption, setCaption] = useState('');
   const [copied, setCopied] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const exportingRef = useRef(false);
   const activeObjectUrlsRef = useRef<Set<string>>(new Set());
+  const revokeTimersRef = useRef<Set<number>>(new Set());
 
-  const composedCanvas = useMemo(
-    () =>
-      renderPostcardCanvas(
-        sourceCanvas,
-        {...metadata, accentHex, caption},
-        style,
-      ),
-    [sourceCanvas, metadata, accentHex, caption, style],
+  const outputLayout = useMemo(
+    () => computePostcardLayout(sourceCanvas.width, sourceCanvas.height, style),
+    [sourceCanvas, style],
   );
 
-  const previewUrl = useMemo(() => composedCanvas.toDataURL('image/png'), [composedCanvas]);
-
-  // Dispose offscreen composed canvas buffers whenever re-rendered or unmounted
+  // Render a lightweight, memory-capped preview Object URL (<= 960px long edge) so we never hold
+  // a duplicate full-resolution canvas or multi-megabyte base64 data URI in JS heap while browsing.
   useEffect(() => {
-    return () => {
-      composedCanvas.width = 0;
-      composedCanvas.height = 0;
-    };
-  }, [composedCanvas]);
+    let cancelled = false;
+    let downscaledSource: HTMLCanvasElement | null = null;
+    let previewCanvas: HTMLCanvasElement | null = null;
+    let createdUrl: string | null = null;
 
-  // Revoke any pending download object URLs on unmount
+    const srcW = Math.max(1, sourceCanvas.width);
+    const srcH = Math.max(1, sourceCanvas.height);
+    const longEdge = Math.max(srcW, srcH);
+    const maxPreview = EXPORT_MEMORY_LIMITS.previewMaxLongEdge;
+
+    try {
+      let inputCanvas: HTMLCanvasElement = sourceCanvas;
+      if (longEdge > maxPreview) {
+        const ratio = maxPreview / longEdge;
+        downscaledSource = document.createElement('canvas');
+        downscaledSource.width = Math.max(160, Math.round(srcW * ratio));
+        downscaledSource.height = Math.max(90, Math.round(srcH * ratio));
+        const dCtx = downscaledSource.getContext('2d', {alpha: false});
+        if (dCtx) {
+          dCtx.drawImage(sourceCanvas, 0, 0, downscaledSource.width, downscaledSource.height);
+          inputCanvas = downscaledSource;
+        }
+      }
+
+      previewCanvas = renderPostcardCanvas(inputCanvas, {...metadata, accentHex, caption}, style);
+      releaseCanvasMemory(downscaledSource);
+      downscaledSource = null;
+
+      previewCanvas.toBlob(
+        (blob) => {
+          releaseCanvasMemory(previewCanvas);
+          previewCanvas = null;
+          if (cancelled || !blob) return;
+          createdUrl = URL.createObjectURL(blob);
+          setPreviewUrl((prev) => {
+            if (prev) URL.revokeObjectURL(prev);
+            return createdUrl;
+          });
+        },
+        'image/jpeg',
+        0.88,
+      );
+    } catch {
+      releaseCanvasMemory(downscaledSource);
+      releaseCanvasMemory(previewCanvas);
+    }
+
+    return () => {
+      cancelled = true;
+      releaseCanvasMemory(downscaledSource);
+      releaseCanvasMemory(previewCanvas);
+      if (createdUrl) {
+        URL.revokeObjectURL(createdUrl);
+      }
+    };
+  }, [sourceCanvas, metadata, accentHex, caption, style]);
+
+  // Revoke any pending download object URLs and timers on unmount
   useEffect(() => {
     const urls = activeObjectUrlsRef.current;
+    const timers = revokeTimersRef.current;
     return () => {
+      for (const id of timers) {
+        window.clearTimeout(id);
+      }
+      timers.clear();
       for (const url of urls) {
         URL.revokeObjectURL(url);
       }
@@ -103,53 +162,78 @@ export function PostcardModal({
     document.body.appendChild(link);
     link.click();
     link.remove();
-    window.setTimeout(() => {
+    const timerId = window.setTimeout(() => {
+      revokeTimersRef.current.delete(timerId);
       URL.revokeObjectURL(url);
       activeObjectUrlsRef.current.delete(url);
-    }, 200);
+    }, 1000);
+    revokeTimersRef.current.add(timerId);
   };
 
   const handleDownload = () => {
-    if (exporting) return;
+    if (exportingRef.current || exportBusy) return;
+    exportingRef.current = true;
     setExporting(true);
-    const filename = buildExportFilename({
-      realmId: metadata.realmId,
-      presetId,
-      shareHash,
-      width: composedCanvas.width,
-      height: composedCanvas.height,
-      kind: style === 'clean' ? 'frame' : 'postcard',
-    });
+    setExportError(null);
 
-    composedCanvas.toBlob(async (blob) => {
-      try {
-        if (!blob) {
-          const link = document.createElement('a');
-          link.href = previewUrl;
-          link.download = filename;
-          link.click();
-          return;
-        }
-        let finalBlob = blob;
+    let exportCanvas: HTMLCanvasElement | null = null;
+    try {
+      // Allocate full-resolution composed canvas lazily only for the moment of encoding
+      exportCanvas = renderPostcardCanvas(sourceCanvas, {...metadata, accentHex, caption}, style);
+      const filename = buildExportFilename({
+        realmId: metadata.realmId,
+        presetId,
+        shareHash,
+        width: exportCanvas.width,
+        height: exportCanvas.height,
+        kind: style === 'clean' ? 'frame' : 'postcard',
+      });
+
+      const canvasForBlob = exportCanvas;
+      exportCanvas = null;
+      canvasForBlob.toBlob(async (rawBlob) => {
+        // Release full-resolution offscreen canvas backing store immediately once PNG bytes exist
+        releaseCanvasMemory(canvasForBlob);
         try {
-          const rawBytes = new Uint8Array(await blob.arrayBuffer());
-          const title = vistaName
-            ? `${metadata.realmName} — ${vistaName}`
-            : metadata.realmName;
-          const taggedBytes = embedPngTextMetadata(rawBytes, {
-            Title: title,
-            Software: "Fractalfold — An Artisan's Orrery",
-            Comment: shareUrl,
-          });
-          finalBlob = new Blob([taggedBytes as BlobPart], {type: 'image/png'});
+          if (!rawBlob || rawBlob.size === 0) {
+            setExportError('Unable to encode PNG under current browser memory limits — try 1× scale.');
+            return;
+          }
+          let finalBlob: Blob | null = rawBlob;
+          try {
+            let rawBytes: Uint8Array | null = new Uint8Array(await rawBlob.arrayBuffer());
+            const title = vistaName
+              ? `${metadata.realmName} — ${vistaName}`
+              : metadata.realmName;
+            let taggedBytes: Uint8Array | null = embedPngTextMetadata(rawBytes, {
+              Title: title,
+              Software: "Fractalfold — An Artisan's Orrery",
+              Comment: shareUrl,
+            });
+            rawBytes = null;
+            finalBlob = new Blob([taggedBytes as BlobPart], {type: 'image/png'});
+            taggedBytes = null;
+          } catch {
+            // Fall back cleanly to raw PNG blob if metadata injection hits memory pressure
+            finalBlob = rawBlob;
+          }
+          if (finalBlob) {
+            triggerBlobDownload(finalBlob, filename);
+            finalBlob = null;
+          }
         } catch {
-          // Fall back cleanly to raw PNG blob if metadata injection fails
+          setExportError('PNG download failed due to browser memory limits — try 1× scale.');
+        } finally {
+          exportingRef.current = false;
+          setExporting(false);
         }
-        triggerBlobDownload(finalBlob, filename);
-      } finally {
-        setExporting(false);
-      }
-    }, 'image/png');
+      }, 'image/png');
+    } catch {
+      releaseCanvasMemory(exportCanvas);
+      exportingRef.current = false;
+      setExporting(false);
+      setExportError('Unable to prepare PNG frame under current memory pressure — try 1× scale.');
+    }
   };
 
   const handleDownloadSidecar = () => {
@@ -157,8 +241,8 @@ export function PostcardModal({
       realmId: metadata.realmId,
       presetId,
       shareHash,
-      width: composedCanvas.width,
-      height: composedCanvas.height,
+      width: outputLayout.width,
+      height: outputLayout.height,
       kind: 'sidecar',
     });
     const note = buildCoordinateSidecarNote({
@@ -169,8 +253,8 @@ export function PostcardModal({
       x: metadata.x,
       y: metadata.y,
       z: metadata.z,
-      width: composedCanvas.width,
-      height: composedCanvas.height,
+      width: outputLayout.width,
+      height: outputLayout.height,
       scaleLabel: exportPolicy.effectiveScale > 1 ? `${exportPolicy.effectiveScale}×` : '1× Viewport',
       shareUrl,
     });
@@ -183,17 +267,31 @@ export function PostcardModal({
     typeof ClipboardItem !== 'undefined';
 
   const handleCopyImage = () => {
-    if (!canCopyImage) return;
-    composedCanvas.toBlob(async (blob) => {
-      if (!blob) return;
-      try {
-        await navigator.clipboard.write([new ClipboardItem({'image/png': blob})]);
-        setCopied(true);
-        window.setTimeout(() => setCopied(false), 1800);
-      } catch {
-        // Ignore clipboard permission denials in restricted frames
-      }
-    }, 'image/png');
+    if (!canCopyImage || exportingRef.current || exportBusy) return;
+    exportingRef.current = true;
+    setExportError(null);
+    let copyCanvas: HTMLCanvasElement | null = null;
+    try {
+      copyCanvas = renderPostcardCanvas(sourceCanvas, {...metadata, accentHex, caption}, style);
+      const canvasForBlob = copyCanvas;
+      copyCanvas = null;
+      canvasForBlob.toBlob(async (blob) => {
+        releaseCanvasMemory(canvasForBlob);
+        try {
+          if (!blob) return;
+          await navigator.clipboard.write([new ClipboardItem({'image/png': blob})]);
+          setCopied(true);
+          window.setTimeout(() => setCopied(false), 1800);
+        } catch {
+          setExportError('Clipboard image copy is unavailable in this browser context.');
+        } finally {
+          exportingRef.current = false;
+        }
+      }, 'image/png');
+    } catch {
+      releaseCanvasMemory(copyCanvas);
+      exportingRef.current = false;
+    }
   };
 
   return (
@@ -226,7 +324,7 @@ export function PostcardModal({
               data-testid="export-resolution-readout"
               className="text-[11px] text-[#8f9bb0] font-mono-tabular hidden sm:inline"
             >
-              · An Artisan&apos;s Orrery · {composedCanvas.width} × {composedCanvas.height} PNG
+              · An Artisan&apos;s Orrery · {outputLayout.width} × {outputLayout.height} PNG
             </span>
           </div>
 
@@ -240,7 +338,7 @@ export function PostcardModal({
               >
                 {([1, 2] as const).map((scaleVal) => {
                   const active = requestedScale === scaleVal;
-                  const disabled = scaleVal === 2 && !exportPolicy.twoXAllowed;
+                  const disabled = (scaleVal === 2 && !exportPolicy.twoXAllowed) || exporting || exportBusy;
                   return (
                     <button
                       key={scaleVal}
@@ -248,7 +346,7 @@ export function PostcardModal({
                       disabled={disabled}
                       aria-pressed={active}
                       title={
-                        disabled
+                        scaleVal === 2 && !exportPolicy.twoXAllowed
                           ? exportPolicy.reason ?? '2× unavailable in embedded preview'
                           : scaleVal === 1
                             ? 'Native viewport resolution'
@@ -325,14 +423,31 @@ export function PostcardModal({
           </p>
         )}
 
+        {/* Inline fallback error notice on memory pressure or encode failure */}
+        {exportError && (
+          <p
+            role="status"
+            data-testid="export-modal-error"
+            className="mt-2 text-[11px] font-mono-tabular text-[#f0b47a]"
+          >
+            {exportError}
+          </p>
+        )}
+
         {/* Rendered Frame / Postcard Preview */}
-        <div className="mt-3.5 flex items-center justify-center bg-[#06080d]/70 backdrop-blur-md p-2.5 sm:p-4 overflow-hidden">
-          <img
-            src={previewUrl}
-            alt={`Fractalfold export from ${metadata.realmName}`}
-            data-testid="postcard-preview-image"
-            className="max-h-[52vh] w-auto max-w-full object-contain shadow-2xl"
-          />
+        <div className="mt-3.5 flex items-center justify-center bg-[#06080d]/70 backdrop-blur-md p-2.5 sm:p-4 overflow-hidden min-h-[200px]">
+          {previewUrl ? (
+            <img
+              src={previewUrl}
+              alt={`Fractalfold export from ${metadata.realmName}`}
+              data-testid="postcard-preview-image"
+              className="max-h-[52vh] w-auto max-w-full object-contain shadow-2xl"
+            />
+          ) : (
+            <span className="text-[11px] font-mono-tabular text-[#7f8ba1]">
+              Preparing preview…
+            </span>
+          )}
         </div>
 
         {/* Optional Note & Export Actions */}
@@ -387,8 +502,9 @@ export function PostcardModal({
             {canCopyImage && (
               <button
                 type="button"
+                disabled={exporting || exportBusy}
                 onClick={handleCopyImage}
-                className="flex items-center gap-1.5 px-3 py-2 rounded-sm bg-white/5 hover:bg-white/10 backdrop-blur-md text-[#edf0f5] border border-white/12 font-medium text-xs transition-all duration-150 whitespace-nowrap cursor-pointer"
+                className="flex items-center gap-1.5 px-3 py-2 rounded-sm bg-white/5 hover:bg-white/10 backdrop-blur-md text-[#edf0f5] border border-white/12 font-medium text-xs transition-all duration-150 whitespace-nowrap cursor-pointer disabled:opacity-50"
               >
                 {copied ? (
                   <>
@@ -407,7 +523,7 @@ export function PostcardModal({
             <button
               type="button"
               data-testid="download-png-btn"
-              disabled={exporting}
+              disabled={exporting || exportBusy}
               onClick={handleDownload}
               className="flex items-center justify-center gap-1.5 px-4 py-2 rounded-sm text-[#0b0e14] font-semibold text-xs transition-opacity duration-150 hover:opacity-92 whitespace-nowrap cursor-pointer focus-visible:outline-1 focus-visible:outline-offset-2 disabled:opacity-60"
               style={{backgroundColor: accentHex, outlineColor: accentHex}}

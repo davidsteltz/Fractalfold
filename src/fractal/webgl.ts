@@ -48,6 +48,7 @@ export function startAsyncProgramCompile(
   fragmentSource: string,
   label: string,
   parallelExt: ParallelShaderCompileExt | null,
+  syncFallbackTimeoutMs = 2500,
 ): AsyncProgramHandle | null {
   const fs = gl.createShader(gl.FRAGMENT_SHADER);
   const program = gl.createProgram();
@@ -62,10 +63,15 @@ export function startAsyncProgramCompile(
   gl.attachShader(program, vertexShader);
   gl.attachShader(program, fs);
   gl.linkProgram(program);
+  // Flush immediately so Chromium's GPU process begins background compilation
+  // even while the canvas is idle and waiting on COMPLETION_STATUS_KHR.
+  gl.flush();
 
+  const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
   let state: 'compiling' | 'ready' | 'error' = 'compiling';
   let fsDeleted = false;
   let disposed = false;
+  let pollCount = 0;
 
   const cleanupFragment = () => {
     if (!fsDeleted) {
@@ -77,11 +83,25 @@ export function startAsyncProgramCompile(
   const poll = (): 'compiling' | 'ready' | 'error' => {
     if (disposed) return 'error';
     if (state !== 'compiling') return state;
+    if (typeof gl.isContextLost === 'function' && gl.isContextLost()) {
+      return 'compiling';
+    }
+
+    pollCount += 1;
 
     if (parallelExt) {
-      const done = gl.getProgramParameter(program, parallelExt.COMPLETION_STATUS_KHR);
-      if (!done) {
-        return 'compiling';
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const timedOut = now - startedAt >= syncFallbackTimeoutMs;
+      if (!timedOut) {
+        const done = gl.getProgramParameter(program, parallelExt.COMPLETION_STATUS_KHR);
+        if (!done) {
+          // Periodically flush while waiting so Chromium's GPU->renderer
+          // CHROMIUM_completion_query IPC never stalls on an idle canvas.
+          if (pollCount % 4 === 0) {
+            gl.flush();
+          }
+          return 'compiling';
+        }
       }
     }
 

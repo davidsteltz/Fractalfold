@@ -631,3 +631,142 @@ export function raycastFractalSurface(
   };
 }
 
+// Reusable scratch array for zero-allocation 5-tap center-cross autofocus probing
+const AF_TAP_OFFSETS: readonly [number, number][] = [
+  [0, 0],
+  [-0.032, 0],
+  [0.032, 0],
+  [0, -0.032],
+  [0, 0.032],
+];
+const afHitDistances = new Float64Array(5);
+const afScratchPoint: Vec3 = {x: 0, y: 0, z: 0};
+
+function marchSingleFocusRay(
+  posX: number,
+  posY: number,
+  posZ: number,
+  rdx: number,
+  rdy: number,
+  rdz: number,
+  realmId: RealmId,
+  params: FractalParams,
+): number {
+  const FAR_DIST = 11.5;
+  let t = 0.03;
+  let maxDist = FAR_DIST;
+
+  if (realmId === 'mandelbulb' || realmId === 'menger') {
+    const b = posX * rdx + posY * rdy + posZ * rdz;
+    const c = posX * posX + posY * posY + posZ * posZ - 2.08 * 2.08;
+    const disc = b * b - c;
+    if (disc < 0) return -1;
+    const sqrtDisc = Math.sqrt(disc);
+    t = Math.max(0.03, -b - sqrtDisc);
+    maxDist = Math.min(FAR_DIST, -b + sqrtDisc);
+  }
+
+  for (let i = 0; i < 48; i++) {
+    afScratchPoint.x = posX + rdx * t;
+    afScratchPoint.y = posY + rdy * t;
+    afScratchPoint.z = posZ + rdz * t;
+    const d = estimateFractalDistance(afScratchPoint, realmId, params);
+    const eps = Math.max(0.004, t * 0.0035);
+    if (d < eps) {
+      return t;
+    }
+    t += Math.max(d * 0.92, 0.004);
+    if (t > maxDist) break;
+  }
+
+  return -1;
+}
+
+/**
+ * Lightweight 5-tap cross center-ray focus estimator (center + 4 tiny offsets)
+ * with outlier-resistant weighted averaging so autofocus stays steady on thin fractal edges.
+ * Performs zero heap allocations per call.
+ */
+export function probeCenterCrossFocusDistance(
+  cam: {pos: Vec3; yaw: number; pitch: number; roll?: number},
+  viewportWidth: number,
+  viewportHeight: number,
+  realmId: RealmId,
+  params: FractalParams,
+  fov = 1.25,
+): {hit: boolean; focusDist: number} {
+  const w = Math.max(1, viewportWidth);
+  const h = Math.max(1, viewportHeight);
+  const minRes = Math.min(w, h);
+  const safeFov = fov > 0.01 ? fov : 1.25;
+  const {forward, right, up} = getCameraBasis(cam.yaw, cam.pitch, cam.roll ?? 0);
+
+  let hitCount = 0;
+  let centerHit = -1;
+
+  for (let idx = 0; idx < 5; idx++) {
+    const ox = AF_TAP_OFFSETS[idx][0];
+    const oy = AF_TAP_OFFSETS[idx][1];
+    const fragX = (0.5 + ox) * w;
+    const fragY = (0.5 - oy) * h;
+    const uvX = (fragX - 0.5 * w) / minRes;
+    const uvY = (fragY - 0.5 * h) / minRes;
+
+    let rdx = forward.x * safeFov + right.x * uvX + up.x * uvY;
+    let rdy = forward.y * safeFov + right.y * uvX + up.y * uvY;
+    let rdz = forward.z * safeFov + right.z * uvX + up.z * uvY;
+    const rdLen = Math.hypot(rdx, rdy, rdz) || 1;
+    rdx /= rdLen;
+    rdy /= rdLen;
+    rdz /= rdLen;
+
+    const dist = marchSingleFocusRay(cam.pos.x, cam.pos.y, cam.pos.z, rdx, rdy, rdz, realmId, params);
+    if (dist > 0) {
+      afHitDistances[hitCount] = dist;
+      hitCount += 1;
+      if (idx === 0) {
+        centerHit = dist;
+      }
+    }
+  }
+
+  if (hitCount === 0) {
+    return {hit: false, focusDist: 6.5};
+  }
+
+  // Insertion-sort up to 5 hit distances in place to find the median without allocations
+  for (let i = 1; i < hitCount; i++) {
+    const key = afHitDistances[i];
+    let j = i - 1;
+    while (j >= 0 && afHitDistances[j] > key) {
+      afHitDistances[j + 1] = afHitDistances[j];
+      j -= 1;
+    }
+    afHitDistances[j + 1] = key;
+  }
+  const median = afHitDistances[hitCount >> 1];
+
+  // Outlier-resistant weighted average around the median (prevents razor-edge background spikes)
+  let sum = 0;
+  let weightSum = 0;
+  for (let i = 0; i < hitCount; i++) {
+    const d = afHitDistances[i];
+    if (d <= median * 1.85 && d >= median * 0.45) {
+      sum += d;
+      weightSum += 1;
+    }
+  }
+  // Slightly favor the center tap when it agrees with the neighborhood median
+  if (centerHit > 0 && centerHit <= median * 1.65 && centerHit >= median * 0.55) {
+    sum += centerHit;
+    weightSum += 1;
+  }
+
+  const avg = weightSum > 0 ? sum / weightSum : median;
+  return {
+    hit: true,
+    focusDist: clamp(avg, 0.18, 9.5),
+  };
+}
+
+

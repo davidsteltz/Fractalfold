@@ -28,9 +28,87 @@ export interface ExportScalePolicy {
   sampleCount: number;
 }
 
+export interface LoopCapturePolicyInput {
+  sourceWidth: number;
+  sourceHeight: number;
+  isEmbedded: boolean;
+  isMobile: boolean;
+  isSoftwareGl: boolean;
+}
+
+export interface LoopCapturePolicy {
+  width: number;
+  height: number;
+  fps: number;
+  videoBitsPerSecond: number;
+  timesliceMs: number;
+  maxBytes: number;
+  capped: boolean;
+}
+
+export interface ExportConcurrencyGate {
+  isBusy: () => boolean;
+  tryAcquire: (kind: 'frame' | 'loop') => boolean;
+  release: (kind?: 'frame' | 'loop') => void;
+  activeKind: () => 'frame' | 'loop' | null;
+}
+
+/**
+ * Explicit upper bounds preventing 4K/5K HiDPI desktops and mobile tabs from exhausting
+ * GPU VRAM or 2D canvas memory during on-demand PNG/WebM export.
+ */
+export const EXPORT_MEMORY_LIMITS = {
+  desktopMaxLongEdge: 2560,
+  desktopMaxPixels: 4_200_000, // Allows 2560x1440 (3.68 MP) cleanly while capping 4K/5K spikes
+  mobileMaxLongEdge: 1600,
+  mobileMaxPixels: 2_000_000,
+  embeddedMaxLongEdge: 1920,
+  embeddedMaxPixels: 2_300_000,
+  softwareMaxLongEdge: 1280,
+  softwareMaxPixels: 1_000_000,
+  desktopCaptureDprCap: 2.0,
+  mobileCaptureDprCap: 1.5,
+  previewMaxLongEdge: 960,
+} as const;
+
 function snapEven(n: number, min = 160): number {
   const clamped = Math.max(min, Math.round(n));
   return clamped % 2 === 0 ? clamped : clamped - 1;
+}
+
+/**
+ * Releases the backing store of a temporary 2D canvas immediately so GC reclaims pixel buffers.
+ */
+export function releaseCanvasMemory(canvas: HTMLCanvasElement | null | undefined): void {
+  if (!canvas) return;
+  try {
+    canvas.width = 0;
+    canvas.height = 0;
+  } catch {
+    // Ignore detached/locked canvas errors
+  }
+}
+
+/**
+ * Lightweight synchronous concurrency gate that prevents overlapping double-clicks
+ * or simultaneous PNG and WebM exports.
+ */
+export function createExportConcurrencyGate(): ExportConcurrencyGate {
+  let current: 'frame' | 'loop' | null = null;
+  return {
+    isBusy: () => current !== null,
+    activeKind: () => current,
+    tryAcquire: (kind) => {
+      if (current !== null) return false;
+      current = kind;
+      return true;
+    },
+    release: (kind) => {
+      if (!kind || current === kind) {
+        current = null;
+      }
+    },
+  };
 }
 
 /**
@@ -45,25 +123,34 @@ export function resolveExportScalePolicy(input: ExportPolicyInput): ExportScaleP
   const hardBlocked2x = input.isEmbedded || input.isSoftwareGl;
   const twoXAllowed = !hardBlocked2x;
 
-  let maxLongEdge = Math.min(maxHardware, 3840);
+  let maxLongEdge = Math.min(maxHardware, EXPORT_MEMORY_LIMITS.desktopMaxLongEdge);
+  let maxPixels: number = EXPORT_MEMORY_LIMITS.desktopMaxPixels;
   if (input.isEmbedded) {
-    maxLongEdge = 1920;
+    maxLongEdge = Math.min(maxHardware, EXPORT_MEMORY_LIMITS.embeddedMaxLongEdge);
+    maxPixels = EXPORT_MEMORY_LIMITS.embeddedMaxPixels;
   } else if (input.isSoftwareGl) {
-    maxLongEdge = 1280;
+    maxLongEdge = Math.min(maxHardware, EXPORT_MEMORY_LIMITS.softwareMaxLongEdge);
+    maxPixels = EXPORT_MEMORY_LIMITS.softwareMaxPixels;
   } else if (input.isMobile) {
-    maxLongEdge = Math.min(maxHardware, 2048);
+    maxLongEdge = Math.min(maxHardware, EXPORT_MEMORY_LIMITS.mobileMaxLongEdge);
+    maxPixels = EXPORT_MEMORY_LIMITS.mobileMaxPixels;
   }
 
   const desiredScale = twoXAllowed ? input.requestedScale : 1;
   const rawW = baseW * desiredScale;
   const rawH = baseH * desiredScale;
   const rawLong = Math.max(rawW, rawH);
+  const rawPixels = rawW * rawH;
 
   let downScale = 1.0;
-  let cappedByEdge = false;
+  let cappedByBudget = false;
   if (rawLong > maxLongEdge) {
-    downScale = maxLongEdge / rawLong;
-    cappedByEdge = true;
+    downScale = Math.min(downScale, maxLongEdge / rawLong);
+    cappedByBudget = true;
+  }
+  if (rawPixels * downScale * downScale > maxPixels) {
+    downScale = Math.min(downScale, Math.sqrt(maxPixels / rawPixels));
+    cappedByBudget = true;
   }
 
   const targetWidth = snapEven(rawW * downScale, 320);
@@ -73,26 +160,26 @@ export function resolveExportScalePolicy(input: ExportPolicyInput): ExportScaleP
   let reason: string | null = null;
   let capped = false;
   if (input.isEmbedded) {
-    capped = input.requestedScale > 1 || cappedByEdge;
+    capped = input.requestedScale > 1 || cappedByBudget;
     reason = 'Embedded preview caps export at 1× — open in a standalone tab for 2×';
   } else if (input.isSoftwareGl) {
-    capped = input.requestedScale > 1 || cappedByEdge;
+    capped = input.requestedScale > 1 || cappedByBudget;
     reason = 'Software WebGL caps export at 1×';
-  } else if (cappedByEdge) {
+  } else if (cappedByBudget) {
     capped = true;
     reason = input.isMobile
       ? `Mobile GPU caps export at ${maxLongEdge}px long edge`
-      : `Capped cleanly at ${maxLongEdge}px to protect GPU memory`;
+      : `Capped cleanly at ${targetWidth}×${targetHeight} to protect tab memory`;
   }
 
   // Calibrated progressive-stillness sample budget for crisp lossless export
-  let sampleCount = input.focusLocked ? 18 : 6;
+  let sampleCount = input.focusLocked ? 16 : 6;
   if (input.isSoftwareGl) {
     sampleCount = input.focusLocked ? 6 : 2;
   } else if (input.isEmbedded) {
     sampleCount = input.focusLocked ? 10 : 4;
   } else if (input.isMobile) {
-    sampleCount = input.focusLocked ? 12 : 4;
+    sampleCount = input.focusLocked ? 10 : 4;
   }
 
   return {
@@ -104,6 +191,49 @@ export function resolveExportScalePolicy(input: ExportPolicyInput): ExportScaleP
     capped,
     reason,
     sampleCount,
+  };
+}
+
+/**
+ * Resolves bounded offscreen capture resolution, bitrate, timeslice, and byte cap
+ * for MediaRecorder WebM loops so 4K/HiDPI desktops and mobile devices stay rock-solid.
+ */
+export function resolveLoopCapturePolicy(input: LoopCapturePolicyInput): LoopCapturePolicy {
+  const srcW = Math.max(320, Math.round(input.sourceWidth));
+  const srcH = Math.max(180, Math.round(input.sourceHeight));
+
+  const maxLongEdge = input.isSoftwareGl
+    ? 854
+    : input.isMobile || input.isEmbedded
+      ? 960
+      : 1280;
+  const maxPixels = input.isSoftwareGl
+    ? 480_000
+    : input.isMobile || input.isEmbedded
+      ? 560_000
+      : 921_600; // 1280x720
+
+  const rawLong = Math.max(srcW, srcH);
+  const rawPixels = srcW * srcH;
+  let scale = 1.0;
+  if (rawLong > maxLongEdge) {
+    scale = Math.min(scale, maxLongEdge / rawLong);
+  }
+  if (rawPixels * scale * scale > maxPixels) {
+    scale = Math.min(scale, Math.sqrt(maxPixels / rawPixels));
+  }
+
+  const width = snapEven(srcW * scale, 320);
+  const height = snapEven(srcH * scale, 180);
+
+  return {
+    width,
+    height,
+    fps: input.isMobile || input.isSoftwareGl ? 24 : 30,
+    videoBitsPerSecond: input.isMobile || input.isSoftwareGl ? 2_400_000 : 4_200_000,
+    timesliceMs: 1000,
+    maxBytes: input.isMobile || input.isEmbedded ? 24 * 1024 * 1024 : 48 * 1024 * 1024,
+    capped: scale < 0.999,
   };
 }
 

@@ -198,4 +198,22 @@ describe('shader optimizations & algebraic math', () => {
     const sceneLayerCalls = mainBody.match(/\brenderSceneLayer\(/g) ?? [];
     assert.equal(sceneLayerCalls.length, 1);
   });
+
+  it('includes tactile material response and stillness refinement uniforms within D3D11-safe loop bounds', () => {
+    const src = createFragmentShaderSource(0, 0, {
+      isSoftwareGl: false,
+      useHdrFallback: false,
+      pow8FastOnly: true,
+    });
+    assert.match(src, /uniform\s+float\s+uStillRefine;/);
+    assert.match(src, /uniform\s+vec2\s+uSampleSeed;/);
+    assert.match(src, /microNormalGrain\(/);
+    assert.match(src, /float\s+broadPlane\s*=/);
+    assert.match(src, /float\s+wrapNdotL\s*=/);
+    assert.match(src, /float\s+rimFresnel\s*=/);
+    assert.match(src, /for\s*\(int\s+i\s*=\s*0;\s*i\s*<\s*5;\s*i\+\+\)/);
+    assert.match(src, /for\s*\(int\s+i\s*=\s*0;\s*i\s*<\s*16;\s*i\+\+\)/);
+    assert.match(src, /for\s*\(int\s+i\s*=\s*0;\s*i\s*<\s*100;\s*i\+\+\)/);
+  });
 });
+

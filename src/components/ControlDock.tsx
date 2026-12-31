@@ -106,6 +106,7 @@ interface ControlDockProps {
   livingDrift: boolean;
   onToggleLivingDrift: () => void;
   exportScale: ExportScaleChoice;
+  exportBusy?: boolean;
   onChangeExportScale: (scale: ExportScaleChoice) => void;
   onExportFrame: () => void;
   loopExportSupported: boolean;
@@ -146,6 +147,7 @@ export function ControlDock({
   livingDrift,
   onToggleLivingDrift,
   exportScale,
+  exportBusy = false,
   onChangeExportScale,
   onExportFrame,
   loopExportSupported,
@@ -767,32 +769,79 @@ export function ControlDock({
                         />
                       </label>
 
-                      <label
-                        className="flex flex-col gap-1 sm:w-32 shrink-0"
-                        title="Cinema lens aperture for tap-to-focus depth of field"
-                      >
-                        <span className="flex items-center justify-between text-xs text-[#c7d0df]">
-                          <span>Aperture</span>
-                          <span className="font-mono-tabular" style={{color: accentHex}}>
-                            f/{cinemaFocus.fStop.toFixed(1)}
+                      <div className="flex items-center gap-3 shrink-0">
+                        <div className="flex flex-col gap-1 shrink-0">
+                          <span className="text-xs text-[#c7d0df]">Focus</span>
+                          <div
+                            role="group"
+                            aria-label="Focus mode"
+                            className="inline-flex rounded-sm border border-white/10 p-0.5 bg-black/25"
+                          >
+                            {(
+                              [
+                                {mode: 'auto', label: 'AF'},
+                                {mode: 'manual', label: 'Manual'},
+                              ] as const
+                            ).map((opt) => {
+                              const active = (cinemaFocus.mode ?? 'auto') === opt.mode;
+                              return (
+                                <button
+                                  key={opt.mode}
+                                  type="button"
+                                  data-testid={`focus-mode-${opt.mode}`}
+                                  aria-pressed={active}
+                                  title={
+                                    opt.mode === 'auto'
+                                      ? 'Automatic center-weighted lens focus (tap any surface to override)'
+                                      : 'Manual focus mode (tap any surface to lock focus plane)'
+                                  }
+                                  onClick={() =>
+                                    onChangeCinemaFocus({
+                                      ...cinemaFocus,
+                                      mode: opt.mode,
+                                      locked: opt.mode === 'auto' ? false : cinemaFocus.locked,
+                                    })
+                                  }
+                                  className={`px-2 py-0.5 text-[11px] font-mono-tabular rounded-xs transition-colors cursor-pointer ${
+                                    active
+                                      ? 'bg-white/15 text-white font-medium shadow-xs'
+                                      : 'text-[#8592a8] hover:text-white'
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <label
+                          className="flex flex-col gap-1 sm:w-28 shrink-0"
+                          title="Cinema lens aperture for autofocus and tap-to-focus depth of field"
+                        >
+                          <span className="flex items-center justify-between text-xs text-[#c7d0df]">
+                            <span>Aperture</span>
+                            <span className="font-mono-tabular" style={{color: accentHex}}>
+                              f/{cinemaFocus.fStop.toFixed(1)}
+                            </span>
                           </span>
-                        </span>
-                        <input
-                          type="range"
-                          data-testid="cinema-aperture-slider"
-                          className="fractal-slider w-full"
-                          min={1.4}
-                          max={16}
-                          step={0.2}
-                          value={cinemaFocus.fStop}
-                          onChange={(e) =>
-                            onChangeCinemaFocus({
-                              ...cinemaFocus,
-                              fStop: Number(e.target.value),
-                            })
-                          }
-                        />
-                      </label>
+                          <input
+                            type="range"
+                            data-testid="cinema-aperture-slider"
+                            className="fractal-slider w-full"
+                            min={1.4}
+                            max={16}
+                            step={0.2}
+                            value={cinemaFocus.fStop}
+                            onChange={(e) =>
+                              onChangeCinemaFocus({
+                                ...cinemaFocus,
+                                fStop: Number(e.target.value),
+                              })
+                            }
+                          />
+                        </label>
+                      </div>
                     </div>
                   </div>
 
@@ -1146,9 +1195,10 @@ export function ControlDock({
 
                       <button
                         type="button"
+                        disabled={exportBusy}
                         data-testid="dock-export-frame-btn"
                         onClick={onExportFrame}
-                        className="flex items-center gap-1.5 py-1 px-2.5 rounded-xs border border-white/12 bg-white/5 hover:bg-white/10 text-xs text-[#e9eef7] transition-colors cursor-pointer whitespace-nowrap"
+                        className="flex items-center gap-1.5 py-1 px-2.5 rounded-xs border border-white/12 bg-white/5 hover:bg-white/10 text-xs text-[#e9eef7] transition-colors cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
                       >
                         <Download className="h-3 w-3" style={{color: accentHex}} aria-hidden="true" />
                         <span>Export Frame</span>
@@ -1157,10 +1207,11 @@ export function ControlDock({
                       {loopExportSupported && (
                         <button
                           type="button"
+                          disabled={exportBusy}
                           data-testid="dock-record-loop-btn"
                           onClick={onStartLoopRecording}
                           title="Record a smooth autonomous WebM loop"
-                          className="flex items-center gap-1.5 py-1 px-2.5 rounded-xs border border-white/12 bg-white/5 hover:bg-white/10 text-xs text-[#d7dfed] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                          className="flex items-center gap-1.5 py-1 px-2.5 rounded-xs border border-white/12 bg-white/5 hover:bg-white/10 text-xs text-[#d7dfed] hover:text-white transition-colors cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
                         >
                           <Film className="h-3 w-3" aria-hidden="true" />
                           <span>Record {DEFAULT_LOOP_DURATION_SEC}s Loop</span>
