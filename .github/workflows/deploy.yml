@@ -36,18 +36,6 @@ jobs:
 
       - name: Build static site
         run: npm run build
-        env:
-          VITE_FRACTAL_PALETTE: ${{ vars.VITE_FRACTAL_PALETTE }}
-          VITE_FRACTAL_SUN_AZIMUTH: ${{ vars.VITE_FRACTAL_SUN_AZIMUTH }}
-          VITE_FRACTAL_SUN_ELEVATION: ${{ vars.VITE_FRACTAL_SUN_ELEVATION }}
-          VITE_FRACTAL_KEY_INTENSITY: ${{ vars.VITE_FRACTAL_KEY_INTENSITY }}
-          VITE_FRACTAL_AO: ${{ vars.VITE_FRACTAL_AO }}
-          VITE_FRACTAL_SPECULAR: ${{ vars.VITE_FRACTAL_SPECULAR }}
-          VITE_FRACTAL_EXPOSURE: ${{ vars.VITE_FRACTAL_EXPOSURE }}
-          VITE_FRACTAL_COLOR_SHADOW: ${{ vars.VITE_FRACTAL_COLOR_SHADOW }}
-          VITE_FRACTAL_COLOR_MID: ${{ vars.VITE_FRACTAL_COLOR_MID }}
-          VITE_FRACTAL_COLOR_HIGHLIGHT: ${{ vars.VITE_FRACTAL_COLOR_HIGHLIGHT }}
-          VITE_FRACTAL_COLOR_SKY: ${{ vars.VITE_FRACTAL_COLOR_SKY }}
 
       - name: Setup Pages
         uses: actions/configure-pages@v5

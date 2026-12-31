@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DEFAULT_FRACTAL_ENVIRONMENT_CONFIG,
   applyAtmospherePreset,
-  applyEnvOverrides,
+  applyEnvironmentConfig,
   applyPalettePreset,
   getDefaultEnvironmentForRealm,
   hexToRgb01,
@@ -58,20 +59,25 @@ test('applyPalettePreset updates color channels while preserving lighting and te
   assert.equal(next.colorHighlight, '#4dc2b8');
 });
 
-test('applyEnvOverrides parses valid VITE_FRACTAL_* vars and safely ignores invalid ones', () => {
+test('applyEnvironmentConfig applies typed defaults and overrides while ignoring invalid hex strings', () => {
   const base = getDefaultEnvironmentForRealm('menger');
-  const next = applyEnvOverrides(base, {
-    VITE_FRACTAL_PALETTE: 'alpine-slate',
-    VITE_FRACTAL_MATERIAL: 'basalt',
-    VITE_FRACTAL_TEXTURE: '0.88',
-    VITE_FRACTAL_SUN_AZIMUTH: '-90',
-    VITE_FRACTAL_SUN_ELEVATION: '65',
-    VITE_FRACTAL_KEY_INTENSITY: '2.0',
-    VITE_FRACTAL_AO: '0.9',
-    VITE_FRACTAL_SPECULAR: '0.85',
-    VITE_FRACTAL_EXPOSURE: '1.35',
-    VITE_FRACTAL_COLOR_HIGHLIGHT: '#f0b24a',
-    VITE_FRACTAL_COLOR_SKY: 'not-a-hex',
+  assert.deepEqual(
+    applyEnvironmentConfig(base, DEFAULT_FRACTAL_ENVIRONMENT_CONFIG),
+    base,
+  );
+
+  const next = applyEnvironmentConfig(base, {
+    palette: 'alpine-slate',
+    material: 'basalt',
+    textureStrength: 0.88,
+    sunAzimuth: -90,
+    sunElevation: 65,
+    keyIntensity: 2.0,
+    ambientOcclusion: 0.9,
+    specular: 0.85,
+    exposure: 1.35,
+    colorHighlight: '#f0b24a',
+    colorSky: 'not-a-hex',
   });
   assert.equal(next.paletteId, 'custom');
   assert.equal(next.materialId, 'basalt');

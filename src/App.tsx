@@ -21,8 +21,9 @@ import {ShortcutsModal} from './components/ShortcutsModal';
 import {cycleMotionMode, type MotionMode} from './fractal/dive';
 import {
   COLOR_PALETTES,
+  DEFAULT_FRACTAL_ENVIRONMENT_CONFIG,
   applyAtmospherePreset,
-  applyEnvOverrides,
+  applyEnvironmentConfig,
   applyPalettePreset,
   getDefaultEnvironmentForRealm,
   resolveAdaptiveAccentHex,
@@ -82,8 +83,10 @@ function readInitialShareState(): ShareableSceneState | null {
 }
 
 function getInitialEnvironment(realmId: RealmId): EnvironmentSettings {
-  const envVars = (import.meta.env ?? {}) as Record<string, string | undefined>;
-  return applyEnvOverrides(getDefaultEnvironmentForRealm(realmId), envVars);
+  return applyEnvironmentConfig(
+    getDefaultEnvironmentForRealm(realmId),
+    DEFAULT_FRACTAL_ENVIRONMENT_CONFIG,
+  );
 }
 
 export default function App() {

@@ -329,21 +329,57 @@ export function getAtmospherePresetById(id: AtmospherePresetId): AtmospherePrese
   return ATMOSPHERE_PRESETS.find((a) => a.id === id) ?? ATMOSPHERE_PRESETS[0];
 }
 
+export interface FractalEnvironmentConfig {
+  palette?: PalettePresetId;
+  atmospherePresetId: AtmospherePresetId;
+  material: SurfaceMaterialId;
+  textureStrength?: number;
+  sunAzimuth: number;
+  sunElevation: number;
+  keyIntensity: number;
+  ambientOcclusion: number;
+  specular: number;
+  exposure: number;
+  patina: number;
+  patinaTimelapseSpeed: number;
+  colorShadow?: string;
+  colorMid?: string;
+  colorHighlight?: string;
+  colorSky?: string;
+}
+
+/**
+ * Plain TypeScript default configuration preserving the active Plate I / Studio Gallery
+ * calibration verbatim without reading runtime environment variables.
+ */
+export const DEFAULT_FRACTAL_ENVIRONMENT_CONFIG: Readonly<FractalEnvironmentConfig> = {
+  atmospherePresetId: 'studio-gallery',
+  material: 'native',
+  sunAzimuth: 86,
+  sunElevation: 22,
+  keyIntensity: 1.52,
+  ambientOcclusion: 0.86,
+  specular: 0.16,
+  exposure: 0.62,
+  patina: 0.0,
+  patinaTimelapseSpeed: 0,
+};
+
 export function getDefaultEnvironmentForRealm(realmId: RealmId): EnvironmentSettings {
   const preset = getPaletteById(REALM_DEFAULT_PALETTE[realmId]);
   return {
     paletteId: preset.id,
-    atmospherePresetId: 'studio-gallery',
-    materialId: 'native',
+    atmospherePresetId: DEFAULT_FRACTAL_ENVIRONMENT_CONFIG.atmospherePresetId,
+    materialId: DEFAULT_FRACTAL_ENVIRONMENT_CONFIG.material,
     textureStrength: REALM_DEFAULT_TEXTURE[realmId],
-    sunAzimuth: 86,
-    sunElevation: 22,
-    keyIntensity: 1.52,
-    ambientOcclusion: 0.86,
-    specular: 0.16,
-    exposure: 0.62,
-    patina: 0.0,
-    patinaTimelapseSpeed: 0,
+    sunAzimuth: DEFAULT_FRACTAL_ENVIRONMENT_CONFIG.sunAzimuth,
+    sunElevation: DEFAULT_FRACTAL_ENVIRONMENT_CONFIG.sunElevation,
+    keyIntensity: DEFAULT_FRACTAL_ENVIRONMENT_CONFIG.keyIntensity,
+    ambientOcclusion: DEFAULT_FRACTAL_ENVIRONMENT_CONFIG.ambientOcclusion,
+    specular: DEFAULT_FRACTAL_ENVIRONMENT_CONFIG.specular,
+    exposure: DEFAULT_FRACTAL_ENVIRONMENT_CONFIG.exposure,
+    patina: DEFAULT_FRACTAL_ENVIRONMENT_CONFIG.patina,
+    patinaTimelapseSpeed: DEFAULT_FRACTAL_ENVIRONMENT_CONFIG.patinaTimelapseSpeed,
     colorShadow: preset.colorShadow,
     colorMid: preset.colorMid,
     colorHighlight: preset.colorHighlight,
@@ -420,60 +456,57 @@ export function resolveAdaptiveAccentHex(
   return `#${toByte(r)}${toByte(g)}${toByte(b)}`;
 }
 
-function parseEnvNumber(
-  raw: string | undefined,
+function clampConfigNumber(
+  value: number | undefined,
   min: number,
   max: number,
   fallback: number,
 ): number {
-  if (!raw || !raw.trim()) return fallback;
-  const parsed = Number(raw.trim());
-  if (!Number.isFinite(parsed)) return fallback;
-  return clampNum(parsed, min, max);
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return clampNum(value, min, max);
 }
 
 /**
- * Applies optional VITE_FRACTAL_* environment variable overrides on top of a realm's default environment.
+ * Applies typed configuration overrides on top of a realm's default environment.
  */
-export function applyEnvOverrides(
+export function applyEnvironmentConfig(
   base: EnvironmentSettings,
-  env: Record<string, string | undefined>,
+  config: Partial<FractalEnvironmentConfig>,
 ): EnvironmentSettings {
   let next: EnvironmentSettings = {...base};
 
-  const envPalette = env.VITE_FRACTAL_PALETTE?.trim() as PalettePresetId | undefined;
-  if (envPalette && COLOR_PALETTES.some((p) => p.id === envPalette)) {
-    next = applyPalettePreset(next, envPalette);
+  if (config.palette && COLOR_PALETTES.some((p) => p.id === config.palette)) {
+    next = applyPalettePreset(next, config.palette);
   }
 
-  const envMaterial = env.VITE_FRACTAL_MATERIAL?.trim() as SurfaceMaterialId | undefined;
-  if (envMaterial && SURFACE_MATERIALS.some((m) => m.id === envMaterial)) {
-    next.materialId = envMaterial;
+  if (config.material && SURFACE_MATERIALS.some((m) => m.id === config.material)) {
+    next.materialId = config.material;
   }
 
-  next.textureStrength = parseEnvNumber(env.VITE_FRACTAL_TEXTURE, 0.0, 1.0, next.textureStrength);
-  next.sunAzimuth = parseEnvNumber(env.VITE_FRACTAL_SUN_AZIMUTH, -180, 180, next.sunAzimuth);
-  next.sunElevation = parseEnvNumber(env.VITE_FRACTAL_SUN_ELEVATION, 5, 85, next.sunElevation);
-  next.keyIntensity = parseEnvNumber(env.VITE_FRACTAL_KEY_INTENSITY, 0.3, 2.4, next.keyIntensity);
-  next.ambientOcclusion = parseEnvNumber(env.VITE_FRACTAL_AO, 0.0, 1.0, next.ambientOcclusion);
-  next.specular = parseEnvNumber(env.VITE_FRACTAL_SPECULAR, 0.0, 1.2, next.specular);
-  next.exposure = parseEnvNumber(env.VITE_FRACTAL_EXPOSURE, 0.6, 1.8, next.exposure);
+  next.textureStrength = clampConfigNumber(config.textureStrength, 0.0, 1.0, next.textureStrength);
+  next.sunAzimuth = clampConfigNumber(config.sunAzimuth, -180, 180, next.sunAzimuth);
+  next.sunElevation = clampConfigNumber(config.sunElevation, 5, 85, next.sunElevation);
+  next.keyIntensity = clampConfigNumber(config.keyIntensity, 0.3, 2.4, next.keyIntensity);
+  next.ambientOcclusion = clampConfigNumber(config.ambientOcclusion, 0.0, 1.0, next.ambientOcclusion);
+  next.specular = clampConfigNumber(config.specular, 0.0, 1.2, next.specular);
+  next.exposure = clampConfigNumber(config.exposure, 0.6, 1.8, next.exposure);
+  next.patina = clampConfigNumber(config.patina, 0.0, 1.0, next.patina);
 
   let hasCustomColor = false;
-  if (env.VITE_FRACTAL_COLOR_SHADOW && isValidHexColor(env.VITE_FRACTAL_COLOR_SHADOW)) {
-    next.colorShadow = normalizeHexColor(env.VITE_FRACTAL_COLOR_SHADOW, next.colorShadow);
+  if (config.colorShadow && isValidHexColor(config.colorShadow)) {
+    next.colorShadow = normalizeHexColor(config.colorShadow, next.colorShadow);
     hasCustomColor = true;
   }
-  if (env.VITE_FRACTAL_COLOR_MID && isValidHexColor(env.VITE_FRACTAL_COLOR_MID)) {
-    next.colorMid = normalizeHexColor(env.VITE_FRACTAL_COLOR_MID, next.colorMid);
+  if (config.colorMid && isValidHexColor(config.colorMid)) {
+    next.colorMid = normalizeHexColor(config.colorMid, next.colorMid);
     hasCustomColor = true;
   }
-  if (env.VITE_FRACTAL_COLOR_HIGHLIGHT && isValidHexColor(env.VITE_FRACTAL_COLOR_HIGHLIGHT)) {
-    next.colorHighlight = normalizeHexColor(env.VITE_FRACTAL_COLOR_HIGHLIGHT, next.colorHighlight);
+  if (config.colorHighlight && isValidHexColor(config.colorHighlight)) {
+    next.colorHighlight = normalizeHexColor(config.colorHighlight, next.colorHighlight);
     hasCustomColor = true;
   }
-  if (env.VITE_FRACTAL_COLOR_SKY && isValidHexColor(env.VITE_FRACTAL_COLOR_SKY)) {
-    next.colorSky = normalizeHexColor(env.VITE_FRACTAL_COLOR_SKY, next.colorSky);
+  if (config.colorSky && isValidHexColor(config.colorSky)) {
+    next.colorSky = normalizeHexColor(config.colorSky, next.colorSky);
     hasCustomColor = true;
   }
   if (hasCustomColor) {

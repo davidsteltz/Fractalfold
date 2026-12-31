@@ -19,11 +19,7 @@ This project is pre-configured with relative Vite asset paths (`base: './'`) and
 
 Every push to `main` (or manual trigger under the **Actions** tab) will automatically build `dist/` and publish to `https://<your-username>.github.io/<repo-name>/`.
 
-## Optional Environment Variables
+## Configuration
 
-You can customize default lighting, shading, and colors locally via `.env` (see `.env.example`) or on GitHub via **Settings → Secrets and variables → Actions → Variables**:
+Default lighting, shading, and material settings are defined in `src/fractal/environment.ts` (`DEFAULT_FRACTAL_ENVIRONMENT_CONFIG`) and can be adjusted live inside the Environment tab.
 
-- `VITE_FRACTAL_PALETTE` (`obsidian-gold`, `sandstone-brass`, `glacial-jade`, `volcanic-copper`, `alpine-slate`)
-- `VITE_FRACTAL_SUN_AZIMUTH`, `VITE_FRACTAL_SUN_ELEVATION`, `VITE_FRACTAL_KEY_INTENSITY`
-- `VITE_FRACTAL_AO`, `VITE_FRACTAL_SPECULAR`, `VITE_FRACTAL_EXPOSURE`
-- `VITE_FRACTAL_COLOR_SHADOW`, `VITE_FRACTAL_COLOR_MID`, `VITE_FRACTAL_COLOR_HIGHLIGHT`, `VITE_FRACTAL_COLOR_SKY`
