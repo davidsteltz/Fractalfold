@@ -52,7 +52,7 @@ test('all 14 shaders produce valid WebGL2 source code with 4-band and Motion Con
   }
 });
 
-test('Mandelbrot Infinite Dive uses Perturbation Theory uOrbitTex lookup, scaled analytic DE hairline, and single-layer mist breath', () => {
+test('Mandelbrot Infinite Dive uses Perturbation Theory uOrbitTex, crisp gold-leaf edge strokes, speckle damping, and celadon halo', () => {
   const src = getResonanceFragmentSource('mandelbrot-dive', 'auto');
   assert.match(src, /uniform highp sampler2D uOrbitTex;/);
   assert.match(src, /uniform highp float uDiveScale;/);
@@ -65,14 +65,19 @@ test('Mandelbrot Infinite Dive uses Perturbation Theory uOrbitTex lookup, scaled
   assert.match(src, /highp vec2 dc = rotUv \* safeScale;/);
   assert.match(src, /\(0\.5 \* rLen \* logR \/ dzHatLen\) \* minDim/);
   assert.match(src, /highp float pxScale = clamp\(minDim \/ 960\.0, 0\.88, 1\.22\);/);
-  assert.match(src, /highp vec2 screenGrad =/);
-  assert.match(src, /float pocketAO =/);
-  assert.match(src, /float hairline = smoothstep\(1\.06 \* pxScale, 0\.14 \* pxScale, dePx\);/);
+  assert.match(src, /float deFw = fwidth\(dePx\);/);
+  assert.match(src, /float crowdFactor =/);
+  assert.match(src, /float laceVelvet =/);
+  assert.match(src, /vec3 obsidianBase =/);
+  assert.match(src, /float celadonOuter =/);
+  assert.match(src, /vec3 coolCeladon =/);
+  assert.match(src, /float lampSweep =/);
+  assert.match(src, /float hairline = clamp\(max\(strokePeak, strokeCore \* 0\.92\), 0\.0, 1\.0\);/);
   assert.match(src, /fragColor = vec4\(col, edgeGuard\);/);
   assert.doesNotMatch(src, /dsAdd|dsMul|dsSqr/);
 });
 
-test('unified 5-Layer Stage Compositor shader binds all 5 layers and Motion Conductor vectors across quality tiers', () => {
+test('unified 5-Layer Stage Compositor shader binds all 5 layers and depth-integrates Mandelbrot Dive', () => {
   for (const tier of QUALITY_TIERS) {
     const comp = getComposite5LayerFragmentSource(tier);
     assert.ok(comp.startsWith('#version 300 es'));
@@ -85,6 +90,8 @@ test('unified 5-Layer Stage Compositor shader binds all 5 layers and Motion Cond
     assert.match(comp, /uniform float uLightingWeight;/);
     assert.match(comp, /uniform vec3 uParallax;/);
     assert.match(comp, /uniform float uStarfieldOn;/);
+    assert.match(comp, /float ridgePresence =/);
+    assert.match(comp, /float ribbonWeave =/);
     assert.match(comp, /void evalLayer1Field\(/);
     assert.match(comp, /vec3 evalLayer3Ribbons\(/);
     assert.match(comp, /vec3 evalLayer4Dust\(/);

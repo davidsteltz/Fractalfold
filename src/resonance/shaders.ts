@@ -1900,28 +1900,47 @@ vec3 evalMandelbrotView(
     }
   }
 
-  // Interior pockets (or rare bounded guard fallback): recessed honed obsidian with subtle mineral grain
-  if (escapedAt < 0.0) {
-    filamentMask = 0.15;
-    float microGrain = (hash21(floor(gl_FragCoord.xy * 0.75)) - 0.5) * 0.018;
-    float pocketSheen = exp(-orbitMin * 2.8) * 0.09;
-    return uColorGround * (0.78 + microGrain) + uColorMid * pocketSheen;
-  }
+  // Gentle screen-pixel normalization keeps gold-leaf hairlines ~0.8-1.4 px crisp across DPRs
+  highp float pxScale = clamp(minDim / 960.0, 0.88, 1.22);
+  vec3 obsidianBase = mix(uColorGround * 0.62, vec3(0.018, 0.024, 0.032), 0.38);
 
-  // Smooth continuous escape potential
-  highp float rLen = sqrt(max(r2, 1.0001));
+  // Evaluate analytic DE & continuous iteration uniformly across 2x2 pixel quads before branch return
+  bool isEscaped = escapedAt >= 0.0;
+  highp float rLen = isEscaped ? sqrt(max(r2, 1.0001)) : 2.0;
   highp float logR = log(rLen);
   highp float nu = log(max(logR / log(2.0), 1e-4)) / log(2.0);
-  highp float smoothIter = max(0.0, escapedAt + 1.0 - nu);
+  highp float smoothIter = isEscaped ? max(0.0, escapedAt + 1.0 - nu) : float(MAX_ITERS);
 
   // Overflow-safe Analytic Distance Estimation: dePx = (0.5 * |z| * log(|z|) / |dzHat|) * minDim
-  highp float dzMax = max(abs(escDzHat.x), abs(escDzHat.y));
+  highp float dzMax = isEscaped ? max(abs(escDzHat.x), abs(escDzHat.y)) : 1.0;
   highp float dzHatLen = dzMax > 0.0 ? dzMax * length(escDzHat / dzMax) : 1e-24;
   dzHatLen = max(dzHatLen, 1e-24);
-  highp float dePx = (0.5 * rLen * logR / dzHatLen) * minDim;
+  highp float dePx = isEscaped ? (0.5 * rLen * logR / dzHatLen) * minDim : 0.0;
   highp float logDe = log(1.0 + dePx * 0.32);
 
-  // Overflow-proof analytical outward normal rotated back into screen space so studio key light stays locked
+  // Sub-pixel density & aliasing measure: suppresses noisy static pepper speckle inside dense
+  // spiral clusters so hyper-dense regions render like velvety brushed bronze lacework
+  float deFw = fwidth(dePx);
+  float iterDensity = smoothstep(46.0, 260.0, smoothIter);
+  float crowdFactor = clamp(
+    max(
+      (deFw - 1.20) * 0.42,
+      (1.0 - smoothstep(0.18 * pxScale, 0.95 * pxScale, dePx)) * iterDensity * 0.85
+    ),
+    0.0,
+    1.0
+  );
+  float laceVelvet = mix(1.0, 0.50, crowdFactor);
+
+  // Interior pockets (or bounded guard fallback): deep smoked obsidian/slate with whisper sheen
+  if (!isEscaped) {
+    filamentMask = 0.08;
+    float microGrain = (hash21(floor(gl_FragCoord.xy * 0.75)) - 0.5) * 0.010;
+    float pocketSheen = exp(-orbitMin * 3.4) * 0.055;
+    return obsidianBase * (0.86 + microGrain) + mix(uColorGround, uColorMid, 0.42) * pocketSheen;
+  }
+
+  // Overflow-proof analytical outward normal rotated back into screen space so conservatory lamp stays locked
   highp vec2 zUnit = escZ / rLen;
   highp vec2 dzUnit = escDzHat / dzHatLen;
   highp vec2 uGrad = vec2(
@@ -1930,56 +1949,77 @@ vec3 evalMandelbrotView(
   );
   highp vec2 screenGrad = vec2(ca * uGrad.x + sa * uGrad.y, -sa * uGrad.x + ca * uGrad.y);
 
-  // Gentle screen-pixel normalization keeps gold-leaf hairlines ~0.8-1.4 px crisp across DPRs
-  highp float pxScale = clamp(minDim / 960.0, 0.88, 1.22);
-
-  // Sculpted carved bevel slope: gentle honed stone in open basins, crisp chiseled ridges near filaments
-  float bevelSlope = 0.22 + 0.92 * exp(-dePx * 0.095) * smoothstep(0.0, 0.95 * pxScale, dePx);
+  // Sculpted carved bevel slope (damped in hyper-dense clusters to stop sub-pixel normal flicker)
+  float bevelSlope = (0.20 + 0.94 * exp(-dePx * 0.14) * smoothstep(0.0, 0.92 * pxScale, dePx))
+    * (1.0 - 0.72 * crowdFactor);
   vec3 normal = normalize(vec3(screenGrad * bevelSlope, 1.0));
   vec3 viewDir = vec3(0.0, 0.0, 1.0);
   vec3 fillDir = normalize(vec3(-0.62, -0.44, 0.65));
   vec3 halfVec = normalize(keyDir + viewDir);
 
-  // Smooth, band-free carved mineral albedo driven by log-distance potential + subtle depth warmth
-  float basinTone = smoothstep(0.15, 3.6, logDe);
-  float deepTone = 0.5 + 0.5 * sin(logDe * 1.15 + log(1.0 + smoothIter * 0.065) * 1.4);
-  vec3 mineralStone = mix(uColorGround * 1.15, uColorMid, 0.38 + 0.54 * basinTone);
-  mineralStone = mix(mineralStone, mix(uColorMid, uColorHighlight, 0.45), deepTone * 0.26 * basinTone);
+  // Deep smoked obsidian/slate stone modulated strictly around outer carved contours (never flooding basins)
+  float nearContour = exp(-max(dePx - 0.4 * pxScale, 0.0) * (0.24 / pxScale));
+  vec3 slateBody = mix(obsidianBase, mix(obsidianBase, uColorMid, 0.44), nearContour * 0.42);
 
-  // Recessed darkening inside dense spiral pockets so carved ridges step forward in 3D relief
+  // Recessed darkening inside dense pockets so gold-leaf ridges lift cleanly forward
   float pocketAO = clamp(
-    0.26 + 0.74 * smoothstep(0.0, 2.4, logDe) * exp(-max(0.0, smoothIter - 32.0) * 0.0055),
-    0.20,
+    0.28 + 0.72 * smoothstep(0.0, 2.2, logDe) * exp(-max(0.0, smoothIter - 42.0) * 0.0045),
+    0.22,
     1.0
   );
 
-  // Three-point heirloom relief lighting: warm raking key + soft cool fill + gentle Fresnel ridge rim
-  float keyDiff = clamp((dot(normal, keyDir) + 0.26) / 1.26, 0.0, 1.0);
-  float fillDiff = max(0.0, dot(normal, fillDir)) * 0.26;
-  float satinSpec = pow(max(0.0, dot(normal, halfVec)), 22.0) * (0.28 + 0.34 * uHigh);
-  float fresnelRim = pow(1.0 - clamp(normal.z, 0.0, 1.0), 2.2);
+  // Three-point relief lighting + Shared Motion Conductor conservatory lamp sweep
+  float keyDiff = clamp((dot(normal, keyDir) + 0.24) / 1.24, 0.0, 1.0);
+  float fillDiff = max(0.0, dot(normal, fillDir)) * 0.22;
+  float satinSpec = pow(max(0.0, dot(normal, halfVec)), 26.0) * (0.34 + 0.42 * uHigh);
+  float fresnelRim = pow(1.0 - clamp(normal.z, 0.0, 1.0), 2.0);
 
-  // Razor-crisp etched gold-leaf hairline (~0.8-1.4 px) hugging the exact analytic DE boundary filaments
-  float hairline = smoothstep(1.06 * pxScale, 0.14 * pxScale, dePx);
-  float ridgeHalo = exp(-dePx * 0.88 / pxScale) * smoothstep(0.0, 0.48 * pxScale, dePx);
-  filamentMask = clamp(hairline * 0.92 + ridgeHalo * 0.28, 0.0, 1.0);
+  float lampYaw = uMotionRoll * 0.85 + 0.62;
+  vec2 lampDir2D = normalize(mix(vec2(cos(lampYaw), sin(lampYaw)), keyDir.xy, 0.45));
+  float lampSweep = smoothstep(-0.75, 0.90, dot(uv, lampDir2D));
+  float rimResponse = clamp(dot(screenGrad, lampDir2D) * 0.5 + 0.5, 0.0, 1.0);
+  float lampReactive = 0.82 + 0.28 * uBass + 0.24 * uMid + 0.20 * uHigh;
+
+  // Razor-sharp gleaming hairline antique-gold rim (~0.75-1.15 px) + tight brushed bronze shoulder
+  float strokePeak = exp(-pow(max(dePx - 0.18 * pxScale, 0.0) / (0.48 * pxScale), 1.65));
+  float strokeCore = smoothstep(0.92 * pxScale, 0.08 * pxScale, dePx);
+  float hairline = clamp(max(strokePeak, strokeCore * 0.92), 0.0, 1.0);
+  float bronzeEdge = exp(-dePx * (1.28 / pxScale)) * smoothstep(0.05 * pxScale, 0.55 * pxScale, dePx);
+
+  // Subtle smooth cool-celadon contour halo radiating softly outward from filaments into the dark field
+  float celadonOuter = exp(-max(dePx - 0.55 * pxScale, 0.0) * (0.28 / pxScale))
+    * smoothstep(0.35 * pxScale, 1.85 * pxScale, dePx);
+  float contourMod = 0.68 + 0.32 * sin(logDe * 2.1 - smoothIter * 0.08);
+  vec3 coolCeladon = mix(vec3(0.28, 0.50, 0.52), mix(uColorMid, uColorHighlight, 0.40), 0.38);
+
+  filamentMask = clamp(hairline * 0.94 + bronzeEdge * 0.26, 0.0, 1.0);
 
   vec3 warmKeyTint = mix(vec3(1.0), uColorHighlight, 0.28);
-  vec3 coolFillTint = mix(vec3(0.84, 0.90, 1.0), uColorMid, 0.35);
+  vec3 coolFillTint = mix(vec3(0.78, 0.88, 0.96), uColorMid, 0.32);
 
-  vec3 col = mineralStone * (keyDiff * warmKeyTint * 0.88 + fillDiff * coolFillTint) * pocketAO;
+  vec3 col = slateBody * (0.38 + keyDiff * warmKeyTint * 0.62 + fillDiff * coolFillTint) * (0.55 + 0.45 * pocketAO);
 
-  // Gentle Fresnel rim + chiseled bevel satin gleam along sculpted ridges
-  col += uColorHighlight * (
-    satinSpec * (0.48 + 0.42 * ridgeHalo) * pocketAO
-    + fresnelRim * ridgeHalo * (0.34 + 0.28 * uHigh)
+  // Outward radiating cool-celadon contour glow across shadow valleys
+  col += coolCeladon * (celadonOuter * contourMod * (0.22 + 0.14 * pocketAO) * (1.0 - 0.50 * crowdFactor));
+
+  // Gleaming brushed bronze edge & high-contrast antique-gold hairline rim
+  vec3 antiqueGold = mix(uColorAccent, vec3(0.95, 0.78, 0.44), 0.34);
+  vec3 champagneCrest = mix(uColorHighlight, vec3(1.0, 0.93, 0.76), 0.42);
+  float rimGleam = pow(rimResponse, 1.45) * (0.55 + 0.45 * lampSweep) + fresnelRim * 0.45;
+
+  col += antiqueGold * (bronzeEdge * (0.16 + 0.26 * rimGleam) * lampReactive * mix(1.0, 0.62, crowdFactor));
+  col += uColorHighlight * (satinSpec * (0.36 + 0.48 * hairline) * pocketAO);
+
+  vec3 ridgeCol = mix(
+    antiqueGold * (0.64 + 0.36 * keyDiff),
+    champagneCrest * 1.22,
+    clamp(rimGleam * 0.68 + satinSpec * 0.55, 0.0, 1.0)
   );
+  col = mix(col, ridgeCol * lampReactive * laceVelvet, hairline * 0.94);
 
-  // Fine gold-leaf filament inlay catching bass & treble rim gleam without harsh neon wash
-  float inlayLift = (0.76 + 0.26 * uBass + 0.30 * uHigh + 0.24 * uBeat) * (0.58 + 0.42 * pocketAO);
-  vec3 goldInlay = mix(uColorAccent, uColorHighlight, 0.36);
-  col = mix(col, goldInlay * (0.66 + 0.36 * keyDiff) * inlayLift, hairline * 0.84);
-  col += uColorAccent * (ridgeHalo * fresnelRim * (0.24 + 0.28 * uBass + 0.24 * uBeat));
+  // Warm conservatory lamp rim gradient synchronized with motion roll, bass & mid across the fractal
+  col += mix(antiqueGold, champagneCrest, 0.35)
+    * (lampSweep * (0.024 + 0.032 * uBass + 0.028 * uMid) * (0.35 + 0.65 * celadonOuter));
 
   return col;
 }
@@ -2022,8 +2062,7 @@ void main() {
     filamentMask *= (1.0 - mist);
   }
 
-  // Soft heirloom filmic shoulder; encode edge-guard in alpha so unified Layer 3 Ribbons & Layer 4 Dust
-  // keep gold-leaf boundary ridges razor-crisp without clutter, and glide uninterrupted across mist breaths
+  // Soft heirloom filmic shoulder; encode ridge mask cleanly in alpha for 5-layer depth weaving
   col = col / (1.0 + col * 0.14);
   float edgeGuard = mix(1.0, 0.34, filamentMask);
 
@@ -2287,6 +2326,7 @@ void main() {
   }
   vec3 col = heroSample.rgb * uLayerWeights.y;
   float edgeGuard = clamp(heroSample.a, 0.28, 1.0);
+  float ridgePresence = clamp((1.0 - edgeGuard) / 0.66, 0.0, 1.0);
   float heroLuma = dot(col, vec3(0.299, 0.587, 0.114));
 
   // Layer 1 — Field (0.2x–0.3x parallax): atmospheric haze sits in deep shadow pockets; stars screen-blend cleanly
@@ -2304,14 +2344,26 @@ void main() {
 
   // Layer 3 — Ribbons (1.1x–1.2x parallax, elastic/trailing)
   if (uLayerWeights.z > 0.005) {
-    vec3 ribbons = evalLayer3Ribbons(uv, motion) * uLayerWeights.z * edgeGuard;
-    col += ribbons;
+    vec3 ribbons = evalLayer3Ribbons(uv, motion) * uLayerWeights.z;
+    if (uMotionMode == 1) {
+      // Depth-coupled weave in Mandelbrot Dive: rich in dark valleys, soft screen-kiss across ridges
+      float shadowValley = exp(-heroLuma * 3.0);
+      float ribbonWeave = mix(0.28, 1.0, shadowValley * (1.0 - ridgePresence * 0.52));
+      col += ribbons * (1.0 - clamp(col * 0.72, 0.0, 0.85)) * ribbonWeave;
+    } else {
+      col += ribbons * edgeGuard;
+    }
   }
 
   // Layer 4 — Dust (1.35x–1.6x brisk foreground parallax with velocity stretch & treble glint)
   if (uLayerWeights.w > 0.005) {
-    vec3 dust = evalLayer4Dust(uv, motion) * uLayerWeights.w * edgeGuard;
-    col += dust;
+    vec3 dust = evalLayer4Dust(uv, motion) * uLayerWeights.w;
+    if (uMotionMode == 1) {
+      // Foreground motes glide cleanly in front of both dark islands and gold-leaf ridges
+      col += dust * (1.0 - clamp(col * 0.18, 0.0, 0.36));
+    } else {
+      col += dust * edgeGuard;
+    }
   }
 
   // Layer 5 — Lighting (reactive envelope sweeping with curveOffset, roll, bass & treble)
@@ -2323,7 +2375,8 @@ void main() {
     // Sweeping raking key sheen across the viewport
     float keySweep = clamp(dot(uv, keyDir.xy) * 0.65 + 0.45, 0.0, 1.0);
     float rakingWash = pow(keySweep, 2.2) * (0.042 + 0.048 * uHigh + 0.025 * uBass);
-    col += mix(uColorHighlight, uColorAccent, 0.32) * (rakingWash * uLightingWeight * (0.45 + 0.55 * heroLuma));
+    col += mix(uColorHighlight, uColorAccent, 0.32)
+      * (rakingWash * uLightingWeight * (0.45 + 0.55 * heroLuma + 0.35 * ridgePresence));
 
     // Soft directional Fresnel rim glow along screen periphery catching beat & treble
     float edgeDist = length(uv - uMotionCurve * 0.12);
