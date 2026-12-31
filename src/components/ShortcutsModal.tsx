@@ -175,9 +175,9 @@ export function ShortcutsModal({
 
             <dl className="mt-3 space-y-2.5 text-xs">
               <div className="flex items-center justify-between">
-                <dt className="text-[#8e9bb0]">Select Plates I–VII</dt>
+                <dt className="text-[#8e9bb0]">Select Plates I–VIII</dt>
                 <dd className="font-mono-tabular text-[#f0f4fa] bg-white/6 px-1.5 py-0.5 rounded-xs">
-                  1 · 2 · 3 · 4 · 5 · 6 · 7
+                  1 · 2 · 3 · 4 · 5 · 6 · 7 · 8
                 </dd>
               </div>
               <div className="flex items-center justify-between">

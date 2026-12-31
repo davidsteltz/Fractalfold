@@ -189,3 +189,22 @@ test('encodeShareHash and decodeShareHash round-trip Vesperine with vesperine-tw
   assert.equal(decoded.environment.materialId, 'native');
   assert.ok(Math.abs(decoded.pos.z - 2.65) < 0.002);
 });
+
+test('encodeShareHash and decodeShareHash round-trip Mīzān with abbasid-lapis-bronze palette', () => {
+  const env = getDefaultEnvironmentForRealm('mizan');
+  const hash = encodeShareHash({
+    realmId: 'mizan',
+    pos: {x: 0.0, y: -0.46, z: 2.35},
+    yaw: 0.0,
+    pitch: 0.28,
+    params: {power: 3.0, scale: 1.02, fog: 0.24, speed: 0.78},
+    environment: env,
+    cinemaFocus: {locked: false, focusDist: 2.45, fStop: 3.2},
+  });
+  const decoded = decodeShareHash(hash);
+  assert.ok(decoded);
+  assert.equal(decoded.realmId, 'mizan');
+  assert.equal(decoded.environment.paletteId, 'abbasid-lapis-bronze');
+  assert.equal(decoded.environment.materialId, 'native');
+  assert.ok(Math.abs(decoded.pos.z - 2.35) < 0.002);
+});

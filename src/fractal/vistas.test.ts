@@ -5,8 +5,8 @@ import {estimateFractalDistance} from './math';
 import {getRealmById, FRACTAL_REALMS} from './realms';
 import {canonicalV2ToSceneState, sceneStateToCanonicalV2, encodeCanonicalV2Hash, decodeCanonicalV2Hash} from './permalink';
 
-test('all 35 curated vistas have canonical v: 2 schema with landscape photographer composition', () => {
-  assert.equal(CURATED_VISTAS.length, 35);
+test('all 40 curated vistas have canonical v: 2 schema with landscape photographer composition', () => {
+  assert.equal(CURATED_VISTAS.length, 40);
 
   for (const vista of CURATED_VISTAS) {
     // 1. Evocative titles and subtitles

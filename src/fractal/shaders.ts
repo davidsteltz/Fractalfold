@@ -31,6 +31,8 @@ vec4 gPrismMasks = vec4(0.0);
 float gPrismFacet = 0.0;
 vec4 gVespMasks = vec4(0.0);
 float gVespFloorMask = 0.0;
+vec4 gMizanMasks = vec4(0.0);
+float gMizanFloorMask = 0.0;
 
 mat2 rot2(float a) {
   float c = cos(a);
@@ -719,7 +721,7 @@ float mapDistWithTrap(vec3 p, out float trap) {
   return prismSanctuaryEval(p, trap, true);
 }
 
-#else
+#elif REALM_ID == 6
 // --- Plate VII: Vesperine (Intertwined Bark Portal Arches, Golden Lumenfruit & Hydrangea Hollows) ---
 float vespSmin(float a, float b, float k) {
   float h = clamp(0.5 + 0.5 * (b - a) / max(k, 1e-4), 0.0, 1.0);
@@ -836,6 +838,161 @@ float mapDistFast(vec3 p) {
 
 float mapDistWithTrap(vec3 p, out float trap) {
   return vesperineEval(p, trap, true);
+}
+
+#else
+// --- Plate VIII: Mīzān (Strictly Aniconic Vaulted Abbasid Dome, Muqarnas Tiers & Girih Latticework) ---
+float mizanSmin(float a, float b, float k) {
+  float h = clamp(0.5 + 0.5 * (b - a) / max(k, 1e-4), 0.0, 1.0);
+  return mix(b, a, h) - k * h * (1.0 - h);
+}
+
+// 8-pointed star (octagram) signed distance in XZ plane
+float mizanOctagram(vec2 p, float r) {
+  vec2 ap = abs(p);
+  float sqA = max(ap.x, ap.y);
+  float sqB = max(abs(p.x + p.y), abs(p.x - p.y)) * 0.70710678;
+  return min(sqA, sqB) - r;
+}
+
+// Compact 3-step KIFS girih interlacing star-and-polygon rib relief in planar wall coordinates
+void mizanGirihPattern(vec2 uv, float intricacy, out float ribMask, out float glazeMask) {
+  vec2 g = mod(uv * 1.15 + 0.5, 1.0) - 0.5;
+  float s = 1.0;
+  float dMin = 1e4;
+  for (int i = 0; i < 3; i++) {
+    g = abs(g);
+    if (g.x < g.y) g = g.yx;
+    g -= vec2(0.165, 0.082) / s;
+    g = g * rot2(0.39269908); // pi/8 octagonal girih star fold
+    float dPoly = abs(max(abs(g.x), abs(g.y) * 1.41421356) - 0.145 / s);
+    dMin = min(dMin, dPoly * s);
+    s *= mix(1.42, 1.62, clamp((intricacy - 2.2) / 1.6, 0.0, 1.0));
+  }
+  ribMask = smoothstep(0.036, 0.008, dMin);
+  glazeMask = smoothstep(0.018, 0.068, dMin);
+}
+
+float mizanEval(vec3 p, out float outTrap, bool wantTrap) {
+  vec3 evalP = uDiveMix > 0.001 ? p - vec3(0.0, 0.0, 4.6 * fract(gDivePhase) * uDiveMix) : p;
+  float span = clamp(uScale, 0.82, 1.28);
+  float intricacy = clamp(uPower, 2.2, 3.8);
+
+  float ax = abs(evalP.x);
+  float zBay = mod(evalP.z + 2.3, 4.6) - 2.3;
+  float az = abs(zBay);
+  float rHoriz = length(vec2(evalP.x, zBay));
+
+  // Calm dark mirror-tile courtyard floor echoing the 8-pointed star geometry above
+  float octInner = abs(mizanOctagram(vec2(evalP.x, zBay), 0.72 * span));
+  float octOuter = abs(mizanOctagram(vec2(evalP.x, zBay), 1.38 * span));
+  float octGrid = abs(fract(max(ax, az) * 1.15) - 0.5);
+  float floorGroove = smoothstep(0.022, 0.004, min(octInner, octOuter)) * 0.006 + smoothstep(0.016, 0.003, octGrid) * 0.003;
+  float dFloor = (evalP.y + 1.52 + floorGroove) * 0.90;
+
+  // Soaring pointed Abbasid dome shell above y = 0.18 * span
+  float cOff = 0.36 * span;
+  float rArc = 2.46 * span;
+  float distArc = length(vec2(rHoriz + cOff, evalP.y - 0.18 * span));
+  float dDomeRaw = max((rArc - 0.14 * span) - distArc, distArc - (rArc + 0.16 * span));
+  float dDome = max(dDomeRaw, 0.18 * span - evalP.y);
+
+  // Tiered honeycomb muqarnas stalactite vaults inside dome soffit & squinches
+  float muqRib = 0.0;
+  float muqPocket = 0.0;
+  if (evalP.y > 0.08 * span && abs(dDomeRaw) < 0.28 * span) {
+    float yNorm = clamp((evalP.y - 0.08 * span) / (1.50 * span), 0.0, 1.0);
+    float tierFreq = mix(4.0, 6.0, clamp((intricacy - 2.2) / 1.6, 0.0, 1.0));
+    float tierVal = yNorm * tierFreq;
+    float tierIdx = floor(tierVal);
+    float tierFrac = fract(tierVal);
+    float sector = 6.2831853 / 16.0;
+    float ang = atan(zBay, evalP.x) + mod(tierIdx, 2.0) * (sector * 0.5);
+    float aCell = abs(mod(ang + sector * 0.5, sector) - sector * 0.5) / (sector * 0.5);
+    float nicheCup = (1.0 - aCell * aCell) * sin(tierFrac * 3.14159265);
+    float tierStep = smoothstep(0.0, 0.18, tierFrac) * smoothstep(1.0, 0.84, tierFrac);
+    float corbelRelief = (0.048 * nicheCup * tierStep - 0.016 * (1.0 - tierStep));
+    dDome += corbelRelief * smoothstep(0.10 * span, 0.24 * span, evalP.y);
+    muqRib = smoothstep(0.84, 0.98, max(aCell, abs(tierFrac * 2.0 - 1.0)));
+    muqPocket = smoothstep(0.32, 0.82, nicheCup);
+  }
+
+  // Open 8-pointed geometric star oculus at the dome zenith + beveled bronze star ring
+  float dOculusCut = mizanOctagram(vec2(evalP.x, zBay), 0.56 * span);
+  float dDomeVault = max(dDome, -max(dOculusCut, 1.55 * span - evalP.y));
+
+  // Pointed horseshoe-lancet archways (N/S corridor portals + E/W colonnade arch bays)
+  float archPinch = evalP.y < -0.25 * span ? 0.92 : 1.0;
+  float archH = max(0.0, evalP.y + 0.25 * span) * 0.78;
+  float dNsArchOpening = length(vec2(ax / archPinch, archH)) - 1.16 * span;
+  float dZScreen = max(max(abs(az - 2.3) - 0.34, evalP.y - 0.58 * span), -dNsArchOpening);
+  float dNsArchExtrados = max(abs(dNsArchOpening - 0.042 * span) - 0.026 * span, abs(az - 2.3) - 0.365);
+
+  float dEwArchOpening = length(vec2(az / archPinch, archH)) - 1.08 * span;
+  float dXWall = max(max(abs(ax - 2.12 * span) - 0.24, evalP.y - 0.58 * span), -dEwArchOpening);
+  float dEwArchExtrados = max(abs(dEwArchOpening - 0.038 * span) - 0.024 * span, abs(ax - 2.12 * span) - 0.265);
+
+  // Carve N/S & E/W arch portals cleanly through the lower dome drum before adding bronze moldings
+  dDomeVault = max(dDomeVault, -max(dNsArchOpening, 1.72 * span - az));
+  dDomeVault = max(dDomeVault, -max(dEwArchOpening, 1.72 * span - ax));
+
+  // Bevel bronze oculus frame collar
+  float dOculusRim = max(abs(dOculusCut - 0.032 * span) - 0.028 * span, abs(evalP.y - 1.58 * span) - 0.058 * span);
+  dDomeVault = min(dDomeVault, dOculusRim);
+
+  // Recessed girih star-and-polygon latticework carved across spandrels & piers
+  float girihRib = 0.0;
+  float girihGlaze = 0.0;
+  float nearWall = min(abs(az - 2.3) - 0.34, abs(ax - 2.12 * span) - 0.24);
+  if (evalP.y < 0.62 * span && nearWall < 0.20) {
+    vec2 wallUv = (abs(az - 2.3) - 0.34) < (abs(ax - 2.12 * span) - 0.24)
+      ? vec2(ax, evalP.y)
+      : vec2(az, evalP.y);
+    mizanGirihPattern(wallUv, intricacy, girihRib, girihGlaze);
+    float wallRelief = (0.024 * girihGlaze - 0.010 * girihRib) * smoothstep(-0.08, -0.01, -nearWall);
+    dZScreen += wallRelief;
+    dXWall += wallRelief;
+  }
+
+  float dWalls = min(min(dZScreen, dXWall), min(dNsArchExtrados, dEwArchExtrados));
+  float dSanctuary = mizanSmin(dDomeVault, dWalls, 0.075);
+  float dTotal = min(dFloor, dSanctuary);
+
+  if (wantTrap) {
+    float isFloor = smoothstep(0.05, -0.015, dFloor - dSanctuary);
+    float isOculusBronze = smoothstep(0.04, -0.005, dOculusRim - dSanctuary) * (1.0 - isFloor);
+    float isArchBronze = smoothstep(0.035, -0.005, min(dNsArchExtrados, dEwArchExtrados) - min(dZScreen, dXWall)) * (1.0 - isFloor);
+    float floorStarInlay = smoothstep(0.028, 0.005, min(octInner, octOuter)) * isFloor;
+    float isBronze = clamp(max(max(isOculusBronze, isArchBronze), max(muqRib * 0.78, max(girihRib * 0.45, floorStarInlay))), 0.0, 1.0);
+    float isLapisGlaze = clamp(max(girihGlaze * (1.0 - isFloor), muqPocket * 0.72) * (1.0 - isBronze), 0.0, 1.0);
+    float isTravertine = clamp((1.0 - isFloor - isBronze - isLapisGlaze), 0.0, 1.0);
+    float isCrevice = clamp(girihGlaze * 0.55 + muqPocket * 0.45, 0.0, 1.0);
+
+    gMizanMasks = vec4(isBronze, isLapisGlaze, isTravertine, isCrevice);
+    gMizanFloorMask = isFloor;
+
+    float zoneTrap = mix(0.46, 0.88, isBronze);
+    zoneTrap = mix(zoneTrap, 0.28, isLapisGlaze);
+    zoneTrap = mix(zoneTrap, 0.14, isFloor * (1.0 - floorStarInlay));
+    outTrap = clamp(zoneTrap, 0.0, 1.0);
+  } else {
+    outTrap = 0.48;
+  }
+
+  return dTotal;
+}
+
+float mapDist(vec3 p) {
+  float unusedTrap;
+  return mizanEval(p, unusedTrap, false);
+}
+
+float mapDistFast(vec3 p) {
+  return mapDist(p);
+}
+
+float mapDistWithTrap(vec3 p, out float trap) {
+  return mizanEval(p, trap, true);
 }
 #endif
 `;
@@ -1185,9 +1342,12 @@ vec3 microNormalGrain(vec3 p, vec3 n, float t, float pixelCone) {
   #elif MATERIAL_ID == 5
   const float texScale = 18.0;
   const float bumpAmp = 0.042;
-  #else
+  #elif MATERIAL_ID == 6
   const float texScale = 15.0;
   const float bumpAmp = 0.068;
+  #else
+  const float texScale = 13.8;
+  const float bumpAmp = 0.056;
   #endif
 
   vec3 gp = p * texScale;
@@ -1432,7 +1592,7 @@ float sampleSurfaceHeight(vec3 p, vec3 n, out vec4 outAux, bool wantAux) {
     outAux = vec4(grain, brushed, facetWave, 0.0);
   }
   return 0.38 * grain + 0.32 * brushed + 0.30 * (1.0 - facetWave);
-  #else
+  #elif MATERIAL_ID == 6
   // Vesperine Bark & Gold: furrowed charcoal tree bark + mossy stone floor + matte floret tooth
   float barkFiber = sin(p.y * 5.4 + atan(p.z, p.x) * 3.0 + fbm3D(vec3(p.x * 14.0, p.y * 3.5, p.z * 14.0)) * 4.8);
   float mossTooth = fbm3D(p * 12.0);
@@ -1441,6 +1601,21 @@ float sampleSurfaceHeight(vec3 p, vec3 n, out vec4 outAux, bool wantAux) {
     outAux = vec4(barkFiber, mossTooth, floretCell, 0.0);
   }
   return 0.44 * barkFiber + 0.34 * mossTooth + 0.22 * floretCell;
+  #else
+  // Abbasid Stone & Lapis: hand-dressed travertine ashlar courses + glazed ceramic tooth + fine chased bronze grain
+  vec3 ap = p * 5.2;
+  float course = floor(ap.y);
+  ap.xz += mod(course, 2.0) * 0.5;
+  vec3 af = abs(fract(ap) - 0.5);
+  vec3 faceM = 1.0 - smoothstep(0.68, 0.92, abs(n));
+  float joint = clamp(max(smoothstep(0.43, 0.485, af.y) * faceM.y, max(smoothstep(0.44, 0.485, af.x) * faceM.x, smoothstep(0.44, 0.485, af.z) * faceM.z)), 0.0, 1.0);
+  float travGrain = fbm3D(vec3(p.x * 9.5, p.y * 22.0, p.z * 9.5));
+  float glazeRipple = gyroid3D(p * 34.0) * 0.14;
+  if (wantAux) {
+    float slabTone = mix(0.86, 1.14, hash31(floor(ap)));
+    outAux = vec4(joint, travGrain, slabTone, glazeRipple);
+  }
+  return (travGrain * 0.54 + glazeRipple) * (1.0 - joint * 0.72) - joint * 0.85;
   #endif
 }
 
@@ -1602,6 +1777,31 @@ SurfaceMaterialSample evaluateSurfaceMaterial(
     #elif REALM_ID == 6
     vec3 tpA = tp - vec3(0.0, 0.0, 4.2 * ph * realmTexScale);
     vec3 tpB = tp - vec3(0.0, 0.0, 4.2 * (ph - 1.0) * realmTexScale);
+    vec4 aux0;
+    vec4 aux1;
+    float hA = sampleSurfaceHeight(tpA, n, aux0, true);
+    float hB = sampleSurfaceHeight(tpB, n, aux1, true);
+    aux = mix(aux0, aux1, ph);
+    h0 = mix(hA, hB, ph);
+    float hx = mix(
+      sampleSurfaceHeight(tpA + vec3(bumpEps, 0.0, 0.0), n, unusedAux, false),
+      sampleSurfaceHeight(tpB + vec3(bumpEps, 0.0, 0.0), n, unusedAux, false),
+      ph
+    );
+    float hy = mix(
+      sampleSurfaceHeight(tpA + vec3(0.0, bumpEps, 0.0), n, unusedAux, false),
+      sampleSurfaceHeight(tpB + vec3(0.0, bumpEps, 0.0), n, unusedAux, false),
+      ph
+    );
+    float hz = mix(
+      sampleSurfaceHeight(tpA + vec3(0.0, 0.0, bumpEps), n, unusedAux, false),
+      sampleSurfaceHeight(tpB + vec3(0.0, 0.0, bumpEps), n, unusedAux, false),
+      ph
+    );
+    grad = vec3(hx - h0, hy - h0, hz - h0) / max(bumpEps, 1e-5);
+    #elif REALM_ID == 7
+    vec3 tpA = tp - vec3(0.0, 0.0, 4.6 * ph * realmTexScale);
+    vec3 tpB = tp - vec3(0.0, 0.0, 4.6 * (ph - 1.0) * realmTexScale);
     vec4 aux0;
     vec4 aux1;
     float hA = sampleSurfaceHeight(tpA, n, aux0, true);
@@ -1806,7 +2006,7 @@ SurfaceMaterialSample evaluateSurfaceMaterial(
   mat.sssStrength = mix(0.18, 0.04, goldMask);
   mat.sssTint = mix(vec3(0.46, 0.64, 0.78), pal.highlight, 0.45);
 
-  #else
+  #elif MATERIAL_ID == 6
   // --- Vesperine Bark & Gold (Charcoal Bark #23272E, Lumenfruit Gold #C9A227, Hydrangea Turquoise #4E8FA6, Ember Recesses #A63A3A) ---
   float barkFiber = 0.5 + 0.5 * aux.x;
   float mossTooth = aux.y;
@@ -1846,6 +2046,52 @@ SurfaceMaterialSample evaluateSurfaceMaterial(
   mat.metallic = mix(0.02, mix(0.02, 0.62, orbMask), texAmt);
   mat.sssStrength = mix(0.06, 0.68, orbMask) + hydMask * 0.20;
   mat.sssTint = mix(lumenGold, hydrangeaTurq, hydMask * 0.72);
+
+  #else
+  // --- Abbasid Stone & Lapis (Carved Travertine #C4B193, Royal Lapis #102142, Glazed Turquoise #2A7E84, Antique Bronze #CAA048) ---
+  float joint = aux.x;
+  float travGrain = aux.y;
+  float slabTone = aux.z;
+
+  #if REALM_ID == 7
+  float bronzeMask = clamp(gMizanMasks.x, 0.0, 1.0);
+  float lapisMask = clamp(gMizanMasks.y, 0.0, 1.0);
+  float floorMask = clamp(gMizanFloorMask, 0.0, 1.0);
+  float creviceMask = clamp(gMizanMasks.w, 0.0, 1.0);
+  #else
+  float bronzeMask = smoothstep(0.68, 0.92, trap);
+  float lapisMask = smoothstep(0.22, 0.42, trap) * (1.0 - bronzeMask);
+  float floorMask = smoothstep(0.20, 0.05, trap);
+  float creviceMask = smoothstep(-0.18, -0.52, curvature);
+  #endif
+
+  vec3 carvedTravertine = mix(pal.mid, vec3(0.54, 0.44, 0.31), 0.36) * slabTone * mix(0.84, 1.14, travGrain);
+  carvedTravertine = mix(carvedTravertine, pal.shadow * 0.38, joint * 0.74);
+  vec3 royalLapis = mix(pal.sky * 1.35, vec3(0.018, 0.072, 0.220), 0.48);
+  vec3 glazedTurq = vec3(0.028, 0.215, 0.240);
+  float turqAccent = smoothstep(0.45, 0.85, fbm3D(tp * 2.2));
+  vec3 ceramicInlay = mix(royalLapis, glazedTurq, turqAccent * 0.46) * mix(0.88, 1.14, travGrain);
+  vec3 antiqueBronze = mix(vec3(0.60, 0.40, 0.11), pal.highlight * 1.06, 0.42);
+  vec3 courtyardMirror = mix(pal.shadow * 0.85, vec3(0.025, 0.022, 0.020), 0.45) * mix(0.86, 1.12, slabTone * 0.5);
+
+  vec3 zoneCol = mix(carvedTravertine, courtyardMirror, floorMask);
+  zoneCol = mix(zoneCol, ceramicInlay, lapisMask);
+  zoneCol = mix(zoneCol, antiqueBronze, bronzeMask);
+  zoneCol = mix(zoneCol, pal.shadow * 0.42, creviceMask * 0.34 * (1.0 - bronzeMask));
+  zoneCol = mix(zoneCol, mix(pal.highlight, vec3(0.76, 0.58, 0.26), 0.35), convexWear * 0.18 * (1.0 - lapisMask));
+
+  mat.albedo = mix(baseAlbedo, zoneCol, texAmt);
+  mat.normal = normalize(n - tangentGrad * (mix(0.014, 0.006, max(bronzeMask, floorMask)) * texAmt));
+  float stoneOrCeramicRough = mix(0.84, 0.34, lapisMask * 0.82);
+  stoneOrCeramicRough = mix(stoneOrCeramicRough, 0.24, floorMask * (1.0 - bronzeMask * 0.4));
+  mat.roughness = mix(
+    0.72,
+    clamp(mix(stoneOrCeramicRough, 0.26, bronzeMask) + joint * 0.08 - ridgeSheen * 0.06, 0.22, 0.94),
+    texAmt
+  );
+  mat.metallic = mix(0.02, mix(0.04, 0.84, bronzeMask), texAmt);
+  mat.sssStrength = 0.08 * (1.0 - bronzeMask) * (1.0 - floorMask);
+  mat.sssTint = mix(vec3(0.88, 0.68, 0.40), pal.highlight, 0.42);
   #endif
 
   // Curvature-driven patina & edge burnish (always-on natural mineral aging + amplified when uPatina > 0)
@@ -1880,10 +2126,14 @@ SurfaceMaterialSample evaluateSurfaceMaterial(
   vec3 indigoDust = mix(vec3(0.05, 0.07, 0.12), mix(pal.shadow, vec3(0.18, 0.22, 0.32), 0.45), creviceNoise);
   mat.albedo = mix(mat.albedo, indigoDust, basePatinaAmt * (0.24 + 0.42 * clamp(uPatina, 0.0, 1.0)));
   mat.roughness = mix(mat.roughness, 0.76, basePatinaAmt * 0.50);
-  #else
+  #elif MATERIAL_ID == 6
   vec3 mossEmberPatina = mix(vec3(0.03, 0.09, 0.11), mix(vec3(0.16, 0.04, 0.04), pal.shadow, 0.55), creviceNoise);
   mat.albedo = mix(mat.albedo, mossEmberPatina, basePatinaAmt * (0.26 + 0.44 * clamp(uPatina, 0.0, 1.0)));
   mat.roughness = mix(mat.roughness, 0.90, basePatinaAmt * 0.55);
+  #else
+  vec3 limestoneUmberPatina = mix(vec3(0.18, 0.13, 0.09), mix(pal.shadow, vec3(0.32, 0.25, 0.16), 0.50), creviceNoise);
+  mat.albedo = mix(mat.albedo, limestoneUmberPatina, basePatinaAmt * (0.24 + 0.42 * clamp(uPatina, 0.0, 1.0)));
+  mat.roughness = mix(mat.roughness, 0.88, basePatinaAmt * 0.52);
   #endif
 
   // Orbit-trap + curvature varied roughness + geometric specular AA + distance-faded micro-grain
@@ -2015,6 +2265,13 @@ vec3 sampleDustFlecks(vec3 ro, vec3 rd, float maxT, vec3 sunColor) {
         vec3 goldStarTint = vec3(0.96, 0.78, 0.28);
         vec3 fleckTint = mix(goldStarTint, emberTint, smoothstep(0.45, 0.95, fract(seed * 23.7)));
         dustAccum += fleckTint * mote * twinkle * depthWeight * 0.056;
+        #elif REALM_ID == 7
+        vec3 limestoneDust = vec3(0.92, 0.84, 0.70);
+        vec3 brassFleck = vec3(0.95, 0.74, 0.32);
+        vec3 fleckTint = mix(limestoneDust, brassFleck, smoothstep(0.50, 0.95, fract(seed * 29.3)));
+        float bayZm = mod(worldP.z + 2.3, 4.6) - 2.3;
+        float beamProx = exp(-length(vec2(worldP.x, bayZm) + (1.55 - worldP.y) * vec2(0.32, 0.28)) * 0.85);
+        dustAccum += fleckTint * mote * twinkle * depthWeight * (0.034 + 0.068 * beamProx);
         #else
         vec3 fleckTint = mix(sunColor, vec3(0.95, 0.82, 0.62), 0.48);
         dustAccum += fleckTint * mote * twinkle * depthWeight * 0.052;
@@ -2263,6 +2520,22 @@ vec3 renderSceneLayer(
     lanternWarmth += vec3(0.98, 0.74, 0.22) * gVespMasks.y * (0.42 + 0.14 * sin(uTime * 0.9));
     vec3 emberGlowCol = vec3(0.66, 0.16, 0.16) * gVespMasks.w * (0.28 + 0.24 * (1.0 - max(n.y, 0.0)));
     col += lanternWarmth + emberGlowCol;
+    #elif REALM_ID == 7
+    // Dramatic diagonal golden sunbeam pouring through the 8-pointed star oculus onto muqarnas vaults & courtyard floor
+    vec3 evalSunP = uDiveMix > 0.001 ? p - vec3(0.0, 0.0, 4.6 * fract(gDivePhase) * uDiveMix) : p;
+    float mSpan = clamp(uScale, 0.82, 1.28);
+    float zBaySun = mod(evalSunP.z + 2.3, 4.6) - 2.3;
+    float dropT = max(1.56 * mSpan - evalSunP.y, 0.0);
+    vec2 beamAxisOffset = vec2(evalSunP.x, zBaySun) + dropT * vec2(0.32, 0.28);
+    float starCutBeam = smoothstep(0.76 * mSpan, 0.18 * mSpan, min(
+      max(abs(beamAxisOffset.x), abs(beamAxisOffset.y)),
+      max(abs(beamAxisOffset.x + beamAxisOffset.y), abs(beamAxisOffset.x - beamAxisOffset.y)) * 0.70710678
+    ));
+    float beamFacing = clamp(dot(n, normalize(vec3(-0.32, 0.88, -0.28))) * 0.65 + 0.35, 0.15, 1.0);
+    vec3 oculusSunTint = mix(vec3(0.96, 0.78, 0.42), pal.highlight * 1.12, 0.36);
+    col += oculusSunTint * albedo * starCutBeam * beamFacing * (0.48 + 0.42 * gMizanFloorMask);
+    // Subtle satin sheen along antique bronze muqarnas ribs & star oculus frame
+    col += vec3(0.94, 0.74, 0.34) * gMizanMasks.x * 0.14 * (0.4 + 0.6 * ao);
     #endif
 
     // --- Aerial Perspective & Volumetric Distance Haze into Deep Obsidian Atmosphere ---
@@ -2301,6 +2574,25 @@ vec3 renderSceneLayer(
       }
     }
   }
+  #elif REALM_ID == 7
+  // Volumetric golden oculus shaft suspended inside the foreground Abbasid sanctuary bay
+  float shaftSpan = clamp(uScale, 0.82, 1.28);
+  float shaftAccum = 0.0;
+  float shaftMaxT = min(sceneHitT, 7.5);
+  for (int si = 0; si < 4; si++) {
+    float st = (float(si) + 0.35 + dither * 0.5) * (shaftMaxT * 0.24);
+    if (st < shaftMaxT) {
+      vec3 sp = ro + rd * st;
+      if (uDiveMix > 0.001) sp.z -= 4.6 * fract(gDivePhase) * uDiveMix;
+      float sBayZ = mod(sp.z + 2.3, 4.6) - 2.3;
+      float sDrop = max(1.56 * shaftSpan - sp.y, 0.0);
+      vec2 sOff = vec2(sp.x, sBayZ) + sDrop * vec2(0.32, 0.28);
+      float sCone = exp(-dot(sOff, sOff) / max(0.34 * shaftSpan, 0.1));
+      float heightWindow = smoothstep(-1.55, -0.85, sp.y) * smoothstep(1.85 * shaftSpan, 1.45 * shaftSpan, sp.y);
+      shaftAccum += sCone * heightWindow;
+    }
+  }
+  col += mix(vec3(0.96, 0.78, 0.42), pal.highlight, 0.35) * (shaftAccum * 0.032 * clamp(uKeyIntensity * 0.65, 0.35, 1.3));
   #endif
 
   gPrimaryHitDist = sceneHitT;

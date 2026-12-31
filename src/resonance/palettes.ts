@@ -132,6 +132,21 @@ export const RESONANCE_PALETTES: readonly ResonancePalette[] = [
     highlightRgb: hexToRgb('#c9a227'),
     accentRgb: hexToRgb('#b08a2e'),
   },
+  {
+    id: 'abbasid-lapis-bronze',
+    name: 'Abbasid Lapis & Bronze',
+    shortName: 'Abbasid',
+    subtitle: 'Deep espresso stone shadow, royal lapis glaze, carved travertine, and antique bronze',
+    group: 'mineral',
+    ground: '#140f0c',
+    mid: '#203b6b',
+    highlight: '#cbb594',
+    accent: '#c89b42',
+    groundRgb: hexToRgb('#140f0c'),
+    midRgb: hexToRgb('#203b6b'),
+    highlightRgb: hexToRgb('#cbb594'),
+    accentRgb: hexToRgb('#c89b42'),
+  },
   // Existing harmonized studio palettes
   {
     id: 'antique-gold',

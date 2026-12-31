@@ -296,6 +296,13 @@ export function getQualityDefines(tier: QualityTier, shaderId: ResonanceShaderId
         : tier === 'light'
           ? '#define MAX_STEPS 38\n#define MARCH_EPS 0.0044\n'
           : '#define MAX_STEPS 58\n#define MARCH_EPS 0.0026\n';
+
+    case 'mizan':
+      return tier === 'crisp'
+        ? '#define MAX_STEPS 80\n#define MARCH_EPS 0.0018\n'
+        : tier === 'light'
+          ? '#define MAX_STEPS 38\n#define MARCH_EPS 0.0044\n'
+          : '#define MAX_STEPS 58\n#define MARCH_EPS 0.0026\n';
   }
 }
 
@@ -3067,6 +3074,289 @@ void main() {
 }
 `;
 
+// Shader 19: Mīzān — Strictly Aniconic Vaulted Abbasid Dome, Muqarnas Tiers, Girih Latticework & 8-Point Star Oculus
+export const MIZAN_FRAGMENT_SOURCE = `
+// 3D Raymarched Mīzān — Aniconic Abbasid Domed Sanctuary
+float mzSmin(float a, float b, float k) {
+  float h = clamp(0.5 + 0.5 * (b - a) / max(k, 1e-4), 0.0, 1.0);
+  return mix(b, a, h) - k * h * (1.0 - h);
+}
+
+mat2 mzRot(float a) {
+  float c = cos(a), s = sin(a);
+  return mat2(c, -s, s, c);
+}
+
+float mzOctagram(vec2 p, float r) {
+  vec2 ap = abs(p);
+  float sqA = max(ap.x, ap.y);
+  float sqB = max(abs(p.x + p.y), abs(p.x - p.y)) * 0.70710678;
+  return min(sqA, sqB) - r;
+}
+
+void mzGirih(vec2 uv, float intricacy, out float ribMask, out float glazeMask) {
+  vec2 g = mod(uv * 1.15 + 0.5, 1.0) - 0.5;
+  float s = 1.0;
+  float dMin = 1e4;
+  for (int i = 0; i < 3; i++) {
+    g = abs(g);
+    if (g.x < g.y) g = g.yx;
+    g -= vec2(0.165, 0.082) / s;
+    g = g * mzRot(0.39269908);
+    float dPoly = abs(max(abs(g.x), abs(g.y) * 1.41421356) - 0.145 / s);
+    dMin = min(dMin, dPoly * s);
+    s *= mix(1.45, 1.62, intricacy);
+  }
+  ribMask = smoothstep(0.036, 0.008, dMin);
+  glazeMask = smoothstep(0.018, 0.068, dMin);
+}
+
+float mizanSDF(
+  vec3 p,
+  float bassBreath,
+  float midIntricacy,
+  out vec4 outMasks,
+  out float outFloorMask
+) {
+  // outMasks: x=bronze, y=lapisGlaze, z=travertine, w=crevice
+  outMasks = vec4(0.0, 0.0, 1.0, 0.0);
+  outFloorMask = 0.0;
+
+  float span = 1.02 + 0.045 * bassBreath;
+  float ax = abs(p.x);
+  float zBay = mod(p.z + 2.3, 4.6) - 2.3;
+  float az = abs(zBay);
+  float rHoriz = length(vec2(p.x, zBay));
+
+  // Courtyard mirror-tile floor echoing the 8-pointed star above
+  float octInner = abs(mzOctagram(vec2(p.x, zBay), 0.72 * span));
+  float octOuter = abs(mzOctagram(vec2(p.x, zBay), 1.38 * span));
+  float octGrid = abs(fract(max(ax, az) * 1.15) - 0.5);
+  float floorGroove = smoothstep(0.022, 0.004, min(octInner, octOuter)) * 0.006 + smoothstep(0.016, 0.003, octGrid) * 0.003;
+  float dFloor = (p.y + 1.52 + floorGroove) * 0.90;
+
+  // Pointed Abbasid dome shell + tiered honeycomb muqarnas niches
+  float cOff = 0.36 * span;
+  float rArc = 2.46 * span;
+  float distArc = length(vec2(rHoriz + cOff, p.y - 0.18 * span));
+  float dDomeRaw = max((rArc - 0.14 * span) - distArc, distArc - (rArc + 0.16 * span));
+  float dDome = max(dDomeRaw, 0.18 * span - p.y);
+
+  float muqRib = 0.0;
+  float muqPocket = 0.0;
+  if (p.y > 0.08 * span && abs(dDomeRaw) < 0.28 * span) {
+    float yNorm = clamp((p.y - 0.08 * span) / (1.50 * span), 0.0, 1.0);
+    float tierVal = yNorm * (4.5 + 1.0 * midIntricacy);
+    float tierIdx = floor(tierVal);
+    float tierFrac = fract(tierVal);
+    float sector = 6.2831853 / 16.0;
+    float ang = atan(zBay, p.x) + mod(tierIdx, 2.0) * (sector * 0.5);
+    float aCell = abs(mod(ang + sector * 0.5, sector) - sector * 0.5) / (sector * 0.5);
+    float nicheCup = (1.0 - aCell * aCell) * sin(tierFrac * 3.14159265);
+    float tierStep = smoothstep(0.0, 0.18, tierFrac) * smoothstep(1.0, 0.84, tierFrac);
+    float corbelRelief = (0.048 * nicheCup * tierStep - 0.016 * (1.0 - tierStep));
+    dDome += corbelRelief * smoothstep(0.10 * span, 0.24 * span, p.y);
+    muqRib = smoothstep(0.84, 0.98, max(aCell, abs(tierFrac * 2.0 - 1.0)));
+    muqPocket = smoothstep(0.32, 0.82, nicheCup);
+  }
+
+  float dOculusCut = mzOctagram(vec2(p.x, zBay), 0.56 * span);
+  float dDomeVault = max(dDome, -max(dOculusCut, 1.55 * span - p.y));
+
+  // Pointed horseshoe-lancet arches + 3-step KIFS girih wall latticework
+  float archPinch = p.y < -0.25 * span ? 0.92 : 1.0;
+  float archH = max(0.0, p.y + 0.25 * span) * 0.78;
+  float dNsArchOpening = length(vec2(ax / archPinch, archH)) - 1.16 * span;
+  float dZScreen = max(max(abs(az - 2.3) - 0.34, p.y - 0.58 * span), -dNsArchOpening);
+  float dNsExtrados = max(abs(dNsArchOpening - 0.042 * span) - 0.026 * span, abs(az - 2.3) - 0.365);
+
+  float dEwArchOpening = length(vec2(az / archPinch, archH)) - 1.08 * span;
+  float dXWall = max(max(abs(ax - 2.12 * span) - 0.24, p.y - 0.58 * span), -dEwArchOpening);
+  float dEwExtrados = max(abs(dEwArchOpening - 0.038 * span) - 0.024 * span, abs(ax - 2.12 * span) - 0.265);
+
+  dDomeVault = max(dDomeVault, -max(dNsArchOpening, 1.72 * span - az));
+  dDomeVault = max(dDomeVault, -max(dEwArchOpening, 1.72 * span - ax));
+
+  float dOculusRim = max(abs(dOculusCut - 0.032 * span) - 0.028 * span, abs(p.y - 1.58 * span) - 0.058 * span);
+  dDomeVault = min(dDomeVault, dOculusRim);
+
+  float girihRib = 0.0;
+  float girihGlaze = 0.0;
+  float nearWall = min(abs(az - 2.3) - 0.34, abs(ax - 2.12 * span) - 0.24);
+  if (p.y < 0.62 * span && nearWall < 0.20) {
+    vec2 wallUv = (abs(az - 2.3) - 0.34) < (abs(ax - 2.12 * span) - 0.24)
+      ? vec2(ax, p.y)
+      : vec2(az, p.y);
+    mzGirih(wallUv, midIntricacy, girihRib, girihGlaze);
+    float wallRelief = (0.024 * girihGlaze - 0.010 * girihRib) * smoothstep(-0.08, -0.01, -nearWall);
+    dZScreen += wallRelief;
+    dXWall += wallRelief;
+  }
+
+  float dWalls = min(min(dZScreen, dXWall), min(dNsExtrados, dEwExtrados));
+  float dSanctuary = mzSmin(dDomeVault, dWalls, 0.075);
+  float dTotal = min(dFloor, dSanctuary);
+
+  float isFloor = smoothstep(0.05, -0.015, dFloor - dSanctuary);
+  float isOculusBronze = smoothstep(0.04, -0.005, dOculusRim - dSanctuary) * (1.0 - isFloor);
+  float isArchBronze = smoothstep(0.035, -0.005, min(dNsExtrados, dEwExtrados) - min(dZScreen, dXWall)) * (1.0 - isFloor);
+  float floorStarInlay = smoothstep(0.028, 0.005, min(octInner, octOuter)) * isFloor;
+  float isBronze = clamp(max(max(isOculusBronze, isArchBronze), max(muqRib * 0.78, max(girihRib * 0.45, floorStarInlay))), 0.0, 1.0);
+  float isLapisGlaze = clamp(max(girihGlaze * (1.0 - isFloor), muqPocket * 0.72) * (1.0 - isBronze), 0.0, 1.0);
+  float isTravertine = clamp((1.0 - isFloor - isBronze - isLapisGlaze), 0.0, 1.0);
+  float isCrevice = clamp(girihGlaze * 0.55 + muqPocket * 0.45, 0.0, 1.0);
+
+  outMasks = vec4(isBronze, isLapisGlaze, isTravertine, isCrevice);
+  outFloorMask = isFloor;
+  return dTotal;
+}
+
+vec3 calcMizanNormal(vec3 p, float bassBreath, float midIntricacy) {
+  vec4 m;
+  float fm;
+  vec2 e = vec2(0.0024, -0.0024);
+  float d1 = mizanSDF(p + e.xyy, bassBreath, midIntricacy, m, fm);
+  float d2 = mizanSDF(p + e.yyx, bassBreath, midIntricacy, m, fm);
+  float d3 = mizanSDF(p + e.yxy, bassBreath, midIntricacy, m, fm);
+  float d4 = mizanSDF(p + e.xxx, bassBreath, midIntricacy, m, fm);
+  gSurfCurvature = clamp(((d1 + d2 + d3 + d4) - 4.0 * gHitDist) / (4.0 * 0.0024), -1.4, 1.4);
+  return normalize(e.xyy * d1 + e.yyx * d2 + e.yxy * d3 + e.xxx * d4);
+}
+
+void main() {
+  vec2 uv = (gl_FragCoord.xy - 0.5 * uResolution.xy) / min(uResolution.x, uResolution.y);
+  float motion = (1.0 - uReducedMotion * 0.55);
+  float bassBreath = uBass * 0.55 * motion + uBeat * 0.16 * motion;
+  float midIntricacy = clamp(0.38 + 0.55 * uMid * motion, 0.0, 1.0);
+
+  // Reverent upward-gazing flight down the central Abbasid sanctuary corridor
+  float camZ = -uMotionTravel * 0.86;
+  float camX = uMotionCurve.x * 0.34 + 0.08 * sin(uMotionPhase * 0.20);
+  float camY = -0.46 + uMotionCurve.y * 0.16 + 0.05 * cos(uMotionPhase * 0.18);
+  vec3 ro = vec3(camX, camY, camZ);
+
+  float aheadZ = camZ - 2.6;
+  vec3 ta = vec3(uMotionCurve.x * 0.18, 0.26 + uMotionCurve.y * 0.16, aheadZ);
+  float bank = clamp(uMotionRoll * 0.08, -0.10, 0.10);
+  vec3 upVec = normalize(vec3(sin(bank), cos(bank), 0.0));
+  vec3 ww = normalize(ta - ro);
+  vec3 uu = normalize(cross(ww, upVec));
+  vec3 vv = cross(uu, ww);
+  vec3 rd = normalize(uv.x * uu + uv.y * vv + 1.38 * ww);
+
+  float t = 0.08;
+  bool hit = false;
+  vec3 hitPos = vec3(0.0);
+  vec4 masks = vec4(0.0, 0.0, 1.0, 0.0);
+  float floorMask = 0.0;
+
+  for (int i = 0; i < MAX_STEPS; i++) {
+    vec3 p = ro + rd * t;
+    float d = mizanSDF(p, bassBreath, midIntricacy, masks, floorMask);
+    if (d < MARCH_EPS * (1.0 + t * 0.18)) {
+      hit = true;
+      hitPos = p;
+      gHitDist = d;
+      break;
+    }
+    if (t > 16.5) break;
+    t += max(d * 0.80, 0.0022);
+  }
+
+  // Deep royal lapis twilight sky visible overhead through the 8-pointed star oculus
+  vec3 royalLapisSky = vec3(0.063, 0.129, 0.259); // #102142
+  vec3 espressoShadow = mix(uColorGround, vec3(0.078, 0.059, 0.047), 0.55); // #140F0C / #16110E
+  vec3 col = mix(espressoShadow, royalLapisSky, smoothstep(-0.15, 0.65, rd.y));
+
+  if (hit) {
+    vec3 geomN = calcMizanNormal(hitPos, bassBreath, midIntricacy);
+    vec3 keyDir = length(uMotionLightDir) > 0.1
+      ? normalize(vec3(uMotionLightDir.x * 0.55, abs(uMotionLightDir.y) * 0.72 + 0.44, uMotionLightDir.z * 0.55))
+      : normalize(vec3(-0.32, 0.88, -0.28));
+
+    vec3 travertineCol = mix(uColorHighlight, vec3(0.769, 0.694, 0.576), 0.55); // #C4B193
+    vec3 lapisGlazeCol = mix(uColorMid, vec3(0.110, 0.247, 0.478), 0.52); // #1C3F7A
+    vec3 turqGlazeCol = vec3(0.165, 0.494, 0.518); // #2A7E84
+    float turqVar = smoothstep(0.35, 0.85, 0.5 + 0.5 * sin(hitPos.x * 2.1 + hitPos.y * 1.9 + hitPos.z * 1.7));
+    vec3 ceramicCol = mix(lapisGlazeCol, turqGlazeCol, turqVar * 0.44);
+    vec3 bronzeCol = mix(uColorAccent, vec3(0.792, 0.627, 0.282), 0.58); // #CAA048
+    vec3 mirrorFloorCol = mix(espressoShadow, travertineCol * 0.26, 0.35);
+
+    vec3 baseAlbedo = mix(travertineCol, mirrorFloorCol, floorMask);
+    baseAlbedo = mix(baseAlbedo, ceramicCol, masks.y);
+    baseAlbedo = mix(baseAlbedo, bronzeCol, masks.x);
+
+    float baseRough = mix(0.82, 0.32, masks.y * 0.85);
+    baseRough = mix(baseRough, 0.22, floorMask * (1.0 - masks.x * 0.3));
+    baseRough = mix(baseRough, 0.26, masks.x);
+    float texScale = mix(8.5, 13.5, masks.z);
+    float bumpAmp = mix(0.052, 0.018, max(masks.x, floorMask));
+
+    ResSurfaceResponse surf = resSurfaceMaterial(
+      hitPos,
+      t,
+      geomN,
+      rd,
+      keyDir,
+      1.0,
+      texScale,
+      bumpAmp,
+      baseAlbedo,
+      baseRough,
+      mix(12.0, 30.0, max(masks.x, floorMask))
+    );
+    vec3 n = surf.normal;
+
+    float wrapDiff = clamp((dot(n, keyDir) + 0.24) / 1.24, 0.0, 1.0);
+    vec3 halfVec = normalize(keyDir - rd);
+    float spec = pow(max(0.0, dot(n, halfVec)), surf.specPow)
+      * (0.16 + 0.28 * uHigh + 0.14 * uBeat)
+      * (1.0 - surf.roughness * 0.55);
+    float rim = pow(1.0 - max(0.0, dot(-rd, n)), 2.7);
+
+    // Diagonal golden sunbeam pouring through the 8-pointed star oculus
+    float span = 1.02 + 0.045 * bassBreath;
+    float zBaySun = mod(hitPos.z + 2.3, 4.6) - 2.3;
+    float dropT = max(1.56 * span - hitPos.y, 0.0);
+    vec2 beamOff = vec2(hitPos.x, zBaySun) + dropT * vec2(0.32, 0.28);
+    float beamStar = smoothstep(0.76 * span, 0.16 * span, mzOctagram(beamOff, 0.0));
+    float beamAngle = clamp(dot(n, normalize(vec3(-0.32, 0.88, -0.28))) * 0.65 + 0.35, 0.15, 1.0);
+    float sunGain = 0.52 + 0.44 * uBass * motion + 0.22 * uBeat;
+
+    vec3 lit = mix(espressoShadow * 0.65, surf.albedo, (wrapDiff * 0.78 + 0.16) * surf.ao);
+    lit += surf.albedo * bronzeCol * (beamStar * beamAngle * sunGain * (0.64 + 0.48 * floorMask));
+    // Cool twilight lapis & turquoise bounce inside ceramic niches
+    lit += mix(royalLapisSky, turqGlazeCol, 0.35) * (masks.y * (0.20 + 0.18 * uLowMid) * surf.ao);
+    // Warm antique bronze specular & rim sheen along muqarnas & arch ribs
+    lit += bronzeCol * (spec * (0.48 + 0.45 * masks.x) + rim * (0.16 + 0.24 * uHigh) * (0.35 + 0.65 * masks.x));
+    lit += surf.sssGlow * 0.55;
+
+    float fog = exp(-t * 0.132);
+    col = mix(espressoShadow, lit, fog);
+  }
+
+  // Subtle volumetric golden sunbeam veil inside the sanctuary foreground bay
+  float shaftSpan = 1.02 + 0.045 * bassBreath;
+  float shaftAccum = 0.0;
+  float shaftMaxT = hit ? min(t, 7.2) : 7.2;
+  for (int si = 0; si < 4; si++) {
+    float st = (float(si) + 0.4) * (shaftMaxT * 0.24);
+    vec3 sp = ro + rd * st;
+    float sBayZ = mod(sp.z + 2.3, 4.6) - 2.3;
+    float sDrop = max(1.56 * shaftSpan - sp.y, 0.0);
+    vec2 sOff = vec2(sp.x, sBayZ) + sDrop * vec2(0.32, 0.28);
+    float sCone = exp(-dot(sOff, sOff) / max(0.34 * shaftSpan, 0.1));
+    float heightMask = smoothstep(-1.55, -0.85, sp.y) * smoothstep(1.85 * shaftSpan, 1.45 * shaftSpan, sp.y);
+    shaftAccum += sCone * heightMask;
+  }
+  col += mix(vec3(0.95, 0.78, 0.42), uColorAccent, 0.4) * (shaftAccum * (0.026 + 0.024 * uBass * motion + 0.014 * uBeat));
+
+  col = col / (1.0 + col * 0.14);
+  col *= smoothstep(1.38, 0.34, length(uv));
+  fragColor = vec4(col, 1.0);
+}
+`;
+
 // Unified 5-Layer Stage Compositor driven by the Shared Motion Conductor:
 // Layer 1 (Field 0.2–0.3x) + Layer 2 (Fractals 1.0x) + Layer 3 (Ribbons 1.1–1.2x elastic/trailing)
 // + Layer 4 (Dust 1.35–1.6x brisk foreground with velocity stretch) + Layer 5 (Sweeping Lighting)
@@ -3120,12 +3410,19 @@ void evalLayer1Field(vec2 uv, float motion, out vec3 fieldHaze, out vec3 distant
     vec3 warmParchment = vec3(0.24, 0.21, 0.17);
     float horBand = exp(-pow((fieldUv.y + 0.04) * 3.4, 2.0));
     fieldBase = mix(fieldBase, mix(indigoInk, warmParchment, horBand * 0.34), 0.68);
+  } else if (uMotionMode == 9) {
+    // Deep Abbasid royal lapis twilight (#102142) overhead + espresso stone recesses (#140F0C)
+    vec3 lapisSky = vec3(0.063, 0.129, 0.259);
+    vec3 espressoRecess = vec3(0.078, 0.059, 0.047);
+    fieldBase = mix(fieldBase, mix(espressoRecess, lapisSky, smoothstep(-0.25, 0.55, fieldUv.y)), 0.66);
   }
   vec3 fieldWarm = mix(fieldBase, mix(uColorAccent, uColorHighlight, 0.35), fieldWarmth * smoothstep(1.15, 0.15, r));
   if (uMotionMode == 7) {
     fieldWarm = mix(fieldBase, vec3(0.24, 0.14, 0.06), (0.35 + 0.35 * fieldWarmth) * smoothstep(1.18, 0.18, r));
   } else if (uMotionMode == 8) {
     fieldWarm = mix(fieldBase, mix(vec3(0.788, 0.635, 0.153), vec3(0.306, 0.561, 0.651), 0.35), (0.18 + 0.26 * fieldWarmth) * smoothstep(1.18, 0.22, r));
+  } else if (uMotionMode == 9) {
+    fieldWarm = mix(fieldBase, mix(vec3(0.792, 0.627, 0.282), vec3(0.165, 0.494, 0.518), 0.36), (0.16 + 0.24 * fieldWarmth) * smoothstep(1.18, 0.20, r));
   }
   fieldHaze = fieldWarm * (depthHalo + roomVeil);
 
@@ -3154,7 +3451,7 @@ void evalLayer1Field(vec2 uv, float motion, out vec3 fieldHaze, out vec3 distant
       starFlow = fieldUv / rField;
     } else if (uMotionMode == 2) {
       starFlow = vec2(fieldUv.y, -fieldUv.x) / rField;
-    } else if (uMotionMode == 5 || uMotionMode == 6 || uMotionMode == 7 || uMotionMode == 8) {
+    } else if (uMotionMode == 5 || uMotionMode == 6 || uMotionMode == 7 || uMotionMode == 8 || uMotionMode == 9) {
       starFlow = normalize(vec2(0.14 * sin(uMotionPhase * 0.32), 1.0));
     } else {
       starFlow = normalize(vec2(-0.83, 0.55));
@@ -3179,8 +3476,8 @@ void evalLayer1Field(vec2 uv, float motion, out vec3 fieldHaze, out vec3 distant
         // Spiral: gentle celestial swirl
         vec2 sw = compRot(fieldUv, uMotionPhase * (0.04 + fl * 0.015) * motion);
         p = sw * (4.4 + fl * 2.2) + vec2(fl * 8.13, -fl * 6.41);
-      } else if (uMotionMode == 5 || uMotionMode == 6 || uMotionMode == 7 || uMotionMode == 8) {
-        // Canopy / Honmoon / Hearth / Vesperine: distant spores, arena dust, or twilight motes lifting slowly
+      } else if (uMotionMode == 5 || uMotionMode == 6 || uMotionMode == 7 || uMotionMode == 8 || uMotionMode == 9) {
+        // Canopy / Honmoon / Hearth / Vesperine / Mīzān: distant spores, dust, twilight motes, or oculus stars
         vec2 drift = vec2(sin(uMotionPhase * 0.15 + fl) * 0.08, -starTravel * (0.20 + fl * 0.06));
         p = fieldUv * (4.8 + fl * 2.1) + drift + vec2(fl * 11.7, fl * 4.9);
       } else {
@@ -3338,6 +3635,34 @@ vec3 evalLayer3Ribbons(vec2 uv, float motion) {
     return (indigoWisp * (core1 + veil1) + silverInk * (core2 + veil2)) * mask;
   }
 
+  if (uMotionMode == 9) {
+    // Mīzān: Fine interlacing gold-leaf geometric filaments tracing 8-point star harmonic arcs beneath the dome
+    vec2 starUv = ribUv - vec2(0.0, 0.12);
+    float rotA = uMotionPhase * 0.16 * motion;
+    vec2 pA = compRot(starUv, rotA);
+    vec2 pB = compRot(starUv, rotA + 0.78539816); // pi/4 rotated square -> interlocking Rub el Hizb octagram
+    float midBloom = (0.18 + 0.82 * clamp(uMid * 0.64 + uLowMid * 0.35 + uHighMid * 0.35, 0.0, 1.0)) * motion;
+    float rStar = 0.26 + 0.032 * uBass * motion + 0.022 * uMid * motion;
+    float harmonicWave = 0.012 * midBloom * sin(atan(starUv.y, starUv.x) * 8.0 - uMotionPhase * 1.1);
+
+    float sqA1 = max(abs(pA.x), abs(pA.y)) - (rStar + harmonicWave);
+    float sqB1 = max(abs(pB.x), abs(pB.y)) - (rStar + harmonicWave);
+    float sqA2 = max(abs(pA.x), abs(pA.y)) - (rStar * 1.38 - harmonicWave * 0.8);
+    float sqB2 = max(abs(pB.x), abs(pB.y)) - (rStar * 1.38 - harmonicWave * 0.8);
+
+    float dStarInner = abs(min(sqA1, sqB1));
+    float dStarOuter = abs(min(sqA2, sqB2));
+    float coreIn = smoothstep(0.0044, 0.0006, dStarInner) * (0.24 + 0.28 * uMid + 0.18 * uBeat);
+    float veilIn = exp(-dStarInner * 46.0) * (0.06 + 0.18 * uLowMid + 0.10 * uEnergy);
+    float coreOut = smoothstep(0.0038, 0.0005, dStarOuter) * (0.20 + 0.24 * uHighMid + 0.12 * uHigh);
+    float veilOut = exp(-dStarOuter * 52.0) * (0.05 + 0.16 * uMid);
+
+    vec3 goldLeaf = mix(vec3(0.792, 0.627, 0.282), uColorAccent, 0.45);
+    vec3 travertineSilk = mix(vec3(0.769, 0.694, 0.576), uColorHighlight, 0.40);
+    float starMask = smoothstep(0.10, 0.20, length(starUv)) * smoothstep(0.74, 0.44, length(starUv));
+    return (goldLeaf * (coreIn + veilIn) + travertineSilk * (coreOut + veilOut)) * starMask;
+  }
+
   float r = length(ribUv);
   float theta = atan(ribUv.y, ribUv.x);
   vec3 ribbons = vec3(0.0);
@@ -3401,6 +3726,9 @@ vec3 evalLayer4Dust(vec2 uv, float motion) {
   } else if (uMotionMode == 5 || uMotionMode == 6 || uMotionMode == 7 || uMotionMode == 8) {
     // Upward-rising mycelial spores, arena lightstick motes, hearth embers, or Vesperine embers & canopy stars
     flowDir = normalize(vec2(0.18 * sin(uMotionPhase * 0.36 + shiftedUv.x * 2.2) - uMotionCurve.x * 0.22, 1.0));
+  } else if (uMotionMode == 9) {
+    // Mīzān sunlit limestone dust & antique brass flecks floating diagonally through the star oculus sunbeam
+    flowDir = normalize(vec2(-0.34, -0.94));
   } else {
     flowDir = normalize(vec2(-0.86, 0.50) - uMotionCurve * 0.25);
   }
@@ -3427,10 +3755,10 @@ vec3 evalLayer4Dust(vec2 uv, float motion) {
       // Spiral: rotating multi-depth vortex dust
       vec2 sp = compRot(shiftedUv, uMotionPhase * (0.11 + fl * 0.03) * motion);
       p = sp * (4.4 + fl * 3.2) + vec2(fl * 3.17, fl * 5.29);
-    } else if (uMotionMode == 5 || uMotionMode == 6 || uMotionMode == 7 || uMotionMode == 8) {
-      // Canopy / Honmoon / Hearth / Vesperine: spores, lightsticks, hearth dust, or crimson embers & 6-point stars rising upward
-      float gridScale = (uMotionMode == 7 || uMotionMode == 8) ? (4.4 + fl * 2.8) : (4.8 + fl * 3.2);
-      float riseRate = uMotionMode == 8 ? 0.11 : (uMotionMode == 7 ? 0.14 : 0.22);
+    } else if (uMotionMode == 5 || uMotionMode == 6 || uMotionMode == 7 || uMotionMode == 8 || uMotionMode == 9) {
+      // Canopy / Honmoon / Hearth / Vesperine / Mīzān: floating spores, dust, embers, or sunbeam flecks
+      float gridScale = (uMotionMode == 7 || uMotionMode == 8 || uMotionMode == 9) ? (4.4 + fl * 2.8) : (4.8 + fl * 3.2);
+      float riseRate = (uMotionMode == 8 || uMotionMode == 9) ? 0.11 : (uMotionMode == 7 ? 0.14 : 0.22);
       vec2 drift = vec2(
         0.16 * sin(uMotionPhase * 0.34 + fl * 2.1) + fl * 1.73,
         -uMotionTravel * (riseRate * uParallax.z / depth) - fl * 2.41
@@ -3500,6 +3828,11 @@ vec3 evalLayer4Dust(vec2 uv, float motion) {
         // Quiet Hours crimson-amber rising embers (#A63A3A) & lumenfruit gold motes (#C9A227)
         vec3 emberCrimson = vec3(0.651, 0.227, 0.227);
         moteAccent = mix(vec3(0.788, 0.635, 0.153), emberCrimson, smoothstep(0.56, 0.95, fract(h2 * 13.7)));
+      } else if (uMotionMode == 9) {
+        // Mīzān sunlit limestone dust & antique brass flecks concentrated along the diagonal sunbeam
+        float beamProx = exp(-abs(dot(shiftedUv - vec2(0.05, 0.18), normalize(vec2(0.92, -0.38)))) * 2.8);
+        intensity *= (0.48 + 0.95 * beamProx);
+        moteAccent = mix(vec3(0.769, 0.694, 0.576), vec3(0.792, 0.627, 0.282), smoothstep(0.42, 0.92, fract(h2 * 13.7)));
       }
       vec3 tint = mix(uColorHighlight, moteAccent, fract(h2 * 13.7));
       dust += tint * intensity;
@@ -3616,6 +3949,14 @@ void main() {
       vec3 indigoFill = vec3(0.086, 0.157, 0.247);
       col += lumenWarmth * ((lanternHaloL + lanternHaloR) * (0.038 + 0.056 * uBass + 0.032 * uBeat) * uLightingWeight * exp(-heroLuma * 1.6));
       col += indigoFill * (0.035 * exp(-heroLuma * 2.4) * uLightingWeight);
+    } else if (uMotionMode == 9) {
+      // Mīzān dramatic diagonal golden oculus sunbeam pouring downward + cool royal lapis fill
+      float oculusAxis = dot(uv - vec2(0.04, 0.28) - uMotionCurve * 0.08, normalize(vec2(0.92, -0.38)));
+      float oculusRay = exp(-abs(oculusAxis) * 3.2) * smoothstep(0.68, -0.58, uv.y);
+      vec3 bronzeSun = mix(vec3(0.792, 0.627, 0.282), uColorHighlight, 0.35);
+      vec3 lapisCrevice = vec3(0.063, 0.129, 0.259);
+      col += bronzeSun * (oculusRay * (0.048 + 0.054 * uBass + 0.036 * uBeat) * uLightingWeight);
+      col += lapisCrevice * (0.028 * exp(-heroLuma * 2.2) * uLightingWeight);
     }
 
     // Curve-coupled optical vignette framing the chamber
@@ -3623,8 +3964,8 @@ void main() {
     col *= vignette;
   }
 
-  if (uMotionMode == 6 || uMotionMode == 7 || uMotionMode == 8) {
-    // Refined ACES Filmic highlight roll-off preserves crisp Honmoon arcs, barn-window warmth, and lumenfruit lantern bloom
+  if (uMotionMode == 6 || uMotionMode == 7 || uMotionMode == 8 || uMotionMode == 9) {
+    // Refined ACES Filmic highlight roll-off preserves crisp Honmoon arcs, barn-window warmth, lumenfruit bloom, and Abbasid sunbeam
     vec3 acesX = max(col * 1.12, 0.0);
     col = (acesX * (2.51 * acesX + 0.03)) / (acesX * (2.43 * acesX + 0.59) + 0.14);
     col = clamp(col, 0.0, 1.0);
@@ -3712,6 +4053,9 @@ export function getResonanceFragmentSource(
     case 'quiet-hours':
       body = QUIET_HOURS_FRAGMENT_SOURCE;
       break;
+    case 'mizan':
+      body = MIZAN_FRAGMENT_SOURCE;
+      break;
   }
 
   const use3dPatina =
@@ -3725,7 +4069,8 @@ export function getResonanceFragmentSource(
     shaderId === 'schwarz-p-tunnel' ||
     shaderId === 'kaleido-torus' ||
     shaderId === 'mycelial-canopy' ||
-    shaderId === 'quiet-hours';
+    shaderId === 'quiet-hours' ||
+    shaderId === 'mizan';
   const patinaHeader = use3dPatina ? `${RESONANCE_SURFACE_PATINA_GLSL}\n` : '';
 
   return `#version 300 es\n${qualityDefines}${COMMON_UNIFORMS_HEADER}\n${patinaHeader}${body}`;

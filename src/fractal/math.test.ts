@@ -280,3 +280,29 @@ test('Vesperine infinite dive glides through portal corridor and wraps seamlessl
     );
   }
 });
+
+test('Mīzān infinite dive glides beneath Abbasid vaults and wraps cleanly across 4.6-unit bay cycles', () => {
+  const realm = getRealmById('mizan');
+  const duration = getDiveDurationSeconds('mizan') / realm.defaults.speed;
+  const start = computeInfiniteDiveState('mizan', 0, realm.defaults, 1.0);
+  const mid = computeInfiniteDiveState('mizan', duration * 0.5, realm.defaults, 1.0);
+  const end = computeInfiniteDiveState('mizan', duration, realm.defaults, 1.0);
+
+  assert.equal(start.active, true);
+  assert.ok(Math.abs(start.pose.pos.x - end.pose.pos.x) < 1e-4);
+  assert.ok(Math.abs(start.pose.pos.y - end.pose.pos.y) < 1e-4);
+  assert.ok(Math.abs(start.pose.yaw - end.pose.yaw) < 1e-4);
+  assert.ok(mid.phase > 0.4 && mid.phase < 0.6);
+
+  // Sample across full 4.6-unit periodic bay translation including arch portal crossings
+  for (const zOff of [0, 1.15, 2.3, 3.45, 4.6]) {
+    for (const pose of [start.pose, mid.pose, end.pose]) {
+      const shiftedPos = {x: pose.pos.x, y: pose.pos.y, z: pose.pos.z - zOff};
+      const clearance = estimateFractalDistance(shiftedPos, 'mizan', realm.defaults);
+      assert.ok(
+        Number.isFinite(clearance) && clearance > 0.35,
+        `Expected unobstructed Abbasid bay clearance at z=${shiftedPos.z.toFixed(2)}, got ${clearance}`,
+      );
+    }
+  }
+});

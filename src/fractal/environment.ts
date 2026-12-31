@@ -12,7 +12,8 @@ export type PalettePresetId =
   | 'emerald-cavern'
   | 'celestial-pearl'
   | 'solar-flare'
-  | 'vesperine-twilight';
+  | 'vesperine-twilight'
+  | 'abbasid-lapis-bronze';
 
 export type AtmospherePresetId =
   | 'studio-gallery'
@@ -110,6 +111,7 @@ const REALM_NATIVE_MATERIAL_INDEX: Record<RealmId, number> = {
   mycelial: 4,
   'prism-sanctuary': 5,
   vesperine: 6,
+  mizan: 7,
 };
 
 const REALM_NATIVE_MATERIAL_LABEL: Record<RealmId, string> = {
@@ -120,6 +122,7 @@ const REALM_NATIVE_MATERIAL_LABEL: Record<RealmId, string> = {
   mycelial: 'Mycelial Ivory',
   'prism-sanctuary': 'Prism Nacre',
   vesperine: 'Vesperine Bark & Gold',
+  mizan: 'Abbasid Stone & Lapis',
 };
 
 const MATERIAL_SHADER_INDEX: Record<Exclude<SurfaceMaterialId, 'native'>, number> = {
@@ -240,6 +243,14 @@ export const COLOR_PALETTES: readonly ColorPalettePreset[] = [
     colorHighlight: '#c9a227',
     colorSky: '#16283f',
   },
+  {
+    id: 'abbasid-lapis-bronze',
+    name: 'Abbasid Lapis & Bronze',
+    colorShadow: '#16110e',
+    colorMid: '#c4b193',
+    colorHighlight: '#caa048',
+    colorSky: '#102142',
+  },
 ];
 
 export const ATMOSPHERE_PRESETS: readonly AtmospherePreset[] = [
@@ -308,6 +319,7 @@ const REALM_DEFAULT_PALETTE: Record<RealmId, PalettePresetId> = {
   mycelial: 'mycelial-amber',
   'prism-sanctuary': 'smoked-prism',
   vesperine: 'vesperine-twilight',
+  mizan: 'abbasid-lapis-bronze',
 };
 
 const REALM_DEFAULT_TEXTURE: Record<RealmId, number> = {
@@ -318,6 +330,7 @@ const REALM_DEFAULT_TEXTURE: Record<RealmId, number> = {
   mycelial: 0.78,
   'prism-sanctuary': 0.80,
   vesperine: 0.82,
+  mizan: 0.84,
 };
 
 function clampNum(val: number, min: number, max: number): number {
@@ -471,6 +484,7 @@ const PALETTE_ACCENT_MAP: Record<PalettePresetId, string> = {
   'celestial-pearl': '#dce5f2',
   'solar-flare': '#f5b642',
   'vesperine-twilight': '#c9a227',
+  'abbasid-lapis-bronze': '#caa048',
 };
 
 /**

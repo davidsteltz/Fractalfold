@@ -5,7 +5,8 @@ export type RealmId =
   | 'kleinian'
   | 'mycelial'
   | 'prism-sanctuary'
-  | 'vesperine';
+  | 'vesperine'
+  | 'mizan';
 
 export interface Vec3 {
   x: number;
@@ -22,7 +23,7 @@ export interface FractalParams {
 
 export interface FractalRealm {
   id: RealmId;
-  plate: 'I' | 'II' | 'III' | 'IV' | 'V' | 'VI' | 'VII';
+  plate: 'I' | 'II' | 'III' | 'IV' | 'V' | 'VI' | 'VII' | 'VIII';
   shaderIndex: number;
   name: string;
   subtitle: string;
@@ -247,6 +248,35 @@ export const FRACTAL_REALMS: readonly FractalRealm[] = [
       scale: 'Portal Span',
       scaleMin: 0.78,
       scaleMax: 1.32,
+    },
+  },
+  {
+    id: 'mizan',
+    plate: 'VIII',
+    shaderIndex: 7,
+    name: 'Mīzān',
+    subtitle: 'Vaulted Abbasid muqarnas dome, 8-pointed star oculus, and recessed girih arches in lapis & bronze',
+    formula: 'muqarnas(dome) + girih(KIFS) + 8-star oculus',
+    accentHex: '#caa048',
+    spawnPos: {x: 0.0, y: -0.46, z: 2.35},
+    spawnYaw: 0.0,
+    spawnPitch: 0.28,
+    orbitRadius: 0.72,
+    orbitHeight: -0.34,
+    orbitTarget: {x: 0.0, y: 0.55, z: 0.0},
+    defaults: {
+      power: 3.0,
+      scale: 1.0,
+      fog: 0.22,
+      speed: 0.88,
+    },
+    paramLabels: {
+      power: 'Girih & Muqarnas',
+      powerMin: 2.2,
+      powerMax: 3.8,
+      scale: 'Sanctuary Span',
+      scaleMin: 0.82,
+      scaleMax: 1.28,
     },
   },
 ];

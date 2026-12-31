@@ -312,6 +312,24 @@ describe('shader optimizations & algebraic math', () => {
     assert.match(depth, /#define REALM_ID 6/);
     assert.match(depth, /vesperineEval\(/);
   });
+
+  it('specializes Apeiron Plate VIII (Mīzān) with REALM_ID 7, MATERIAL_ID 7, muqarnas vaults, 8-star oculus, girih latticework, and depth prepass cleanly', () => {
+    const frag = createFragmentShaderSource(7, 7, {
+      isSoftwareGl: false,
+      useHdrFallback: false,
+    });
+    assert.match(frag, /#define REALM_ID 7/);
+    assert.match(frag, /#define MATERIAL_ID 7/);
+    assert.match(frag, /mizanEval\(/);
+    assert.match(frag, /mizanOctagram\(/);
+    assert.match(frag, /mizanGirihPattern\(/);
+    assert.match(frag, /oculusSunTint/);
+    assert.match(frag, /gMizanMasks/);
+
+    const depth = createDepthPrepassShaderSource(7);
+    assert.match(depth, /#define REALM_ID 7/);
+    assert.match(depth, /mizanEval\(/);
+  });
 });
 
 

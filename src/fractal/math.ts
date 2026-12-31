@@ -446,6 +446,50 @@ export function estimateFractalDistance(
 
       return smin(Math.min(dArch, dOrbs), smin(dFloor, dHyd, 0.08), 0.09);
     }
+    case 'mizan': {
+      const smin = (a: number, b: number, k: number) => {
+        const h = clamp(0.5 + (0.5 * (b - a)) / Math.max(k, 1e-4), 0, 1);
+        return b + (a - b) * h - k * h * (1 - h);
+      };
+      const span = clamp(params.scale, 0.82, 1.28);
+      const ax = Math.abs(p.x);
+      const zBay = (((p.z + 2.3) % 4.6) + 4.6) % 4.6 - 2.3;
+      const az = Math.abs(zBay);
+      const rHoriz = Math.hypot(p.x, zBay);
+
+      // Calm inlaid courtyard stone floor at y = -1.52
+      const dFloor = (p.y + 1.52) * 0.90;
+
+      // Soaring pointed Abbasid dome shell above y = 0.18*span, open at 8-pointed star oculus & arch bays
+      const cOff = 0.36 * span;
+      const rArc = 2.46 * span;
+      const distArc = Math.hypot(rHoriz + cOff, p.y - 0.18 * span);
+      const dDomeRaw = Math.max((rArc - 0.14 * span) - distArc, distArc - (rArc + 0.16 * span));
+      const dDome = Math.max(dDomeRaw, 0.18 * span - p.y);
+
+      // Carve 8-pointed star oculus cylinder from apex
+      const sqA = Math.max(ax, az);
+      const sqB = Math.max(Math.abs(p.x + zBay), Math.abs(p.x - zBay)) * 0.70710678;
+      const dOculusCut = Math.min(sqA, sqB) - 0.56 * span;
+      let dDomeVault = Math.max(dDome, -Math.max(dOculusCut, 1.55 * span - p.y));
+
+      // N/S horseshoe-lancet archway screen at zBay = +-2.30 & E/W colonnade walls at |x| = 2.12*span
+      const archPinch = p.y < -0.25 * span ? 0.92 : 1.0;
+      const archH = Math.max(0, p.y + 0.25 * span) * 0.78;
+      const dNsArchOpening = Math.hypot(ax / archPinch, archH) - 1.16 * span;
+      const dZScreen = Math.max(Math.max(Math.abs(az - 2.3) - 0.34, p.y - 0.58 * span), -dNsArchOpening);
+
+      const dEwArchOpening = Math.hypot(az / archPinch, archH) - 1.08 * span;
+      const dXWall = Math.max(Math.max(Math.abs(ax - 2.12 * span) - 0.24, p.y - 0.58 * span), -dEwArchOpening);
+
+      // Carve N/S and E/W arch openings cleanly through the lower dome drum
+      dDomeVault = Math.max(dDomeVault, -Math.max(dNsArchOpening, 1.72 * span - az));
+      dDomeVault = Math.max(dDomeVault, -Math.max(dEwArchOpening, 1.72 * span - ax));
+
+      const dWalls = Math.min(dZScreen, dXWall);
+      const dSanctuary = smin(dDomeVault, dWalls, 0.08);
+      return Math.min(dFloor, dSanctuary);
+    }
   }
 }
 

@@ -2,7 +2,7 @@ export type AudioInputMode = 'silent' | 'mic' | 'file' | 'tab';
 
 export type QualityTier = 'auto' | 'crisp' | 'light';
 
-export type MotionMode = 'tunnel' | 'dive' | 'spiral' | 'orbit' | 'plate' | 'canopy' | 'honmoon' | 'hearth' | 'vesperine';
+export type MotionMode = 'tunnel' | 'dive' | 'spiral' | 'orbit' | 'plate' | 'canopy' | 'honmoon' | 'hearth' | 'vesperine' | 'mizan';
 
 export interface LayerWeights {
   field: number;
@@ -55,7 +55,8 @@ export type ResonanceShaderId =
   | 'mycelial-canopy'
   | 'honmoon-arena'
   | 'luthiers-grain'
-  | 'quiet-hours';
+  | 'quiet-hours'
+  | 'mizan';
 
 export type ResonancePaletteId =
   | 'patina-alabaster'
@@ -66,6 +67,7 @@ export type ResonancePaletteId =
   | 'golden-honmoon'
   | 'hearth-spruce'
   | 'vesperine-twilight'
+  | 'abbasid-lapis-bronze'
   | 'antique-gold'
   | 'brushed-silver'
   | 'turquoise-slate'
@@ -323,6 +325,18 @@ export const RESONANCE_SHADERS: readonly ShaderDescriptor[] = [
     formula: 'Intertwined bark portal arches + 3-step KIFS canopy + lumenfruit lantern SDF',
     description: 'Nocturnal botanical sanctuary of intertwined charcoal-bark portal arches, glowing golden lumenfruit orbs, matte turquoise hydrangea hollows, and six-pointed canopy stars.',
     reactiveDescription: 'Bass breathes golden lumenfruit warmth; Mids curl indigo-and-silver ink wisps through branches; Treble sparks crisp six-pointed star motes & rising crimson embers.',
+  },
+  {
+    id: 'mizan',
+    index: 18,
+    keyNumber: 'Z',
+    keyCode: 'KeyZ',
+    name: 'Mīzān (Abbasid Dome)',
+    shortName: 'Mīzān',
+    category: '3D Raymarched SDF',
+    formula: 'Tiered muqarnas vaults + 8-point star oculus + 3-step KIFS girih lattice',
+    description: 'Strictly aniconic Vaulted Abbasid Dome carved in travertine, royal lapis, glazed turquoise, and antique bronze beneath an eight-pointed star oculus sunbeam.',
+    reactiveDescription: 'Bass breathes muqarnas acoustics & golden sunbeam warmth; Mids trace interlacing 8-point star gold-leaf arcs; Treble lifts sunlit limestone dust & bronze rim sheen.',
   },
 ];
 

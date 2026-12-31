@@ -48,6 +48,8 @@ export function getDiveDurationSeconds(realmId: RealmId): number {
       return 11.5;
     case 'vesperine':
       return 13.0;
+    case 'mizan':
+      return 13.5;
   }
 }
 
@@ -116,6 +118,9 @@ export function modulateContemplativeDivePhase(rawPhase: number, realmId: RealmI
   } else if (realmId === 'vesperine') {
     a1 = -0.11;
     a2 = 0.03;
+  } else if (realmId === 'mizan') {
+    a1 = -0.12;
+    a2 = 0.035;
   }
   const warped =
     p + (a1 / twoPi) * Math.sin(twoPi * p) + (a2 / (4 * Math.PI)) * Math.sin(4 * Math.PI * p);
@@ -373,6 +378,33 @@ export function computeInfiniteDiveState(
       const yaw = (0.062 * Math.sin(theta) + 0.018 * Math.sin(2 * theta)) * rmScale;
       const pitch = 0.075 + (0.028 * (Math.cos(theta) - 1.0) * 0.5) * rmScale;
       const roll = (0.032 * Math.sin(theta) - 0.010 * Math.sin(2 * theta)) * rmScale;
+      return {
+        active: clampedMix > 0.001,
+        mix: clampedMix,
+        phase,
+        zoomScale: 1,
+        genOctaves: 7,
+        crossfade: 0,
+        nextPhase: phase - 1,
+        nextZoomScale: 1,
+        nextOctaves: 7,
+        anchor: {x: 0, y: 0, z: 0},
+        pose: {pos, yaw, pitch, roll},
+      };
+    }
+
+    case 'mizan': {
+      // Reverent upward-gazing glide passing smoothly beneath repeating Abbasid domes (exact 4.6-unit period)
+      const swayX = (0.10 * Math.sin(theta) + 0.024 * Math.sin(2 * theta)) * rmScale;
+      const swayY = (0.06 * (Math.cos(theta) - 1.0) * 0.5 + 0.018 * Math.sin(2 * theta)) * rmScale;
+      const pos: Vec3 = {
+        x: swayX,
+        y: -0.44 + swayY,
+        z: 2.35,
+      };
+      const yaw = (0.055 * Math.sin(theta) + 0.016 * Math.sin(2 * theta)) * rmScale;
+      const pitch = 0.27 + (0.032 * (Math.cos(theta) - 1.0) * 0.5) * rmScale;
+      const roll = (0.024 * Math.sin(theta) - 0.008 * Math.sin(2 * theta)) * rmScale;
       return {
         active: clampedMix > 0.001,
         mix: clampedMix,

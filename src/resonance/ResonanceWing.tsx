@@ -58,6 +58,7 @@ function formatAudioTime(seconds?: number): string {
 
 const FEATURED_WHISPER_IDS: readonly ResonanceShaderId[] = [
   'mandelbrot-dive',
+  'mizan',
   'quiet-hours',
   'luthiers-grain',
   'honmoon-arena',
@@ -80,6 +81,7 @@ const ORRERY_CHAMBER_IDS = new Set<ResonanceShaderId>([
   'honmoon-arena',
   'luthiers-grain',
   'quiet-hours',
+  'mizan',
 ]);
 
 const PRESET_CURATED_PALETTES: Partial<Record<ResonanceShaderId, ResonancePaletteId>> = {
@@ -87,9 +89,11 @@ const PRESET_CURATED_PALETTES: Partial<Record<ResonanceShaderId, ResonancePalett
   'honmoon-arena': 'golden-honmoon',
   'luthiers-grain': 'hearth-spruce',
   'quiet-hours': 'vesperine-twilight',
+  'mizan': 'abbasid-lapis-bronze',
 };
 
 function getPresetBadge(id: ResonanceShaderId): string {
+  if (id === 'mizan') return '3D Dome';
   if (id === 'quiet-hours') return '3D Grove';
   if (id === 'luthiers-grain') return '2D Wood';
   if (id === 'honmoon-arena') return '2D Seal';
@@ -549,7 +553,7 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
     onNavigateToFlight();
   }, [onNavigateToFlight]);
 
-  // Global keyboard shortcuts (1-9, 0, -, =, K, D, C, A, L geometries; [ ] step; P palette; S starfield; G gallery; H controls; F fullscreen; Esc; M; Space)
+  // Global keyboard shortcuts (1-9, 0, -, =, K, D, C, A, L, Q, Z geometries; [ ] step; P palette; S starfield; G gallery; H controls; F fullscreen; Esc; M; Space)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target;
@@ -1244,7 +1248,7 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
                       Orrery, Tunnels &amp; Infinite Dive
                     </span>
                     <span className="text-[10.5px] font-mono-tabular text-[#7a869c]">
-                      Keys 7–=, Q, L, A, C, K, D
+                      Keys 7–=, Z, Q, L, A, C, K, D
                     </span>
                   </div>
 

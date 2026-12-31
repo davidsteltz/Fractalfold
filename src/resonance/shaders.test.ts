@@ -26,12 +26,13 @@ const SHADER_IDS: ResonanceShaderId[] = [
   'honmoon-arena',
   'luthiers-grain',
   'quiet-hours',
+  'mizan',
 ];
 
 const QUALITY_TIERS: QualityTier[] = ['auto', 'crisp', 'light'];
 
-test('all 18 shaders produce valid WebGL2 source code with 4-band and Motion Conductor uniforms', () => {
-  assert.equal(RESONANCE_SHADERS.length, 18);
+test('all 19 shaders produce valid WebGL2 source code with 4-band and Motion Conductor uniforms', () => {
+  assert.equal(RESONANCE_SHADERS.length, 19);
   for (const id of SHADER_IDS) {
     for (const tier of QUALITY_TIERS) {
       const src = getResonanceFragmentSource(id, tier);
@@ -166,6 +167,7 @@ test('injects world-space micro-bump, unbiased curvature patina, and mineral tra
     'kaleido-torus',
     'mycelial-canopy',
     'quiet-hours',
+    'mizan',
   ];
   const non3d: ResonanceShaderId[] = [
     'chladni',
@@ -308,4 +310,26 @@ test('Quiet Hours builds intertwined bark portal arches, golden lumenfruit lante
   assert.match(comp, /vec3 indigoWisp =/);
   assert.match(comp, /vec3 lumenWarmth =/);
   assert.match(comp, /float hollowStar =/);
+});
+
+test('Mīzān builds tiered muqarnas dome, 8-star oculus, 3-step KIFS girih arches, and uMotionMode == 9 sunbeam & octagram layers', () => {
+  const mzCrisp = getQualityDefines('crisp', 'mizan');
+  const mzLight = getQualityDefines('light', 'mizan');
+  assert.match(mzCrisp, /MAX_STEPS 80/);
+  assert.match(mzLight, /MAX_STEPS 38/);
+
+  const mz = getResonanceFragmentSource('mizan', 'auto');
+  assert.match(mz, /float mizanSDF\(/);
+  assert.match(mz, /float mzOctagram\(/);
+  assert.match(mz, /void mzGirih\(/);
+  assert.match(mz, /vec3 travertineCol =/);
+  assert.match(mz, /vec3 lapisGlazeCol =/);
+  assert.match(mz, /vec3 turqGlazeCol =/);
+  assert.match(mz, /vec3 bronzeCol =/);
+
+  const comp = getComposite5LayerFragmentSource('auto');
+  assert.match(comp, /uMotionMode == 9/);
+  assert.match(comp, /vec3 goldLeaf =/);
+  assert.match(comp, /float oculusRay =/);
+  assert.match(comp, /uMotionMode == 6 \|\| uMotionMode == 7 \|\| uMotionMode == 8 \|\| uMotionMode == 9/);
 });

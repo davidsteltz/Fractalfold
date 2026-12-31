@@ -345,3 +345,21 @@ test('Quiet Hours binds to vesperine motion mode 8 with extra-gentle nocturnal 5
   assert.ok(state.travel > 0.10, 'vesperine travel should advance gently');
 });
 
+test('Mīzān binds to mizan motion mode 9 with Abbasid dome 5-layer parallax and gentle sanctuary glide', () => {
+  const profile = getVisualizerMotionProfile('mizan');
+  assert.equal(profile.mode, 'mizan');
+  assert.equal(getMotionModeId('mizan'), 9);
+  assert.ok(profile.baseSpeed <= 0.34, `expected reverent sanctuary drift, got ${profile.baseSpeed}`);
+  assert.equal(profile.parallax.field, 0.25);
+  assert.equal(profile.parallax.ribbons, 1.15);
+  assert.equal(profile.parallax.dust, 1.45);
+
+  const state = createMotionState('mizan');
+  for (let i = 0; i < 30; i++) {
+    stepMotionConductor(state, 1 / 60, ENERGETIC_BANDS, 'mizan', DEFAULT_LAYER_VISIBILITY, false);
+  }
+  assert.equal(state.mode, 'mizan');
+  assert.equal(state.modeId, 9);
+  assert.ok(state.travel > 0.10, 'mizan travel should advance reverently');
+});
+

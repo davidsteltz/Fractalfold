@@ -76,12 +76,19 @@ function getSculptPresetsForRealm(realmId: RealmId): readonly SculptPreset[] {
         {id: 'grand-span', name: 'Grand Span', power: 3.15, scale: 1.22},
       ];
     case 'vesperine':
-    default:
       return [
         {id: 'hushed-arch', name: 'Hushed Arch', power: 2.45, scale: 1.08},
         {id: 'quiet-hours', name: 'Quiet Hours', power: 3.0, scale: 1.0},
         {id: 'braided-bough', name: 'Braided Bough', power: 3.55, scale: 0.96},
         {id: 'grand-sanctum', name: 'Grand Sanctum', power: 3.15, scale: 1.22},
+      ];
+    case 'mizan':
+    default:
+      return [
+        {id: 'muqarnas-quiet', name: 'Pure Dome', power: 2.4, scale: 1.06},
+        {id: 'abbasid-balance', name: 'Mīzān', power: 3.0, scale: 1.0},
+        {id: 'girih-lace', name: 'Girih Lace', power: 3.6, scale: 0.98},
+        {id: 'grand-iwans', name: 'Grand Sanctuary', power: 3.15, scale: 1.18},
       ];
   }
 }
@@ -1250,7 +1257,7 @@ export function ControlDock({
                   {/* Subtle Keyboard & Gamepad Reference Strip */}
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-1.5 border-t border-white/8 pt-3 text-[11px] font-mono-tabular text-[#8e9ab0]">
                     <div className="truncate">
-                      <span style={{color: accentHex}}>1–7 / V</span> Plate &amp; Vista
+                      <span style={{color: accentHex}}>1–8 / V</span> Plate &amp; Vista
                     </div>
                     <div className="truncate">
                       <span style={{color: accentHex}}>O / G</span> Motion &amp; Gallery
