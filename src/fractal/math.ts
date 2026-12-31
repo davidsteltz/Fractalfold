@@ -563,10 +563,10 @@ export function computeLandingDollyCamera(
   const azimuth =
     0.26 + (0.11 * Math.sin(t * 0.036) + 0.045 * Math.sin(t * 0.019 + 0.9)) * rmScale;
   const dollyBreath =
-    1.16 + (0.045 * Math.sin(t * 0.044 + 0.4) - 0.02 * Math.cos(t * 0.027)) * rmScale;
+    1.32 + (0.045 * Math.sin(t * 0.044 + 0.4) - 0.02 * Math.cos(t * 0.027)) * rmScale;
   const currentRadius = radius * dollyBreath;
   const currentHeight =
-    height * 0.92 + (0.11 * Math.sin(t * 0.038 + 1.1) + 0.05 * Math.cos(t * 0.061)) * rmScale;
+    height * 0.82 + (0.10 * Math.sin(t * 0.038 + 1.1) + 0.045 * Math.cos(t * 0.061)) * rmScale;
 
   const pos: Vec3 = {
     x: target.x + Math.sin(azimuth) * currentRadius,
@@ -581,13 +581,13 @@ export function computeLandingDollyCamera(
 
   // Frame hero mass slightly right of center on wide desktop viewports (yaw < 0 shifts subject +X)
   const desktopBias = clamp((viewportAspect - 1.18) / 0.45, 0, 1);
-  const framingYawOffset = -0.185 * desktopBias;
+  const framingYawOffset = -0.19 * desktopBias;
   const yaw = Math.atan2(dx, -dz) + framingYawOffset;
-  const pitch = Math.atan2(dy, Math.max(horiz, 1e-5)) + 0.022;
+  const pitch = Math.atan2(dy, Math.max(horiz, 1e-5)) + 0.008;
   const roll = (0.01 * Math.sin(t * 0.032) - 0.005 * Math.cos(t * 0.051)) * rmScale;
 
   const trueDist = Math.hypot(dx, dy, dz);
-  const focalDist = Math.max(0.55, trueDist - 0.84);
+  const focalDist = Math.max(0.65, trueDist - 0.62);
 
   return {pos, yaw, pitch, roll, focalDist};
 }

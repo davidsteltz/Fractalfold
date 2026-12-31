@@ -231,12 +231,13 @@ describe('shader optimizations & algebraic math', () => {
     const presentSrc = createPresentShaderSource(false);
     assert.match(presentSrc, /uniform\s+float\s+uLandingDof;/);
     assert.match(presentSrc, /vec3\s+champagneTarget\s*=/);
-    assert.match(presentSrc, /smoothstep\(1\.38,\s*3\.25,\s*lum\)/);
+    assert.match(presentSrc, /smoothstep\(1\.65,\s*3\.85,\s*lum\)/);
     assert.match(presentSrc, /float\s+cornerWeight\s*=/);
     assert.match(presentSrc, /ign\(px\)\s*-\s*ign\(px\s*\+\s*vec2\(17\.0,\s*31\.0\)\)/);
+    assert.match(presentSrc, /clamp\(centerCoc \* uLandingDof \* 0\.55, 0\.0, 0\.20\)/);
   });
 
-  it('adds world-space value-noise micro-bump, distance fade, curvature patina, and mineral translucency across Plate I materials', () => {
+  it('adds world-space value-noise micro-bump, distance fade, curvature patina, and matte chiaroscuro calibration across Plate I materials', () => {
     for (const matId of [0, 1, 2, 3]) {
       const src = createFragmentShaderSource(0, matId, {
         isSoftwareGl: false,
@@ -248,7 +249,18 @@ describe('shader optimizations & algebraic math', () => {
       assert.match(src, /float basePatinaAmt = clamp/);
       assert.match(src, /vec3 burnishTint = mix/);
       assert.match(src, /mat\.sssStrength =/);
+      assert.match(src, /max\(0\.00034 \* surfScale \* detailScale/);
+      assert.match(src, /max\(0\.00052 \* surfScale \* mix\(1\.0, 0\.72, uStillRefine\)/);
     }
+
+    const plate1Coral = createFragmentShaderSource(0, 0, {
+      isSoftwareGl: false,
+      useHdrFallback: false,
+      pow8FastOnly: true,
+    });
+    assert.match(plate1Coral, /const float texScale = 22\.0;/);
+    assert.match(plate1Coral, /const float bumpAmp = 0\.108;/);
+    assert.match(plate1Coral, /mat\.sssStrength = 0\.07 \*/);
   });
 });
 

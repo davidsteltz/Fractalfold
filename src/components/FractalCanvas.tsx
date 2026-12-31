@@ -516,7 +516,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
     const effectiveFovRef = useRef<number>(
       mode === 'title' && !initialPose ? LANDING_TELEPHOTO_FOV : (fov ?? 1.25),
     );
-    const landingDofWeightRef = useRef<number>(mode === 'title' && !initialPose ? 0.60 : 0.0);
+    const landingDofWeightRef = useRef<number>(mode === 'title' && !initialPose ? 0.14 : 0.0);
     const landingFocusDistRef = useRef<number>(initialLanding?.focalDist ?? 2.35);
     const lastRealmRef = useRef<RealmId>(realmId);
     const keysRef = useRef<Set<string>>(new Set());
@@ -1040,8 +1040,8 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
           return Math.min(window.devicePixelRatio || 1, bootFastGpu ? 1.25 : 1.0);
         };
 
-        // Start at 0.80 internal render sub-rect inside pre-allocated FBOs for fast, crisp motion frames
-        let scaleState = createDynamicScaleState(isSoftwareGl ? 1.0 : 0.8);
+        // Start at full 1.0 internal render resolution so Plate I landing hero renders tack-sharp
+        let scaleState = createDynamicScaleState(isSoftwareGl || propsRef.current.mode === 'title' ? 1.0 : 0.85);
         let activeRenderW = 320;
         let activeRenderH = 180;
 
@@ -1881,9 +1881,9 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
           : isEmbedded
             ? 50
             : passTier === 2
-              ? 52
+              ? 56
               : passTier === 1
-                ? 68
+                ? (activeMode === 'title' ? 82 : 68)
                 : 96;
         gl.uniform1i(compiled.locMaxSteps, baseSteps + (qBoost ? qBoost.stepBoost : 0));
         if (compiled.locBootLight) {
@@ -2193,7 +2193,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
                 4.5,
                 realDt,
               );
-              landingDofWeightRef.current = damp(landingDofWeightRef.current, 0.60, 4.5, realDt);
+              landingDofWeightRef.current = damp(landingDofWeightRef.current, 0.14, 4.5, realDt);
               landingFocusDistRef.current = dolly.focalDist;
             }
           } else if (curMode === 'playing') {
@@ -2507,19 +2507,26 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
             syncFullCanvasSize(true);
           }
 
-          // Zero-allocation internal render scale: crisp ~0.75-0.88x during motion, 1.0x when still
+          // Zero-allocation internal render scale: crisp 1.0x on landing hero & still frames, ~0.85-0.88x during rapid flight
           // Loop recording uses the capped offscreen capture canvas so live dynamic scaling keeps 60fps steady
           if (!isSoftwareGl && curMode !== 'paused') {
             const dyn = stepDynamicScale(
               scaleState,
               frameMs,
-              isCameraMoving,
+              curMode === 'title' ? false : isCameraMoving,
               realDt,
               now,
               {
                 ...DEFAULT_SCALE_CONFIG,
-                minScale: 0.68,
-                maxScale: isCameraMoving ? (isEmbedded ? 0.85 : 0.88) : 1.0,
+                minScale: curMode === 'title' ? 0.85 : 0.68,
+                maxScale:
+                  curMode === 'title'
+                    ? 1.0
+                    : isCameraMoving
+                      ? isEmbedded
+                        ? 0.85
+                        : 0.88
+                      : 1.0,
                 targetFrameMs: 14.5,
                 resizeCooldownMs: 420,
               },

@@ -751,8 +751,8 @@ vec3 microNormalGrain(vec3 p, vec3 n, float t, float pixelCone) {
   float fineFade = (1.0 - smoothstep(0.55, 2.35, t)) * (1.0 - smoothstep(0.0010, 0.0048, rayFootprint));
 
   #if MATERIAL_ID == 0
-  const float texScale = 16.0;
-  const float bumpAmp = 0.068;
+  const float texScale = 22.0;
+  const float bumpAmp = 0.108;
   #elif MATERIAL_ID == 1
   const float texScale = 11.5;
   const float bumpAmp = 0.078;
@@ -799,8 +799,8 @@ float calcAO(vec3 p, vec3 n, float curvature, float dither) {
     sca *= 0.62;
   }
   float creviceFold = smoothstep(-0.04, -0.58, curvature);
-  float rawAo = clamp(1.0 - 2.95 * occ, 0.04, 1.0);
-  rawAo *= mix(1.0, 0.64, creviceFold * 0.75);
+  float rawAo = clamp(1.0 - 3.15 * occ, 0.02, 1.0);
+  rawAo *= mix(1.0, 0.48, creviceFold * 0.82);
   return mix(1.0, rawAo, clamp(uAoStrength, 0.0, 1.0));
 }
 
@@ -832,7 +832,7 @@ float calcSoftShadow(vec3 ro, vec3 rd, float dither) {
     t += clamp(h, 0.024, 0.28);
     if (res < 0.03 || t > maxShadowT) break;
   }
-  return clamp(res, 0.08, 1.0);
+  return clamp(res, 0.03, 1.0);
   #endif
 }
 
@@ -843,34 +843,34 @@ vec3 getSkyColor(vec3 rd, vec3 sunDir, PaletteLinear pal, bool withClouds) {
   float down = clamp(-rd.y, 0.0, 1.0);
   float horizonBand = exp(-abs(rd.y) * 5.2);
 
-  vec3 baseAtmos = pal.sky * 1.92 + vec3(0.011, 0.012, 0.017);
-  vec3 zenith = baseAtmos * vec3(0.30, 0.40, 0.64) + vec3(0.004, 0.007, 0.015);
-  vec3 nadir = baseAtmos * 0.42 + pal.shadow * 0.22;
-  vec3 sunTint = mix(vec3(1.0, 0.74, 0.44), pal.highlight * 1.35 + vec3(0.18), 0.38);
-  vec3 horizonGlow = mix(baseAtmos * 1.75 + vec3(0.012, 0.009, 0.008), sunTint * 0.46, 0.22 + 0.38 * pow(sunAmt, 2.2));
+  vec3 baseAtmos = pal.sky * 0.65 + vec3(0.0022, 0.0025, 0.0034);
+  vec3 zenith = baseAtmos * vec3(0.55, 0.62, 0.78) + vec3(0.0008, 0.0011, 0.0018);
+  vec3 nadir = baseAtmos * 0.45 + pal.shadow * 0.12;
+  vec3 sunTint = mix(vec3(0.95, 0.68, 0.40), pal.highlight * 0.95 + vec3(0.08), 0.35);
+  vec3 horizonGlow = mix(baseAtmos * 1.45 + vec3(0.0045, 0.0042, 0.0052), sunTint * 0.045, 0.12 + 0.25 * pow(sunAmt, 2.8));
 
   vec3 sky = mix(baseAtmos, zenith, pow(up, 0.58));
   sky = mix(sky, nadir, pow(down, 0.65));
-  sky = mix(sky, horizonGlow, horizonBand * 0.68);
+  sky = mix(sky, horizonGlow, horizonBand * 0.62);
 
-  float sunStrength = clamp(uKeyIntensity * 0.58, 0.22, 1.4);
-  sky += sunTint * pow(sunAmt, 7.0) * 0.18 * sunStrength;
-  sky += sunTint * pow(sunAmt, 42.0) * 0.40 * sunStrength;
-  sky += sunTint * pow(sunAmt, 360.0) * 1.25 * sunStrength;
+  float sunStrength = clamp(uKeyIntensity * 0.52, 0.20, 1.25);
+  sky += sunTint * pow(sunAmt, 7.0) * 0.035 * sunStrength;
+  sky += sunTint * pow(sunAmt, 42.0) * 0.12 * sunStrength;
+  sky += sunTint * pow(sunAmt, 360.0) * 0.55 * sunStrength;
 
   if (withClouds && rd.y > -0.05) {
     vec2 cloudUv = rd.xz / (max(rd.y, 0.0) + 0.28);
     float drift = uTime * 0.006;
     float c1 = fbm2D(cloudUv * 1.15 + vec2(drift, -drift * 0.45));
     float c2 = fbm2D(cloudUv * 2.6 - vec2(drift * 1.3, c1 * 0.85));
-    float cloudMask = smoothstep(0.46, 0.86, c1 * 0.65 + c2 * 0.35);
+    float cloudMask = smoothstep(0.48, 0.88, c1 * 0.65 + c2 * 0.35);
     float fade = smoothstep(-0.02, 0.24, rd.y) * (1.0 - smoothstep(0.62, 0.98, rd.y));
     vec3 cloudLight = mix(
-      baseAtmos * 1.65 + vec3(0.024, 0.026, 0.034),
-      sunTint * 0.84,
-      pow(sunAmt, 3.0) * 0.72 + 0.14
+      baseAtmos * 1.35 + vec3(0.004, 0.0045, 0.006),
+      sunTint * 0.12,
+      pow(sunAmt, 3.0) * 0.65 + 0.12
     );
-    sky = mix(sky, cloudLight, cloudMask * fade * 0.30);
+    sky = mix(sky, cloudLight, cloudMask * fade * 0.14);
   }
 
   return max(sky, vec3(0.0));
@@ -879,11 +879,11 @@ vec3 getSkyColor(vec3 rd, vec3 sunDir, PaletteLinear pal, bool withClouds) {
 // Roughness-prefiltered procedural sky IBL for physically based reflections
 vec3 sampleEnvIBL(vec3 reflDir, vec3 sunDir, PaletteLinear pal, float roughness) {
   vec3 sharpSky = getSkyColor(reflDir, sunDir, pal, false);
-  vec3 hemiUp = pal.sky * 2.0 + vec3(0.022, 0.032, 0.052);
-  vec3 hemiDown = pal.shadow * 0.75 + vec3(0.015, 0.011, 0.009);
+  vec3 hemiUp = pal.sky * 0.72 + vec3(0.008, 0.011, 0.017);
+  vec3 hemiDown = pal.shadow * 0.42 + vec3(0.006, 0.005, 0.005);
   vec3 blurryEnv = mix(hemiDown, hemiUp, clamp(reflDir.y * 0.5 + 0.5, 0.0, 1.0));
   float sunBlur = pow(max(dot(reflDir, sunDir), 0.0), mix(18.0, 2.5, roughness));
-  blurryEnv += mix(vec3(1.0, 0.76, 0.46), pal.highlight, 0.4) * sunBlur * 0.38 * (1.0 - roughness * 0.65);
+  blurryEnv += mix(vec3(0.92, 0.68, 0.40), pal.highlight, 0.38) * sunBlur * 0.18 * (1.0 - roughness * 0.65);
   return mix(sharpSky, blurryEnv, smoothstep(0.06, 0.78, roughness));
 }
 
@@ -1029,10 +1029,10 @@ SurfaceMaterialSample evaluateSurfaceMaterial(
 
   float rawStrength = clamp(uTextureStrength, 0.0, 1.0);
   if (rawStrength < 0.005) {
-    mat.albedo = mix(mat.albedo, mat.albedo * 1.12 + pal.highlight * 0.06, convexWear * 0.22);
-    float baseRough = clamp(mix(0.74, 0.40, ridgeSheen) + broadPlane * 0.14 + concaveDust * 0.10, 0.28, 0.95);
-    mat.roughness = clamp(sqrt(baseRough * baseRough + pixelCurv * pixelCurv) + distRoughLift, 0.26, 0.96);
-    mat.normal = normalize(n + microGrain * (0.55 + 0.45 * mat.roughness));
+    mat.albedo = mix(mat.albedo, mat.albedo * 1.08 + pal.highlight * 0.04, convexWear * 0.20);
+    float baseRough = clamp(mix(0.84, 0.52, ridgeSheen) + broadPlane * 0.10 + concaveDust * 0.08, 0.42, 0.96);
+    mat.roughness = clamp(sqrt(baseRough * baseRough + pixelCurv * pixelCurv) + distRoughLift, 0.40, 0.96);
+    mat.normal = normalize(n + microGrain * (0.58 + 0.42 * mat.roughness));
     return mat;
   }
 
@@ -1048,7 +1048,7 @@ SurfaceMaterialSample evaluateSurfaceMaterial(
 
   // Forward-difference gradient reuses center evaluation h0 -> 4 calls total (zero duplicate noise work)
   float surfScale = clamp(0.48 + 0.52 * smoothstep(0.08, 1.8, uSurfaceDist), 0.45, 1.0);
-  float bumpEps = max(0.0024 * surfScale, t * pixelCone * 1.85) * realmTexScale;
+  float bumpEps = max(0.0018 * surfScale, t * pixelCone * 1.45) * realmTexScale;
   vec4 aux;
   vec4 unusedAux;
   float h0;
@@ -1127,25 +1127,26 @@ SurfaceMaterialSample evaluateSurfaceMaterial(
   vec3 tangentGrad = grad - n * dot(grad, n);
 
   #if MATERIAL_ID == 0
-  // --- Coral Bronze ---
+  // --- Coral Bronze (Weathered Smoked Basalt & Antique Cast Bronze) ---
   float g1 = aux.x;
   float g2 = aux.y;
   float pore = smoothstep(0.18, -0.85, g2);
-  float crest = smoothstep(-0.12, 0.90, g1 * 0.65 + g2 * 0.35);
+  float crest = smoothstep(-0.08, 0.92, g1 * 0.65 + g2 * 0.35);
 
-  vec3 patinaCol = mix(pal.shadow * 0.65, vec3(0.015, 0.055, 0.052), 0.42);
-  vec3 gildedCrest = mix(baseAlbedo * 1.18, pal.highlight * 1.14, 0.34);
-  vec3 texturedCol = mix(baseAlbedo, patinaCol, pore * 0.48);
-  texturedCol = mix(texturedCol, gildedCrest, crest * 0.42);
-  texturedCol = mix(texturedCol, pal.highlight * 1.12 + vec3(0.05, 0.03, 0.01), convexWear * 0.30);
-  texturedCol = mix(texturedCol, patinaCol, concaveDust * 0.25);
+  vec3 patinaCol = mix(pal.shadow * 0.55, vec3(0.014, 0.028, 0.026), 0.36);
+  vec3 darkBronze = mix(baseAlbedo * 0.72, pal.mid * 0.78, 0.45);
+  vec3 gildedCrest = mix(darkBronze, pal.highlight * 0.86, 0.26);
+  vec3 texturedCol = mix(darkBronze, patinaCol, pore * 0.58);
+  texturedCol = mix(texturedCol, gildedCrest, crest * 0.36);
+  texturedCol = mix(texturedCol, pal.highlight * 0.82, convexWear * 0.24);
+  texturedCol = mix(texturedCol, patinaCol, concaveDust * 0.34);
 
-  mat.albedo = mix(baseAlbedo, texturedCol, texAmt);
-  mat.normal = normalize(n - tangentGrad * (0.012 * texAmt));
-  mat.roughness = mix(0.68, clamp(mix(0.86, 0.35, crest) + pore * 0.12 - ridgeSheen * 0.10, 0.26, 0.95), texAmt);
-  mat.metallic = mix(0.04, mix(0.02, 0.44, crest) * (1.0 - pore * 0.7), texAmt);
-  mat.sssStrength = 0.44 * (1.0 - mat.metallic * 0.55);
-  mat.sssTint = mix(vec3(0.95, 0.44, 0.18), pal.highlight, 0.48);
+  mat.albedo = mix(baseAlbedo * 0.82, texturedCol, texAmt);
+  mat.normal = normalize(n - tangentGrad * (0.020 * texAmt));
+  mat.roughness = mix(0.84, clamp(mix(0.91, 0.54, crest) + pore * 0.07 - ridgeSheen * 0.08, 0.48, 0.96), texAmt);
+  mat.metallic = mix(0.02, mix(0.01, 0.32, crest) * (1.0 - pore * 0.75), texAmt);
+  mat.sssStrength = 0.07 * (1.0 - mat.metallic * 0.50);
+  mat.sssTint = mix(vec3(0.48, 0.24, 0.09), pal.highlight * 0.72, 0.35);
 
   #elif MATERIAL_ID == 1
   // --- Carved Sandstone & Inlaid Metallic Brass ---
@@ -1213,13 +1214,13 @@ SurfaceMaterialSample evaluateSurfaceMaterial(
   // Curvature-driven patina & edge burnish (always-on natural mineral aging + amplified when uPatina > 0)
   float creviceNoise = valueNoise3D(p * 6.5);
   float basePatinaAmt = clamp((concaveDust * 0.78 + creviceNoise * 0.26) * (0.26 + 0.74 * clamp(uPatina, 0.0, 1.0)), 0.0, 1.0);
-  vec3 burnishTint = mix(pal.highlight * 1.14, vec3(0.94, 0.78, 0.52), 0.28);
-  mat.albedo = mix(mat.albedo, max(mat.albedo * 1.10, burnishTint), convexWear * 0.24);
+  vec3 burnishTint = mix(pal.highlight * 0.88, vec3(0.68, 0.52, 0.32), 0.24);
+  mat.albedo = mix(mat.albedo, max(mat.albedo * 1.06, burnishTint), convexWear * 0.16);
 
   #if MATERIAL_ID == 0
-  vec3 verdigris = mix(vec3(0.07, 0.34, 0.30), mix(pal.shadow, vec3(0.18, 0.52, 0.44), 0.55), creviceNoise);
-  mat.albedo = mix(mat.albedo, verdigris, basePatinaAmt * (0.34 + 0.54 * clamp(uPatina, 0.0, 1.0)));
-  mat.roughness = mix(mat.roughness, 0.90, basePatinaAmt * 0.65);
+  vec3 verdigris = mix(vec3(0.04, 0.18, 0.16), mix(pal.shadow, vec3(0.11, 0.32, 0.28), 0.45), creviceNoise);
+  mat.albedo = mix(mat.albedo, verdigris, basePatinaAmt * (0.30 + 0.52 * clamp(uPatina, 0.0, 1.0)));
+  mat.roughness = mix(mat.roughness, 0.92, basePatinaAmt * 0.65);
   mat.metallic = mix(mat.metallic, 0.02, basePatinaAmt * 0.85);
   #elif MATERIAL_ID == 1
   vec3 mossWash = mix(vec3(0.08, 0.14, 0.08), mix(pal.shadow, vec3(0.20, 0.30, 0.14), 0.55), creviceNoise);
@@ -1237,9 +1238,9 @@ SurfaceMaterialSample evaluateSurfaceMaterial(
   #endif
 
   // Orbit-trap + curvature varied roughness + geometric specular AA + distance-faded micro-grain
-  float variedRough = clamp(mat.roughness + broadPlane * 0.13 + concaveDust * 0.09 - ridgeSheen * 0.08, 0.24, 0.96);
-  mat.roughness = clamp(sqrt(variedRough * variedRough + pixelCurv * pixelCurv) + distRoughLift, 0.24, 0.96);
-  mat.normal = normalize(mat.normal + microGrain * (0.52 + 0.48 * mat.roughness));
+  float variedRough = clamp(mat.roughness + broadPlane * 0.12 + concaveDust * 0.08 - ridgeSheen * 0.06, 0.28, 0.96);
+  mat.roughness = clamp(sqrt(variedRough * variedRough + pixelCurv * pixelCurv) + distRoughLift, 0.28, 0.96);
+  mat.normal = normalize(mat.normal + microGrain * (0.56 + 0.44 * mat.roughness));
 
   return mat;
 }
@@ -1356,8 +1357,8 @@ vec3 sampleDustFlecks(vec3 ro, vec3 rd, float maxT, vec3 sunColor) {
         float mote = smoothstep(radius, radius * 0.16, dist);
         float twinkle = 0.62 + 0.38 * sin(tDrift * 0.65 + seed * 40.0);
         float depthWeight = mix(0.85, 0.42, fl * 0.5);
-        vec3 fleckTint = mix(sunColor, vec3(1.0, 0.90, 0.72), 0.52);
-        dustAccum += fleckTint * mote * twinkle * depthWeight * 0.105;
+        vec3 fleckTint = mix(sunColor, vec3(0.95, 0.82, 0.62), 0.48);
+        dustAccum += fleckTint * mote * twinkle * depthWeight * 0.052;
       }
     }
   }
@@ -1426,9 +1427,10 @@ vec3 renderSceneLayer(
         prevD = 0.0;
         prevStep = 0.0;
       } else {
-        float eps = max(0.00072 * surfScale * detailScale, t * pixelCone * coneDetailScale);
+        float eps = max(0.00034 * surfScale * detailScale, t * pixelCone * 0.56 * coneDetailScale);
         if (d < eps) {
           t = max(0.0, t - max(0.0, eps - d) * 0.45);
+          t = max(0.0, t + clamp(mapDist(ro + rd * t) - eps * 0.45, -0.003, 0.003));
           hit = true;
           break;
         }
@@ -1451,7 +1453,7 @@ vec3 renderSceneLayer(
   } else {
     sceneHitT = t;
     vec3 p = ro + rd * t;
-    float eps = max(0.001 * surfScale * mix(1.0, 0.72, uStillRefine), t * pixelCone * mix(1.4, 1.05, uStillRefine));
+    float eps = max(0.00052 * surfScale * mix(1.0, 0.72, uStillRefine), t * pixelCone * mix(0.72, 0.56, uStillRefine));
     vec4 nCurv = calcNormalAndCurvature(p, eps);
     vec3 geomN = nCurv.xyz;
     float curvature = nCurv.w;
@@ -1480,7 +1482,7 @@ vec3 renderSceneLayer(
     float ao = calcAO(p, geomN, curvature, dither);
     vec3 coloredAO = multiBounceAO(ao, albedo);
 
-    float shadow = dot(geomN, sunDir) > 0.001 ? calcSoftShadow(p + geomN * 0.015, sunDir, dither) : 0.08;
+    float shadow = dot(geomN, sunDir) > 0.001 ? calcSoftShadow(p + geomN * 0.015, sunDir, dither) : 0.03;
 
     // --- Direct Sunlight: Warm Raking Key + Soft-Knee Cook-Torrance GGX ---
     vec3 h = normalize(sunDir + v);
@@ -1494,30 +1496,30 @@ vec3 renderSceneLayer(
 
     float specControl = clamp(uSpecular / 0.48, 0.0, 2.2);
     vec3 rawSpec = (D * G * F) / max(4.0 * NdotV * NdotL, 0.001) * specControl;
-    // Soft knee tames harsh pinpoint specular glints into satin mineral sheen
-    vec3 specBRDF = rawSpec / (vec3(1.0) + rawSpec * 0.42);
+    // Soft knee tames harsh pinpoint specular glints into dry mineral edge glints
+    vec3 specBRDF = rawSpec / (vec3(1.0) + rawSpec * 0.48);
     vec3 kD = (vec3(1.0) - F) * (1.0 - surf.metallic);
-    vec3 keyRadiance = sunColor * clamp(uKeyIntensity, 0.2, 2.8) * 2.95;
+    vec3 keyRadiance = sunColor * clamp(uKeyIntensity, 0.2, 2.8) * 2.55;
 
-    // Subtle wrap diffuse preserves sculptural shadow chiaroscuro across matte stone folds
-    const float diffWrap = 0.22;
+    // Restrained wrap diffuse preserves deep chiaroscuro shadow cavities
+    const float diffWrap = 0.14;
     float wrapNdotL = clamp((rawNdotL + diffWrap) / (1.0 + diffWrap), 0.0, 1.0);
-    float wrapShadow = mix(shadow, max(shadow, 0.14), 0.22);
+    float wrapShadow = mix(shadow, max(shadow, 0.04), 0.12);
     vec3 directLight =
       (kD * albedo / PI) * keyRadiance * wrapNdotL * wrapShadow +
       specBRDF * keyRadiance * NdotL * shadow;
 
-    // --- Muted Cool Slate/Indigo Sky Fill + One-Bounce Inter-Surface Reflections ---
+    // --- Subdued Cool Slate Shadow Fill + One-Bounce Inter-Surface Reflections ---
     float hemi = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
-    vec3 coolSlateFill = vec3(0.052, 0.084, 0.158);
-    vec3 skyAmb = pal.sky * 2.05 + coolSlateFill;
-    vec3 groundAmb = pal.shadow * 1.05 + pal.mid * 0.18 + vec3(0.026, 0.020, 0.018);
+    vec3 coolSlateFill = vec3(0.016, 0.024, 0.042);
+    vec3 skyAmb = pal.sky * 0.72 + coolSlateFill;
+    vec3 groundAmb = pal.shadow * 0.36 + pal.mid * 0.04 + vec3(0.007, 0.006, 0.006);
     float backFill = max(dot(n, normalize(vec3(-sunDir.x, 0.22, -sunDir.z))), 0.0);
 
     vec3 F_ibl = fresnelSchlickRoughness(NdotV, F0, surf.roughness);
     vec3 kD_ibl = (vec3(1.0) - F_ibl) * (1.0 - surf.metallic);
-    vec3 irradiance = mix(groundAmb, skyAmb, hemi) + mix(groundAmb, coolSlateFill, 0.35) * backFill * 0.42;
-    vec3 indirectDiffuse = kD_ibl * albedo * irradiance * coloredAO * 0.90;
+    vec3 irradiance = mix(groundAmb, skyAmb, hemi) + mix(groundAmb, coolSlateFill, 0.45) * backFill * 0.24;
+    vec3 indirectDiffuse = kD_ibl * albedo * irradiance * coloredAO * 0.46;
 
     vec3 reflDir = reflect(rd, n);
     vec3 envRefl = sampleEnvIBL(reflDir, sunDir, pal, surf.roughness);
@@ -1525,7 +1527,7 @@ vec3 renderSceneLayer(
     // Cast real secondary reflection ray on honed satin quartz, brass inlays, and gilded ore veins
     float glossFactor = 1.0 - smoothstep(0.22, 0.44, surf.roughness);
     float reflTrigger = max(glossFactor, surf.metallic * 0.85);
-    if (uBootLight == 0 && reflTrigger > 0.18 && specControl > 0.05) {
+    if (uBootLight == 0 && reflTrigger > 0.22 && specControl > 0.08) {
       vec3 bounceCol = traceInterSurfaceReflection(
         p + geomN * 0.026,
         reflDir,
@@ -1538,45 +1540,45 @@ vec3 renderSceneLayer(
     }
 
     float specAO = computeSpecularAO(NdotV, ao, surf.roughness);
-    vec3 indirectSpec = envRefl * F_ibl * specAO * clamp(0.38 + specControl * 0.52, 0.0, 1.55);
+    vec3 indirectSpec = envRefl * F_ibl * specAO * clamp(0.10 + specControl * 0.46, 0.0, 1.15);
 
-    // Crisp grazing rim light tracing hero silhouette against deep charcoal backdrop
-    float rimFresnel = pow(1.0 - NdotV, 3.2);
+    // Subtle grazing rim light separating carved silhouette from dark obsidian sky
+    float rimFresnel = pow(1.0 - NdotV, 3.6);
     vec3 rimLightDir = normalize(vec3(-sunDir.x, 0.52, -sunDir.z));
-    float rimDirBias = 0.38 + 0.62 * smoothstep(-0.35, 0.75, dot(n, rimLightDir));
-    float rimEdgeMask = smoothstep(0.06, 0.70, 1.0 - NdotV);
-    vec3 rimTint = mix(skyAmb * 0.85 + vec3(0.12, 0.18, 0.28), sunColor * 0.82 + pal.highlight * 0.32, 0.58);
-    vec3 rimLight = rimTint * rimFresnel * rimDirBias * rimEdgeMask * (0.28 + 0.34 * (1.0 - surf.roughness * 0.42)) * (0.34 + 0.66 * ao);
+    float rimDirBias = 0.32 + 0.68 * smoothstep(-0.35, 0.75, dot(n, rimLightDir));
+    float rimEdgeMask = smoothstep(0.14, 0.78, 1.0 - NdotV);
+    vec3 rimTint = mix(skyAmb * 0.90 + vec3(0.05, 0.08, 0.13), sunColor * 0.65 + pal.highlight * 0.25, 0.52);
+    vec3 rimLight = rimTint * rimFresnel * rimDirBias * rimEdgeMask * (0.14 + 0.18 * (1.0 - surf.roughness * 0.45)) * (0.28 + 0.72 * ao);
 
     col = directLight + indirectDiffuse + indirectSpec + rimLight;
 
-    // --- Real-Time Subsurface Scattering through thin fractal ridges & spires ---
+    // --- Subtle Subsurface Scattering strictly on translucent crystalline/quartz forms ---
     if (surf.sssStrength > 0.02) {
       float thickSun = clamp(mapDistFast(p + sunDir * 0.14) / 0.14, 0.0, 1.0);
       float thickView = clamp(mapDistFast(p + rd * 0.11) / 0.11, 0.0, 1.0);
-      float thinness = pow(clamp(0.58 * thickSun + 0.42 * thickView, 0.0, 1.0), 1.65);
-      float backScatter = pow(clamp(dot(rd, sunDir), 0.0, 1.0), 3.0) * 0.85 + 0.24;
-      float wrapDiff = clamp((dot(geomN, sunDir) + 0.45) / 1.45, 0.0, 1.0);
-      col += surf.sssTint * keyRadiance * thinness * backScatter * wrapDiff * surf.sssStrength * 0.26 * (0.35 + 0.65 * ao);
+      float thinness = pow(clamp(0.58 * thickSun + 0.42 * thickView, 0.0, 1.0), 1.85);
+      float backScatter = pow(clamp(dot(rd, sunDir), 0.0, 1.0), 3.0) * 0.85 + 0.18;
+      float wrapDiff = clamp((dot(geomN, sunDir) + 0.40) / 1.40, 0.0, 1.0);
+      col += surf.sssTint * keyRadiance * thinness * backScatter * wrapDiff * surf.sssStrength * 0.14 * (0.35 + 0.65 * ao);
     }
 
-    // Subtle delicate rim catch on fine high-iteration fractal filigree
+    // Whisper rim accent on fine high-iteration fractal filigree
     float filigree = float(stepsUsed) / float(max(uMaxSteps, 1));
-    col += pal.highlight * filigree * filigree * 0.075 * (0.4 + 0.6 * ao);
+    col += pal.highlight * filigree * filigree * 0.028 * (0.4 + 0.6 * ao);
 
-    // --- Aerial Perspective & Volumetric Distance Haze into Warm Charcoal Atmosphere ---
+    // --- Aerial Perspective & Volumetric Distance Haze into Deep Obsidian Atmosphere ---
     float fogDensity = max(uFog, 0.02);
-    float depthFade = max(0.0, t - 0.55);
-    float fogExtinction = 1.0 - exp(-depthFade * depthFade * fogDensity * 0.105);
+    float depthFade = max(0.0, t - 0.85);
+    float fogExtinction = 1.0 - exp(-depthFade * depthFade * fogDensity * 0.085);
     float miePhase = pow(max(dot(rd, sunDir), 0.0), 4.5);
     vec3 fogSky = getSkyColor(rd, sunDir, pal, false);
-    vec3 warmCharcoalHaze = mix(fogSky, fogSky * 0.72 + vec3(0.022, 0.019, 0.018), 0.35);
-    vec3 fogColor = mix(warmCharcoalHaze, sunColor * (0.36 + 0.40 * clamp(uKeyIntensity * 0.5, 0.2, 1.2)), miePhase * 0.46);
+    vec3 warmCharcoalHaze = mix(fogSky, fogSky * 0.68 + vec3(0.0035, 0.0038, 0.0048), 0.35);
+    vec3 fogColor = mix(warmCharcoalHaze, sunColor * (0.065 + 0.075 * clamp(uKeyIntensity * 0.5, 0.2, 1.2)), miePhase * 0.28);
     col = mix(col, fogColor, clamp(fogExtinction, 0.0, 1.0));
 
     // Subtle volumetric sun-shaft veil streaming through open fractal cavities (GPU only)
     float godRay = sampleVolumetricScatter(ro, rd, t, sunDir, dither);
-    col += sunColor * godRay * (0.045 + 0.14 * miePhase) * clamp(uKeyIntensity * 0.6, 0.25, 1.4) * clamp(fogDensity * 3.8, 0.35, 1.15);
+    col += sunColor * godRay * (0.022 + 0.075 * miePhase) * clamp(uKeyIntensity * 0.55, 0.22, 1.2) * clamp(fogDensity * 3.4, 0.35, 1.1);
   }
 
   gPrimaryHitDist = sceneHitT;
@@ -1693,12 +1695,12 @@ void main() {
       finalLinear *= softLuma / max(luma, 1e-5);
     }
   }
-  // Encode subtle optical Circle-of-Confusion in alpha for noiseless landing depth softness
+  // Encode subtle optical Circle-of-Confusion strictly on extreme far recesses (keep hero sharp edge-to-edge)
   float coc = 0.0;
   if (uFocusDist > 0.05) {
-    float focusBand = max(uFocusDist * 0.26, 0.22);
-    float distErr = max(0.0, abs(gPrimaryHitDist - uFocusDist) - focusBand * 0.35);
-    coc = clamp(distErr / max(uFocusDist * 0.70, 0.32), 0.0, 1.0);
+    float focusBand = max(uFocusDist * 0.48, 0.45);
+    float distErr = max(0.0, (gPrimaryHitDist - uFocusDist) - focusBand * 0.55);
+    coc = clamp(distErr / max(uFocusDist * 0.85, 0.45), 0.0, 1.0);
   }
   if (uBlendWeight < 0.999) {
     vec4 prevSample = texture(uPrevAccum, prevUv);
@@ -1741,7 +1743,7 @@ float ign(vec2 fragCoord) {
 // High-threshold bloom strictly on the hottest grazing brass & mineral ridges
 vec3 extractBloom(vec3 lin) {
   float lum = dot(lin, vec3(0.2126, 0.7152, 0.0722));
-  float knee = smoothstep(1.38, 3.25, lum);
+  float knee = smoothstep(1.65, 3.85, lum);
   return lin * knee;
 }
 
@@ -1770,13 +1772,13 @@ void main() {
   vec2 centered = vUv - 0.5;
   float edgeWeight = dot(centered, centered) * 4.0;
   float cornerWeight = smoothstep(0.45, 1.32, edgeWeight);
-  vec2 caOffset = centered * invRes * (1.20 * cornerWeight);
+  vec2 caOffset = centered * invRes * (0.75 * cornerWeight);
   float edgeR = decodeAccum(texture(uAccumTex, clamp(srcUv + caOffset, vec2(0.0), uAccumUvMax)).rgb).r;
   float edgeB = decodeAccum(texture(uAccumTex, clamp(srcUv - caOffset, vec2(0.0), uAccumUvMax)).rgb).b;
-  center.r = mix(center.r, edgeR, clamp(cornerWeight * 0.40, 0.0, 0.34));
-  center.b = mix(center.b, edgeB, clamp(cornerWeight * 0.40, 0.0, 0.34));
+  center.r = mix(center.r, edgeR, clamp(cornerWeight * 0.28, 0.0, 0.24));
+  center.b = mix(center.b, edgeB, clamp(cornerWeight * 0.28, 0.0, 0.24));
 
-  // Tight dual-ring optical micro-bloom + shared zero-extra-tap landing optical depth of field
+  // Tight dual-ring optical micro-bloom + whisper-soft far-recess landing DoF
   vec2 d1 = invRes * 1.35;
   vec2 d2 = invRes * 2.85;
   vec4 s0 = texture(uAccumTex, clamp(srcUv + vec2( d1.x,  d1.y), vec2(0.0), uAccumUvMax));
@@ -1797,7 +1799,7 @@ void main() {
   vec3 l6 = decodeAccum(s6.rgb);
   vec3 l7 = decodeAccum(s7.rgb);
 
-  if (uLandingDof > 0.001 && centerCoc > 0.015) {
+  if (uLandingDof > 0.001 && centerCoc > 0.025) {
     float w0 = 0.25 + 0.75 * s0.a;
     float w1 = 0.25 + 0.75 * s1.a;
     float w2 = 0.25 + 0.75 * s2.a;
@@ -1808,14 +1810,14 @@ void main() {
     float w7 = (0.25 + 0.75 * s7.a) * 0.85;
     float wSum = max(w0 + w1 + w2 + w3 + w4 + w5 + w6 + w7, 1e-4);
     vec3 dofBlur = (l0 * w0 + l1 * w1 + l2 * w2 + l3 * w3 + l4 * w4 + l5 * w5 + l6 * w6 + l7 * w7) / wSum;
-    center = mix(center, dofBlur, clamp(centerCoc * uLandingDof * 0.75, 0.0, 0.72));
+    center = mix(center, dofBlur, clamp(centerCoc * uLandingDof * 0.55, 0.0, 0.20));
   }
 
   vec3 bloom =
     (extractBloom(l0) + extractBloom(l1) + extractBloom(l2) + extractBloom(l3)) * 0.16 +
     (extractBloom(l4) + extractBloom(l5) + extractBloom(l6) + extractBloom(l7)) * 0.09;
 
-  vec3 col = center + bloom * 0.15;
+  vec3 col = center + bloom * 0.065;
 
   // Subtle natural optical lens vignette
   vec2 q = vUv * (1.0 - vUv);
@@ -1823,7 +1825,7 @@ void main() {
   col *= mix(0.74, 1.0, vig);
 
   // Filmic ACES tone mapping + sRGB encoding
-  col = acesToneMap(col * clamp(uExposure, 0.5, 2.2) * 1.12);
+  col = acesToneMap(col * clamp(uExposure, 0.5, 2.2) * 0.92);
   col = pow(max(col, vec3(0.0)), vec3(1.0 / 2.2));
 
   // Ultra-fine triangular dual-IGN micro-grain eliminating 8-bit dark background gradient banding
