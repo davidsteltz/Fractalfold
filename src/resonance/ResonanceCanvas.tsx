@@ -1,7 +1,13 @@
 import {forwardRef, useEffect, useImperativeHandle, useRef, useState} from 'react';
 import {
+  EXPORT_MEMORY_LIMITS,
+  releaseCanvasMemory,
+  resolveLoopCapturePolicy,
+  type LoopCapturePolicy,
+} from '../fractal/export';
+import {isEmbeddedPreviewContext} from '../fractal/previewSafety';
+import {
   compileShader,
-  computeScaledCanvasDimensions,
   createRenderTarget,
   createWebGL2Context,
   destroyRenderTarget,
@@ -10,12 +16,13 @@ import {
   observeCanvasResize,
   type RenderTarget,
 } from '../fractal/webgl';
-import {isEmbeddedPreviewContext} from '../fractal/previewSafety';
-import {getResonancePalette} from './palettes';
 import {
-  getResonanceFragmentSource,
-  RESONANCE_VERTEX_SHADER,
-} from './shaders';
+  computeMandelbrotDiveRate,
+  createMandelbrotTourState,
+  writeMandelbrotTourState,
+} from './mandelbrotTour';
+import {getResonancePalette} from './palettes';
+import {getResonanceFragmentSource, RESONANCE_VERTEX_SHADER} from './shaders';
 import type {
   AudioBands,
   QualityTier,
@@ -24,17 +31,21 @@ import type {
 } from './types';
 
 export interface ResonanceCanvasHandle {
+  /** Captures a fresh, resolution-capped 2D canvas snapshot inside the active GL draw turn. */
   captureFrame: () => HTMLCanvasElement | null;
+  getCanvas: () => HTMLCanvasElement | null;
+  getLoopCapturePolicy: () => LoopCapturePolicy;
+  setLoopCaptureCallback: (cb: ((sourceCanvas: HTMLCanvasElement) => void) | null) => void;
 }
 
 interface ResonanceCanvasProps {
   shaderId: ResonanceShaderId;
   paletteId: ResonancePaletteId;
   qualityTier: QualityTier;
-  bands: AudioBands;
+  sampleBands: (timeSec: number) => AudioBands;
+  onBandsFrame?: (bands: AudioBands) => void;
   sensitivity: number;
   reducedMotion: boolean;
-  onFpsUpdate?: (fps: number) => void;
 }
 
 interface CompiledProgram {
@@ -42,6 +53,8 @@ interface CompiledProgram {
   locResolution: WebGLUniformLocation | null;
   locTime: WebGLUniformLocation | null;
   locBass: WebGLUniformLocation | null;
+  locLowMid: WebGLUniformLocation | null;
+  locHighMid: WebGLUniformLocation | null;
   locMid: WebGLUniformLocation | null;
   locHigh: WebGLUniformLocation | null;
   locEnergy: WebGLUniformLocation | null;
@@ -52,6 +65,16 @@ interface CompiledProgram {
   locColorAccent: WebGLUniformLocation | null;
   locSensitivity: WebGLUniformLocation | null;
   locReducedMotion: WebGLUniformLocation | null;
+  // Mandelbrot Infinite Dive uniforms (null for non-dive shaders)
+  locDiveCenterAHi: WebGLUniformLocation | null;
+  locDiveCenterALo: WebGLUniformLocation | null;
+  locDiveZoomA: WebGLUniformLocation | null;
+  locDiveAngleA: WebGLUniformLocation | null;
+  locDiveCenterBHi: WebGLUniformLocation | null;
+  locDiveCenterBLo: WebGLUniformLocation | null;
+  locDiveZoomB: WebGLUniformLocation | null;
+  locDiveAngleB: WebGLUniformLocation | null;
+  locDiveBlend: WebGLUniformLocation | null;
 }
 
 interface BlendProgram {
@@ -91,6 +114,8 @@ function buildCompiledProgram(
     locResolution: gl.getUniformLocation(program, 'uResolution'),
     locTime: gl.getUniformLocation(program, 'uTime'),
     locBass: gl.getUniformLocation(program, 'uBass'),
+    locLowMid: gl.getUniformLocation(program, 'uLowMid'),
+    locHighMid: gl.getUniformLocation(program, 'uHighMid'),
     locMid: gl.getUniformLocation(program, 'uMid'),
     locHigh: gl.getUniformLocation(program, 'uHigh'),
     locEnergy: gl.getUniformLocation(program, 'uEnergy'),
@@ -101,6 +126,15 @@ function buildCompiledProgram(
     locColorAccent: gl.getUniformLocation(program, 'uColorAccent'),
     locSensitivity: gl.getUniformLocation(program, 'uSensitivity'),
     locReducedMotion: gl.getUniformLocation(program, 'uReducedMotion'),
+    locDiveCenterAHi: gl.getUniformLocation(program, 'uDiveCenterAHi'),
+    locDiveCenterALo: gl.getUniformLocation(program, 'uDiveCenterALo'),
+    locDiveZoomA: gl.getUniformLocation(program, 'uDiveZoomA'),
+    locDiveAngleA: gl.getUniformLocation(program, 'uDiveAngleA'),
+    locDiveCenterBHi: gl.getUniformLocation(program, 'uDiveCenterBHi'),
+    locDiveCenterBLo: gl.getUniformLocation(program, 'uDiveCenterBLo'),
+    locDiveZoomB: gl.getUniformLocation(program, 'uDiveZoomB'),
+    locDiveAngleB: gl.getUniformLocation(program, 'uDiveAngleB'),
+    locDiveBlend: gl.getUniformLocation(program, 'uDiveBlend'),
   };
 }
 
@@ -110,10 +144,10 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
       shaderId,
       paletteId,
       qualityTier,
-      bands,
+      sampleBands,
+      onBandsFrame,
       sensitivity,
       reducedMotion,
-      onFpsUpdate,
     },
     ref,
   ) {
@@ -126,7 +160,6 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
       shaderId,
       paletteId,
       qualityTier,
-      bands,
       sensitivity,
       reducedMotion,
     });
@@ -134,24 +167,41 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
       shaderId,
       paletteId,
       qualityTier,
-      bands,
       sensitivity,
       reducedMotion,
     };
 
-    const onFpsUpdateRef = useRef(onFpsUpdate);
-    onFpsUpdateRef.current = onFpsUpdate;
+    const sampleBandsRef = useRef(sampleBands);
+    sampleBandsRef.current = sampleBands;
+    const onBandsFrameRef = useRef(onBandsFrame);
+    onBandsFrameRef.current = onBandsFrame;
 
     const captureFnRef = useRef<(() => HTMLCanvasElement | null) | null>(null);
+    const loopCaptureCallbackRef = useRef<((sourceCanvas: HTMLCanvasElement) => void) | null>(null);
+    const loopPolicyFnRef = useRef<(() => LoopCapturePolicy) | null>(null);
 
     useImperativeHandle(ref, () => ({
       captureFrame: () => captureFnRef.current?.() ?? null,
+      getCanvas: () => canvasRef.current,
+      getLoopCapturePolicy: () =>
+        loopPolicyFnRef.current?.() ??
+        resolveLoopCapturePolicy({
+          sourceWidth: 1280,
+          sourceHeight: 720,
+          isEmbedded: isEmbeddedPreviewContext(),
+          isMobile: false,
+          isSoftwareGl: false,
+        }),
+      setLoopCaptureCallback: (cb) => {
+        loopCaptureCallbackRef.current = cb;
+      },
     }));
 
     useEffect(() => {
       const canvas = canvasRef.current;
       if (!canvas) return;
 
+      // Uses preserveDrawingBuffer: false, powerPreference: 'high-performance', antialias: false
       const gl = createWebGL2Context(canvas);
       if (!gl) {
         setWebglUnavailable(true);
@@ -225,8 +275,19 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
       const isHighDpr = typeof window !== 'undefined' && (window.devicePixelRatio || 1) >= 2.0;
       let dynamicDprScale = isSoftwareGl ? 0.65 : 1.0;
 
-      const syncCanvasResolution = () => {
+      // Cache CSS dimensions from ResizeObserver to avoid per-frame getBoundingClientRect layout reads
+      let cachedCssW = Math.max(320, Math.round(canvas.clientWidth || window.innerWidth || 1280));
+      let cachedCssH = Math.max(180, Math.round(canvas.clientHeight || window.innerHeight || 720));
+      let appliedTier: QualityTier | null = null;
+      let appliedScale = -1;
+      let needsResolutionSync = true;
+
+      const syncCanvasResolutionIfNeeded = (force = false) => {
         const tier = propsRef.current.qualityTier;
+        if (!force && !needsResolutionSync && appliedTier === tier && appliedScale === dynamicDprScale) {
+          return;
+        }
+
         let dprCeiling = 1.6;
         if (isEmbedded) {
           dprCeiling = 1.0;
@@ -238,16 +299,36 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
           dprCeiling = 1.35;
         }
 
-        const dims = computeScaledCanvasDimensions(canvas, dprCeiling, dynamicDprScale, 160, 120);
-        if (canvas.width !== dims.width || canvas.height !== dims.height) {
-          canvas.width = dims.width;
-          canvas.height = dims.height;
+        const rawDpr = Math.min(window.devicePixelRatio || 1, dprCeiling);
+        const effDpr = Math.max(0.5, rawDpr * dynamicDprScale);
+        const width = Math.max(160, Math.round(cachedCssW * effDpr));
+        const height = Math.max(120, Math.round(cachedCssH * effDpr));
+
+        if (canvas.width !== width || canvas.height !== height) {
+          canvas.width = width;
+          canvas.height = height;
         }
         resizeFbos(canvas.width, canvas.height);
+        appliedTier = tier;
+        appliedScale = dynamicDprScale;
+        needsResolutionSync = false;
       };
 
-      syncCanvasResolution();
-      const stopObservingResize = observeCanvasResize(canvas, syncCanvasResolution);
+      syncCanvasResolutionIfNeeded(true);
+      const stopObservingResize = observeCanvasResize(canvas, () => {
+        const rect = canvas.getBoundingClientRect();
+        const nextW = Math.max(160, Math.round(rect.width || window.innerWidth || 1280));
+        const nextH = Math.max(120, Math.round(rect.height || window.innerHeight || 720));
+        if (nextW !== cachedCssW || nextH !== cachedCssH) {
+          cachedCssW = nextW;
+          cachedCssH = nextH;
+          needsResolutionSync = true;
+        }
+      });
+
+      // Pre-allocated tour state (zero per-frame heap allocations)
+      const mandelbrotTour = createMandelbrotTourState();
+      let mandelbrotProgress = 0;
 
       let currentShaderId = propsRef.current.shaderId;
       let prevShaderId: ResonanceShaderId | null = null;
@@ -259,6 +340,7 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
       let frameCount = 0;
       let fpsTimer = performance.now();
       let contextLost = gl.isContextLost();
+      let latestBands: AudioBands = sampleBandsRef.current(lastFrameNow / 1000);
 
       const onContextLost = (e: Event) => {
         e.preventDefault();
@@ -269,23 +351,11 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
       const onContextRestored = () => {
         contextLost = false;
         setContextLostNotice(false);
-        // Trigger clean WebGL resource rebuild
         setContextRevision((r) => r + 1);
       };
 
       canvas.addEventListener('webglcontextlost', onContextLost, false);
       canvas.addEventListener('webglcontextrestored', onContextRestored, false);
-
-      captureFnRef.current = () => {
-        if (contextLost || !canvas) return null;
-        const snapCanvas = document.createElement('canvas');
-        snapCanvas.width = canvas.width;
-        snapCanvas.height = canvas.height;
-        const ctx2d = snapCanvas.getContext('2d');
-        if (!ctx2d) return null;
-        ctx2d.drawImage(canvas, 0, 0);
-        return snapCanvas;
-      };
 
       const renderPass = (
         prog: CompiledProgram,
@@ -293,6 +363,7 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
         timeSec: number,
         w: number,
         h: number,
+        bands: AudioBands,
       ) => {
         gl.bindFramebuffer(gl.FRAMEBUFFER, targetFbo);
         gl.viewport(0, 0, w, h);
@@ -301,15 +372,16 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
 
         const currentProps = propsRef.current;
         const pal = getResonancePalette(currentProps.paletteId);
-        const b = currentProps.bands;
 
         if (prog.locResolution) gl.uniform2f(prog.locResolution, w, h);
         if (prog.locTime) gl.uniform1f(prog.locTime, timeSec);
-        if (prog.locBass) gl.uniform1f(prog.locBass, b.bass);
-        if (prog.locMid) gl.uniform1f(prog.locMid, b.mid);
-        if (prog.locHigh) gl.uniform1f(prog.locHigh, b.high);
-        if (prog.locEnergy) gl.uniform1f(prog.locEnergy, b.energy);
-        if (prog.locBeat) gl.uniform1f(prog.locBeat, b.beat);
+        if (prog.locBass) gl.uniform1f(prog.locBass, bands.bass);
+        if (prog.locLowMid) gl.uniform1f(prog.locLowMid, bands.lowMid);
+        if (prog.locHighMid) gl.uniform1f(prog.locHighMid, bands.highMid);
+        if (prog.locMid) gl.uniform1f(prog.locMid, bands.mid);
+        if (prog.locHigh) gl.uniform1f(prog.locHigh, bands.high);
+        if (prog.locEnergy) gl.uniform1f(prog.locEnergy, bands.energy);
+        if (prog.locBeat) gl.uniform1f(prog.locBeat, bands.beat);
 
         if (prog.locColorGround) gl.uniform3fv(prog.locColorGround, pal.groundRgb);
         if (prog.locColorMid) gl.uniform3fv(prog.locColorMid, pal.midRgb);
@@ -321,7 +393,98 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
           gl.uniform1f(prog.locReducedMotion, currentProps.reducedMotion ? 1.0 : 0.0);
         }
 
+        // Mandelbrot Infinite Dive double-single landmark uniforms (no-op for other shaders)
+        if (prog.locDiveCenterAHi) {
+          gl.uniform2f(prog.locDiveCenterAHi, mandelbrotTour.centerAHiX, mandelbrotTour.centerAHiY);
+        }
+        if (prog.locDiveCenterALo) {
+          gl.uniform2f(prog.locDiveCenterALo, mandelbrotTour.centerALoX, mandelbrotTour.centerALoY);
+        }
+        if (prog.locDiveZoomA) gl.uniform1f(prog.locDiveZoomA, mandelbrotTour.zoomA);
+        if (prog.locDiveAngleA) gl.uniform1f(prog.locDiveAngleA, mandelbrotTour.angleA);
+        if (prog.locDiveCenterBHi) {
+          gl.uniform2f(prog.locDiveCenterBHi, mandelbrotTour.centerBHiX, mandelbrotTour.centerBHiY);
+        }
+        if (prog.locDiveCenterBLo) {
+          gl.uniform2f(prog.locDiveCenterBLo, mandelbrotTour.centerBLoX, mandelbrotTour.centerBLoY);
+        }
+        if (prog.locDiveZoomB) gl.uniform1f(prog.locDiveZoomB, mandelbrotTour.zoomB);
+        if (prog.locDiveAngleB) gl.uniform1f(prog.locDiveAngleB, mandelbrotTour.angleB);
+        if (prog.locDiveBlend) gl.uniform1f(prog.locDiveBlend, mandelbrotTour.blend);
+
         gl.drawArrays(gl.TRIANGLES, 0, 6);
+      };
+
+      loopPolicyFnRef.current = () =>
+        resolveLoopCapturePolicy({
+          sourceWidth: canvas.width || 1280,
+          sourceHeight: canvas.height || 720,
+          isEmbedded,
+          isMobile: isMobileDevice,
+          isSoftwareGl,
+        });
+
+      // Safe on-demand PNG snapshot: draws fresh frame inside active turn so preserveDrawingBuffer stays false
+      captureFnRef.current = () => {
+        if (contextLost || gl.isContextLost() || !canvas) return null;
+        const tier =
+          isEmbedded && propsRef.current.qualityTier === 'auto'
+            ? 'light'
+            : propsRef.current.qualityTier;
+        const prog = getProgram(propsRef.current.shaderId, tier);
+        if (!prog) return null;
+
+        const maxLong = isSoftwareGl
+          ? EXPORT_MEMORY_LIMITS.softwareMaxLongEdge
+          : isMobileDevice
+            ? EXPORT_MEMORY_LIMITS.mobileMaxLongEdge
+            : isEmbedded
+              ? EXPORT_MEMORY_LIMITS.embeddedMaxLongEdge
+              : EXPORT_MEMORY_LIMITS.desktopMaxLongEdge;
+        const maxPx = isSoftwareGl
+          ? EXPORT_MEMORY_LIMITS.softwareMaxPixels
+          : isMobileDevice
+            ? EXPORT_MEMORY_LIMITS.mobileMaxPixels
+            : isEmbedded
+              ? EXPORT_MEMORY_LIMITS.embeddedMaxPixels
+              : EXPORT_MEMORY_LIMITS.desktopMaxPixels;
+
+        const srcW = Math.max(160, canvas.width);
+        const srcH = Math.max(120, canvas.height);
+        let scale = 1.0;
+        if (Math.max(srcW, srcH) > maxLong) {
+          scale = Math.min(scale, maxLong / Math.max(srcW, srcH));
+        }
+        if (srcW * srcH * scale * scale > maxPx) {
+          scale = Math.min(scale, Math.sqrt(maxPx / (srcW * srcH)));
+        }
+        const outW = Math.max(160, Math.round(srcW * scale));
+        const outH = Math.max(120, Math.round(srcH * scale));
+
+        const snapCanvas = document.createElement('canvas');
+        try {
+          // Render fresh frame directly to default framebuffer right before drawImage
+          renderPass(prog, null, effectiveTime, srcW, srcH, latestBands);
+          if (gl.getError() === gl.OUT_OF_MEMORY) {
+            releaseCanvasMemory(snapCanvas);
+            return null;
+          }
+
+          snapCanvas.width = outW;
+          snapCanvas.height = outH;
+          const ctx2d = snapCanvas.getContext('2d', {alpha: false});
+          if (!ctx2d) {
+            releaseCanvasMemory(snapCanvas);
+            return null;
+          }
+          ctx2d.imageSmoothingEnabled = true;
+          ctx2d.imageSmoothingQuality = 'high';
+          ctx2d.drawImage(canvas, 0, 0, outW, outH);
+          return snapCanvas;
+        } catch {
+          releaseCanvasMemory(snapCanvas);
+          return null;
+        }
       };
 
       let animId = 0;
@@ -333,26 +496,32 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
 
         const dt = Math.min(0.08, Math.max(0.001, (now - lastFrameNow) / 1000));
         lastFrameNow = now;
-        effectiveTime += dt * (propsRef.current.reducedMotion ? 0.4 : 1.0);
+        const reduced = propsRef.current.reducedMotion;
+        effectiveTime += dt * (reduced ? 0.45 : 1.0);
+
+        // Update audio envelopes in-place (zero React state updates, zero allocations)
+        latestBands = sampleBandsRef.current(now / 1000);
+        onBandsFrameRef.current?.(latestBands);
 
         frameCount++;
         if (now - fpsTimer >= 1000) {
           const fps = Math.round((frameCount * 1000) / (now - fpsTimer));
-          onFpsUpdateRef.current?.(fps);
           frameCount = 0;
           fpsTimer = now;
 
           // Adaptive step-down when Auto quality encounters sustained low FPS
           if (propsRef.current.qualityTier === 'auto' && !isSoftwareGl) {
             if (fps < 42 && dynamicDprScale > 0.65) {
-              dynamicDprScale = Math.max(0.65, dynamicDprScale - 0.1);
+              dynamicDprScale = Math.max(0.65, Number((dynamicDprScale - 0.1).toFixed(2)));
+              needsResolutionSync = true;
             } else if (fps >= 56 && dynamicDprScale < 1.0) {
-              dynamicDprScale = Math.min(1.0, dynamicDprScale + 0.05);
+              dynamicDprScale = Math.min(1.0, Number((dynamicDprScale + 0.05).toFixed(2)));
+              needsResolutionSync = true;
             }
           }
         }
 
-        syncCanvasResolution();
+        syncCanvasResolutionIfNeeded(false);
         const targetW = canvas.width;
         const targetH = canvas.height;
         const tier =
@@ -370,6 +539,18 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
         const isCrossfading =
           prevShaderId !== null && now - crossfadeStart < CROSSFADE_DURATION_MS;
 
+        // Advance continuous Mandelbrot Infinite Dive tour when active or crossfading
+        if (currentShaderId === 'mandelbrot-dive' || prevShaderId === 'mandelbrot-dive') {
+          mandelbrotProgress +=
+            dt * computeMandelbrotDiveRate(latestBands.bass, latestBands.energy, reduced);
+          writeMandelbrotTourState(
+            mandelbrotTour,
+            mandelbrotProgress,
+            latestBands.bass,
+            latestBands.mid,
+          );
+        }
+
         if (isCrossfading && prevShaderId && targetA && targetB && blendProgram) {
           const progress = Math.min(1.0, (now - crossfadeStart) / CROSSFADE_DURATION_MS);
           const mixFactor = progress * progress * (3.0 - 2.0 * progress);
@@ -378,8 +559,8 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
           const progCurrent = getProgram(currentShaderId, tier);
 
           if (progPrev && progCurrent) {
-            renderPass(progPrev, targetA.fbo, effectiveTime, targetW, targetH);
-            renderPass(progCurrent, targetB.fbo, effectiveTime, targetW, targetH);
+            renderPass(progPrev, targetA.fbo, effectiveTime, targetW, targetH, latestBands);
+            renderPass(progCurrent, targetB.fbo, effectiveTime, targetW, targetH, latestBands);
 
             gl.bindFramebuffer(gl.FRAMEBUFFER, null);
             gl.viewport(0, 0, targetW, targetH);
@@ -398,7 +579,7 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
             gl.drawArrays(gl.TRIANGLES, 0, 6);
           } else {
             const prog = getProgram(currentShaderId, tier);
-            if (prog) renderPass(prog, null, effectiveTime, targetW, targetH);
+            if (prog) renderPass(prog, null, effectiveTime, targetW, targetH, latestBands);
           }
 
           if (progress >= 1.0) {
@@ -408,8 +589,14 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
           prevShaderId = null;
           const prog = getProgram(currentShaderId, tier);
           if (prog) {
-            renderPass(prog, null, effectiveTime, targetW, targetH);
+            renderPass(prog, null, effectiveTime, targetW, targetH, latestBands);
           }
+        }
+
+        // Hot-frame tap for active WebM loop recording (no-op when idle)
+        const loopTap = loopCaptureCallbackRef.current;
+        if (loopTap) {
+          loopTap(canvas);
         }
 
         animId = requestAnimationFrame(loop);
@@ -421,6 +608,8 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
         cancelAnimationFrame(animId);
         stopObservingResize();
         captureFnRef.current = null;
+        loopCaptureCallbackRef.current = null;
+        loopPolicyFnRef.current = null;
         canvas.removeEventListener('webglcontextlost', onContextLost);
         canvas.removeEventListener('webglcontextrestored', onContextRestored);
         destroyRenderTarget(gl, targetA);
@@ -429,6 +618,7 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
         for (const p of programCache.values()) {
           gl.deleteProgram(p.program);
         }
+        programCache.clear();
         gl.deleteShader(sharedVs);
         gl.deleteBuffer(vbo);
         gl.deleteVertexArray(vao);

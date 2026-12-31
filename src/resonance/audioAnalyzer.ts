@@ -10,30 +10,51 @@ export const DEFAULT_ANALYZER_CONFIG: AudioAnalyzerConfig = {
   reducedMotion: false,
 };
 
-// Frequency bin calculations for AnalyserNode with fftSize = 1024 (binCount = 512)
-export function calculateFrequencyBandIndices(
-  sampleRate: number,
-  binCount: number,
-): {
+export interface FrequencyBandIndices {
   bassStart: number;
   bassEnd: number;
+  lowMidStart: number;
+  lowMidEnd: number;
+  highMidStart: number;
+  highMidEnd: number;
   midStart: number;
   midEnd: number;
   highStart: number;
   highEnd: number;
-} {
+}
+
+// Frequency bin calculations for AnalyserNode (supports 512 / 1024 bin counts cleanly)
+export function calculateFrequencyBandIndices(
+  sampleRate: number,
+  binCount: number,
+): FrequencyBandIndices {
   const binWidth = sampleRate / (binCount * 2);
   const freqToBin = (freq: number) =>
     Math.min(binCount - 1, Math.max(0, Math.floor(freq / binWidth)));
 
   const bassStart = freqToBin(20);
   const bassEnd = Math.max(bassStart + 1, freqToBin(160));
-  const midStart = bassEnd;
-  const midEnd = Math.max(midStart + 1, freqToBin(2000));
-  const highStart = midEnd;
+  const lowMidStart = bassEnd;
+  const lowMidEnd = Math.max(lowMidStart + 1, freqToBin(750));
+  const highMidStart = lowMidEnd;
+  const highMidEnd = Math.max(highMidStart + 1, freqToBin(2800));
+  const midStart = lowMidStart;
+  const midEnd = highMidEnd;
+  const highStart = highMidEnd;
   const highEnd = Math.max(highStart + 1, freqToBin(16000));
 
-  return {bassStart, bassEnd, midStart, midEnd, highStart, highEnd};
+  return {
+    bassStart,
+    bassEnd,
+    lowMidStart,
+    lowMidEnd,
+    highMidStart,
+    highMidEnd,
+    midStart,
+    midEnd,
+    highStart,
+    highEnd,
+  };
 }
 
 // Compute average energy in a frequency bin range from normalized [0..255] byte array
@@ -49,43 +70,70 @@ export function averageBinRange(data: Uint8Array, start: number, end: number): n
 }
 
 // Apply separate attack and release exponential damping
-export function dampBand(current: number, target: number, attackRate: number, releaseRate: number): number {
+export function dampBand(
+  current: number,
+  target: number,
+  attackRate: number,
+  releaseRate: number,
+): number {
   if (target > current) {
     return current + (target - current) * attackRate;
   }
   return current + (target - current) * releaseRate;
 }
 
-// Procedural multi-frequency LFO generator for Silent Drift fallback
-export function computeSilentDriftBands(timeSec: number, reducedMotion = false): AudioBands {
+// Write procedural multi-frequency LFO bands for Silent Drift into target (zero per-frame allocations)
+export function writeSilentDriftBands(
+  out: AudioBands,
+  timeSec: number,
+  reducedMotion = false,
+): AudioBands {
   const motionFactor = reducedMotion ? 0.42 : 1.0;
-  const speed = 0.68;
+  const speed = 0.62;
   const t = timeSec * speed;
 
-  // Multi-frequency asymmetric superposition for organic contemplative motion
-  const lfo1 = 0.5 + 0.5 * Math.sin(t * 0.62 + 0.3);
-  const lfo2 = 0.5 + 0.5 * Math.sin(t * 1.15 + 1.4);
-  const lfo3 = 0.5 + 0.5 * Math.sin(t * 1.88 + 2.7);
-  const lfoBeat = Math.pow(Math.max(0, Math.sin(t * 0.92)), 6.0);
+  // Multi-frequency asymmetric superposition for organic contemplative breathing
+  const lfo1 = 0.5 + 0.5 * Math.sin(t * 0.56 + 0.3);
+  const lfo2 = 0.5 + 0.5 * Math.sin(t * 0.94 + 1.4);
+  const lfo3 = 0.5 + 0.5 * Math.sin(t * 1.38 + 2.5);
+  const lfo4 = 0.5 + 0.5 * Math.sin(t * 1.85 + 3.7);
+  const lfoBeat = Math.pow(Math.max(0, Math.sin(t * 0.86)), 6.0);
 
-  const baseBass = 0.24 + 0.42 * (lfo1 * 0.65 + lfo2 * 0.35);
-  const baseMid = 0.20 + 0.38 * (lfo2 * 0.60 + lfo3 * 0.40);
-  const baseHigh = 0.16 + 0.32 * (lfo3 * 0.65 + lfo1 * 0.35);
+  const bass = (0.22 + 0.40 * (lfo1 * 0.68 + lfo2 * 0.32)) * motionFactor;
+  const lowMid = (0.20 + 0.36 * (lfo2 * 0.64 + lfo3 * 0.36)) * motionFactor;
+  const highMid = (0.18 + 0.34 * (lfo3 * 0.60 + lfo4 * 0.40)) * motionFactor;
+  const mid = lowMid * 0.55 + highMid * 0.45;
+  const high = (0.15 + 0.30 * (lfo4 * 0.62 + lfo1 * 0.38)) * motionFactor;
+  const energy = bass * 0.36 + lowMid * 0.24 + highMid * 0.22 + high * 0.18;
+  const beat = lfoBeat * (reducedMotion ? 0.22 : 0.62);
 
-  const bass = baseBass * motionFactor;
-  const mid = baseMid * motionFactor;
-  const high = baseHigh * motionFactor;
-  const energy = bass * 0.45 + mid * 0.35 + high * 0.20;
-  const beat = lfoBeat * (reducedMotion ? 0.25 : 0.70);
+  out.bass = bass;
+  out.lowMid = lowMid;
+  out.highMid = highMid;
+  out.mid = mid;
+  out.high = high;
+  out.energy = energy;
+  out.beat = beat;
+  out.rawRms = energy;
+  return out;
+}
 
-  return {
-    bass,
-    mid,
-    high,
-    energy,
-    beat,
-    rawRms: energy,
-  };
+// Pure allocating helper for unit tests and stateless callers
+export function computeSilentDriftBands(timeSec: number, reducedMotion = false): AudioBands {
+  return writeSilentDriftBands(
+    {
+      bass: 0,
+      lowMid: 0,
+      highMid: 0,
+      mid: 0,
+      high: 0,
+      energy: 0,
+      beat: 0,
+      rawRms: 0,
+    },
+    timeSec,
+    reducedMotion,
+  );
 }
 
 export class AudioReactiveEngine {
@@ -98,8 +146,26 @@ export class AudioReactiveEngine {
   private audioObjectUrl: string | null = null;
   private freqData: Uint8Array<ArrayBuffer> = new Uint8Array(1024);
 
-  private currentBands: AudioBands = {
+  // Cached frequency index bounds (recomputed only when sampleRate/binCount changes)
+  private cachedSampleRate = 0;
+  private cachedBinCount = 0;
+  private cachedIndices: FrequencyBandIndices | null = null;
+
+  private readonly driftScratch: AudioBands = {
     bass: 0,
+    lowMid: 0,
+    highMid: 0,
+    mid: 0,
+    high: 0,
+    energy: 0,
+    beat: 0,
+    rawRms: 0,
+  };
+
+  private readonly currentBands: AudioBands = {
+    bass: 0,
+    lowMid: 0,
+    highMid: 0,
     mid: 0,
     high: 0,
     energy: 0,
@@ -138,6 +204,10 @@ export class AudioReactiveEngine {
     return this.activeMode;
   }
 
+  public getCurrentBands(): Readonly<AudioBands> {
+    return this.currentBands;
+  }
+
   public onStatusChange(listener: (status: AudioInputStatus) => void): () => void {
     this.statusListeners.add(listener);
     listener(this.lastStatus);
@@ -166,14 +236,13 @@ export class AudioReactiveEngine {
     if (!this.analyser) {
       this.analyser = this.audioCtx.createAnalyser();
       this.analyser.fftSize = 2048;
-      this.analyser.smoothingTimeConstant = 0.55;
+      this.analyser.smoothingTimeConstant = 0.68;
       this.freqData = new Uint8Array(this.analyser.frequencyBinCount);
     }
     return this.audioCtx;
   }
 
   public async setMode(mode: AudioInputMode, file?: File): Promise<void> {
-    // Teardown previous input
     this.teardownCurrentInput();
 
     this.activeMode = mode;
@@ -220,7 +289,7 @@ export class AudioReactiveEngine {
           audio: true,
         });
 
-        // DRM REALITY REQUIREMENT: Immediately stop and discard video tracks
+        // Immediately stop and discard video tracks
         const videoTracks = stream.getVideoTracks();
         for (const track of videoTracks) {
           track.stop();
@@ -238,7 +307,6 @@ export class AudioReactiveEngine {
         const source = ctx.createMediaStreamSource(stream);
         source.connect(this.analyser);
 
-        // Listen for user ending the stream via browser chrome UI
         audioTracks[0].addEventListener('ended', () => {
           this.setMode('silent');
         });
@@ -258,7 +326,6 @@ export class AudioReactiveEngine {
         audio.loop = true;
         this.audioElement = audio;
 
-        // Connect media element to both analyser and destination for listening
         this.mediaElementSource = ctx.createMediaElementSource(audio);
         this.mediaElementSource.connect(this.analyser);
         this.analyser.connect(ctx.destination);
@@ -320,7 +387,10 @@ export class AudioReactiveEngine {
 
   public seekFileAudio(timeSec: number): void {
     if (this.audioElement && isFinite(timeSec)) {
-      this.audioElement.currentTime = Math.max(0, Math.min(timeSec, this.audioElement.duration || 0));
+      this.audioElement.currentTime = Math.max(
+        0,
+        Math.min(timeSec, this.audioElement.duration || 0),
+      );
     }
   }
 
@@ -333,82 +403,125 @@ export class AudioReactiveEngine {
     return false;
   }
 
+  /**
+   * Updates all frequency envelopes in-place (zero per-frame heap allocations).
+   */
   public update(timeSec: number): AudioBands {
-    const dt = this.lastUpdateTime > 0 ? Math.min(0.08, Math.max(0.001, timeSec - this.lastUpdateTime)) : 1 / 60;
+    const dt =
+      this.lastUpdateTime > 0
+        ? Math.min(0.08, Math.max(0.001, timeSec - this.lastUpdateTime))
+        : 1 / 60;
     this.lastUpdateTime = timeSec;
 
     const isFilePaused = this.activeMode === 'file' && (this.audioElement?.paused ?? true);
     if (this.activeMode === 'silent' || isFilePaused || !this.analyser) {
-      const targetDrift = computeSilentDriftBands(timeSec, this.config.reducedMotion);
-      const blendAlpha = 1 - Math.exp(-dt * 4.5);
-      this.currentBands = {
-        bass: dampBand(this.currentBands.bass, targetDrift.bass, blendAlpha, blendAlpha),
-        mid: dampBand(this.currentBands.mid, targetDrift.mid, blendAlpha, blendAlpha),
-        high: dampBand(this.currentBands.high, targetDrift.high, blendAlpha, blendAlpha),
-        energy: dampBand(this.currentBands.energy, targetDrift.energy, blendAlpha, blendAlpha),
-        beat: dampBand(this.currentBands.beat, targetDrift.beat, blendAlpha, blendAlpha),
-        rawRms: targetDrift.rawRms,
-      };
+      const drift = writeSilentDriftBands(
+        this.driftScratch,
+        timeSec,
+        this.config.reducedMotion,
+      );
+      const blendAlpha = 1 - Math.exp(-dt * 3.8);
+      this.currentBands.bass = dampBand(this.currentBands.bass, drift.bass, blendAlpha, blendAlpha);
+      this.currentBands.lowMid = dampBand(
+        this.currentBands.lowMid,
+        drift.lowMid,
+        blendAlpha,
+        blendAlpha,
+      );
+      this.currentBands.highMid = dampBand(
+        this.currentBands.highMid,
+        drift.highMid,
+        blendAlpha,
+        blendAlpha,
+      );
+      this.currentBands.mid = dampBand(this.currentBands.mid, drift.mid, blendAlpha, blendAlpha);
+      this.currentBands.high = dampBand(this.currentBands.high, drift.high, blendAlpha, blendAlpha);
+      this.currentBands.energy = dampBand(
+        this.currentBands.energy,
+        drift.energy,
+        blendAlpha,
+        blendAlpha,
+      );
+      this.currentBands.beat = dampBand(this.currentBands.beat, drift.beat, blendAlpha, blendAlpha);
+      this.currentBands.rawRms = drift.rawRms;
       return this.currentBands;
     }
 
-    // Capture frequency spectrum
     this.analyser.getByteFrequencyData(this.freqData);
 
     const sampleRate = this.audioCtx?.sampleRate || 48000;
     const binCount = this.analyser.frequencyBinCount;
-    const {bassStart, bassEnd, midStart, midEnd, highStart, highEnd} =
-      calculateFrequencyBandIndices(sampleRate, binCount);
+    if (
+      !this.cachedIndices ||
+      this.cachedSampleRate !== sampleRate ||
+      this.cachedBinCount !== binCount
+    ) {
+      this.cachedIndices = calculateFrequencyBandIndices(sampleRate, binCount);
+      this.cachedSampleRate = sampleRate;
+      this.cachedBinCount = binCount;
+    }
+    const idx = this.cachedIndices;
 
-    const rawBass = averageBinRange(this.freqData, bassStart, bassEnd);
-    const rawMid = averageBinRange(this.freqData, midStart, midEnd);
-    const rawHigh = averageBinRange(this.freqData, highStart, highEnd);
-    const rawEnergy = rawBass * 0.45 + rawMid * 0.35 + rawHigh * 0.2;
+    const rawBass = averageBinRange(this.freqData, idx.bassStart, idx.bassEnd);
+    const rawLowMid = averageBinRange(this.freqData, idx.lowMidStart, idx.lowMidEnd);
+    const rawHighMid = averageBinRange(this.freqData, idx.highMidStart, idx.highMidEnd);
+    const rawHigh = averageBinRange(this.freqData, idx.highStart, idx.highEnd);
+    const rawEnergy =
+      rawBass * 0.36 + rawLowMid * 0.24 + rawHighMid * 0.22 + rawHigh * 0.18;
 
-    // Apply sensitivity scaling
     const sens = this.config.sensitivity;
-    const targetBass = Math.min(1.0, rawBass * sens * 1.3);
-    const targetMid = Math.min(1.0, rawMid * sens * 1.15);
-    const targetHigh = Math.min(1.0, rawHigh * sens * 1.4);
-    const targetEnergy = Math.min(1.0, rawEnergy * sens);
+    const targetBass = Math.min(1.0, rawBass * sens * 1.25);
+    const targetLowMid = Math.min(1.0, rawLowMid * sens * 1.18);
+    const targetHighMid = Math.min(1.0, rawHighMid * sens * 1.22);
+    const targetHigh = Math.min(1.0, rawHigh * sens * 1.38);
+    const targetEnergy = Math.min(1.0, rawEnergy * sens * 1.08);
 
-    // Frame-rate-independent exponential attack/release smoothing
-    // Attack is responsive yet organic; release decays smoothly without jitter or micro-strobing
-    const attackRate = this.config.reducedMotion ? 12.0 : 22.0;
-    const attackRateHigh = this.config.reducedMotion ? 9.0 : 16.0;
-    const releaseRate = this.config.reducedMotion ? 3.0 : 5.2;
+    // Musical exponential attack/release envelopes: responsive rise, unhurried glide decay
+    const reduced = this.config.reducedMotion;
+    const bassAttack = 1 - Math.exp(-dt * (reduced ? 7.5 : 13.0));
+    const bassRelease = 1 - Math.exp(-dt * (reduced ? 2.2 : 3.4));
 
-    const attackAlpha = 1 - Math.exp(-dt * attackRate);
-    const attackAlphaHigh = 1 - Math.exp(-dt * attackRateHigh);
-    const releaseAlpha = 1 - Math.exp(-dt * releaseRate);
+    const midAttack = 1 - Math.exp(-dt * (reduced ? 6.5 : 10.5));
+    const midRelease = 1 - Math.exp(-dt * (reduced ? 2.0 : 2.9));
 
-    const smoothBass = dampBand(this.currentBands.bass, targetBass, attackAlpha, releaseAlpha);
-    const smoothMid = dampBand(this.currentBands.mid, targetMid, attackAlpha, releaseAlpha);
-    const smoothHigh = dampBand(this.currentBands.high, targetHigh, attackAlphaHigh, releaseAlpha);
-    const smoothEnergy = dampBand(this.currentBands.energy, targetEnergy, attackAlpha, releaseAlpha);
+    const highAttack = 1 - Math.exp(-dt * (reduced ? 6.0 : 9.5));
+    const highRelease = 1 - Math.exp(-dt * (reduced ? 2.4 : 3.6));
 
-    // Adaptive beat onset detection via spectral flux / bass acceleration
+    const energyAttack = 1 - Math.exp(-dt * (reduced ? 4.0 : 6.2));
+    const energyRelease = 1 - Math.exp(-dt * (reduced ? 1.6 : 2.2));
+
+    const smoothBass = dampBand(this.currentBands.bass, targetBass, bassAttack, bassRelease);
+    const smoothLowMid = dampBand(this.currentBands.lowMid, targetLowMid, midAttack, midRelease);
+    const smoothHighMid = dampBand(this.currentBands.highMid, targetHighMid, midAttack, midRelease);
+    const smoothHigh = dampBand(this.currentBands.high, targetHigh, highAttack, highRelease);
+    const smoothEnergy = dampBand(
+      this.currentBands.energy,
+      targetEnergy,
+      energyAttack,
+      energyRelease,
+    );
+
+    // Adaptive beat onset detection via smoothed bass flux
     const bassFlux = Math.max(0, targetBass - this.prevBassEnergy);
     this.prevBassEnergy = targetBass;
 
-    const beatThreshold = this.config.reducedMotion ? 0.20 : 0.13;
+    const beatThreshold = reduced ? 0.21 : 0.14;
     if (bassFlux > beatThreshold) {
-      // Soft onset ramp rather than a hard single-frame white flash
-      const onset = Math.min(1.0, (bassFlux - beatThreshold) * 3.2 + 0.38);
+      const onset = Math.min(1.0, (bassFlux - beatThreshold) * 2.8 + 0.34);
       this.beatDecay = Math.max(this.beatDecay, onset);
     } else {
-      const beatDecayRate = this.config.reducedMotion ? 4.8 : 3.6;
+      const beatDecayRate = reduced ? 4.2 : 3.0;
       this.beatDecay = Math.max(0, this.beatDecay * Math.exp(-dt * beatDecayRate));
     }
 
-    this.currentBands = {
-      bass: smoothBass,
-      mid: smoothMid,
-      high: smoothHigh,
-      energy: smoothEnergy,
-      beat: this.beatDecay,
-      rawRms: rawEnergy,
-    };
+    this.currentBands.bass = smoothBass;
+    this.currentBands.lowMid = smoothLowMid;
+    this.currentBands.highMid = smoothHighMid;
+    this.currentBands.mid = smoothLowMid * 0.55 + smoothHighMid * 0.45;
+    this.currentBands.high = smoothHigh;
+    this.currentBands.energy = smoothEnergy;
+    this.currentBands.beat = this.beatDecay;
+    this.currentBands.rawRms = rawEnergy;
 
     return this.currentBands;
   }

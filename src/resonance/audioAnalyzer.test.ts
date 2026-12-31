@@ -1,24 +1,29 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  AudioReactiveEngine,
   averageBinRange,
   calculateFrequencyBandIndices,
   computeSilentDriftBands,
   dampBand,
 } from './audioAnalyzer';
 
-test('calculateFrequencyBandIndices produces ordered, non-empty frequency bands', () => {
-  const bands48k = calculateFrequencyBandIndices(48000, 512);
+test('calculateFrequencyBandIndices produces ordered, non-empty 4-band frequency ranges', () => {
+  const bands48k = calculateFrequencyBandIndices(48000, 1024);
   assert.ok(bands48k.bassStart >= 0);
   assert.ok(bands48k.bassEnd > bands48k.bassStart);
-  assert.ok(bands48k.midStart === bands48k.bassEnd);
-  assert.ok(bands48k.midEnd > bands48k.midStart);
-  assert.ok(bands48k.highStart === bands48k.midEnd);
-  assert.ok(bands48k.highEnd <= 512);
+  assert.equal(bands48k.lowMidStart, bands48k.bassEnd);
+  assert.ok(bands48k.lowMidEnd > bands48k.lowMidStart);
+  assert.equal(bands48k.highMidStart, bands48k.lowMidEnd);
+  assert.ok(bands48k.highMidEnd > bands48k.highMidStart);
+  assert.equal(bands48k.midStart, bands48k.lowMidStart);
+  assert.equal(bands48k.midEnd, bands48k.highMidEnd);
+  assert.equal(bands48k.highStart, bands48k.highMidEnd);
+  assert.ok(bands48k.highEnd <= 1024);
   assert.ok(bands48k.highEnd > bands48k.highStart);
 
   const bands44k = calculateFrequencyBandIndices(44100, 512);
-  assert.ok(bands44k.highEnd > bands44k.midEnd);
+  assert.ok(bands44k.highEnd > bands44k.highMidEnd);
 });
 
 test('averageBinRange handles valid ranges and edge bounds', () => {
@@ -44,10 +49,12 @@ test('dampBand applies faster attack and smoother release damping', () => {
   assert.equal(release, 0.2 + (0.1 - 0.2) * 0.1);
 });
 
-test('computeSilentDriftBands stays normalized within [0, 1] and respects reduced motion', () => {
+test('computeSilentDriftBands stays normalized within [0, 1] across all 4 bands and respects reduced motion', () => {
   for (let t = 0; t < 10; t += 0.5) {
     const normal = computeSilentDriftBands(t, false);
     assert.ok(normal.bass >= 0 && normal.bass <= 1.0);
+    assert.ok(normal.lowMid >= 0 && normal.lowMid <= 1.0);
+    assert.ok(normal.highMid >= 0 && normal.highMid <= 1.0);
     assert.ok(normal.mid >= 0 && normal.mid <= 1.0);
     assert.ok(normal.high >= 0 && normal.high <= 1.0);
     assert.ok(normal.energy >= 0 && normal.energy <= 1.0);
@@ -55,6 +62,17 @@ test('computeSilentDriftBands stays normalized within [0, 1] and respects reduce
 
     const reduced = computeSilentDriftBands(t, true);
     assert.ok(reduced.bass <= normal.bass + 1e-6);
+    assert.ok(reduced.lowMid <= normal.lowMid + 1e-6);
+    assert.ok(reduced.highMid <= normal.highMid + 1e-6);
     assert.ok(reduced.energy <= normal.energy + 1e-6);
   }
+});
+
+test('AudioReactiveEngine.update reuses band state in-place with zero per-frame allocations', () => {
+  const engine = new AudioReactiveEngine({sensitivity: 1.0, reducedMotion: false});
+  const first = engine.update(1.0);
+  const second = engine.update(1.016);
+  assert.equal(first, second);
+  assert.ok(second.bass > 0 && second.lowMid > 0 && second.highMid > 0);
+  engine.destroy();
 });

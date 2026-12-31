@@ -8,9 +8,18 @@ export type ResonanceShaderId =
   | 'nova'
   | 'mandelbulb'
   | 'menger'
-  | 'kaliset';
+  | 'kaliset'
+  | 'mandelbox'
+  | 'kifs-cathedral'
+  | 'apollonian-spheres'
+  | 'gyroid-tunnel'
+  | 'mandelbrot-dive';
 
 export type ResonancePaletteId =
+  | 'patina-alabaster'
+  | 'obsidian-cinnabar'
+  | 'lapis-parchment'
+  | 'celadon-pewter'
   | 'antique-gold'
   | 'brushed-silver'
   | 'turquoise-slate'
@@ -18,10 +27,12 @@ export type ResonancePaletteId =
 
 export interface AudioBands {
   bass: number;     // 0.0 - 1.0 (sub + low-end ~20-160 Hz)
-  mid: number;      // 0.0 - 1.0 (body / vocals / instruments ~160-2000 Hz)
-  high: number;     // 0.0 - 1.0 (presence / air / percussion ~2000-16000 Hz)
-  energy: number;   // 0.0 - 1.0 (weighted overall loudness envelope)
-  beat: number;     // 0.0 - 1.0 (adaptive onset flux pulse with fast attack & exponential decay)
+  lowMid: number;   // 0.0 - 1.0 (warm body / chords ~160-750 Hz)
+  highMid: number;  // 0.0 - 1.0 (harmonics / voices / melody ~750-2800 Hz)
+  mid: number;      // 0.0 - 1.0 (blended midrange ~160-2800 Hz for legacy shaders)
+  high: number;     // 0.0 - 1.0 (treble / air / shimmer ~2800-16000 Hz)
+  energy: number;   // 0.0 - 1.0 (gentle smoothed overall loudness envelope)
+  beat: number;     // 0.0 - 1.0 (adaptive onset flux pulse with smooth attack & decay)
   rawRms: number;   // 0.0 - 1.0 (unfiltered audio root mean square)
 }
 
@@ -41,8 +52,10 @@ export interface ShaderDescriptor {
   id: ResonanceShaderId;
   index: number;
   keyNumber: string;
+  keyCode: string;
   name: string;
-  category: '2D Analytical' | '3D Raymarched SDF';
+  shortName: string;
+  category: '2D Analytical' | '3D Raymarched SDF' | '2D + Pseudo-3D Dive';
   formula: string;
   description: string;
   reactiveDescription: string;
@@ -53,72 +66,146 @@ export const RESONANCE_SHADERS: readonly ShaderDescriptor[] = [
     id: 'chladni',
     index: 0,
     keyNumber: '1',
+    keyCode: 'Digit1',
     name: 'Chladni Plate',
+    shortName: 'Chladni',
     category: '2D Analytical',
     formula: 'a·sin(nπx)sin(mπy) - b·sin(mπx)sin(nπy) = 0',
     description: 'Standing-wave nodal acoustic interference plate with metallic powder dispersion.',
-    reactiveDescription: 'Bass & Mid modulate harmonic mode integers; High sharpens nodal ridges.',
+    reactiveDescription: 'Bass & Mid modulate harmonic mode integers; Treble sharpens nodal ridges.',
   },
   {
     id: 'apollonian',
     index: 1,
     keyNumber: '2',
+    keyCode: 'Digit2',
     name: 'Apollonian Gasket',
+    shortName: 'Gasket',
     category: '2D Analytical',
     formula: 'z ↦ r²(z - c)/|z - c|² + c',
     description: 'Recursive circle-packing inversion fractal with gilded hairline boundaries.',
-    reactiveDescription: 'Bass breathes curvature radius; Mid rotates inversion angle; High ignites rim shimmer.',
+    reactiveDescription: 'Bass breathes curvature radius; Mid rotates inversion angle; Treble ignites rim shimmer.',
   },
   {
     id: 'nova',
     index: 2,
     keyNumber: '3',
+    keyCode: 'Digit3',
     name: 'Nova Fractal',
+    shortName: 'Nova',
     category: '2D Analytical',
     formula: 'z_{k+1} = z_k - R·f(z)/f\'(z) + c',
     description: 'Relaxed Newton-Raphson complex-plane basins with intricate filament boundaries.',
-    reactiveDescription: 'Bass shifts relaxation parameter; Mid sweeps root phase; High intensifies edge glint.',
+    reactiveDescription: 'Bass shifts relaxation parameter; Mid sweeps root phase; Treble intensifies edge glint.',
   },
   {
     id: 'mandelbulb',
     index: 3,
     keyNumber: '4',
+    keyCode: 'Digit4',
     name: 'Mandelbulb 3D',
+    shortName: 'Mandelbulb',
     category: '3D Raymarched SDF',
     formula: 'v ↦ v^8 + c (spherical triplex coordinate fold)',
-    description: 'Sculpted power-8 triplex bulb with deep shadow crevices and specular rim illumination.',
-    reactiveDescription: 'Bass pulses breathing scale; Mid orbits camera azimuth; High blooms rim glow & AO.',
+    description: 'Sculpted power-8 triplex bulb with deep shadow crevices and satin rim illumination.',
+    reactiveDescription: 'Bass pulses breathing scale; Mid orbits camera azimuth; Treble blooms rim gleam.',
   },
   {
     id: 'menger',
     index: 4,
     keyNumber: '5',
+    keyCode: 'Digit5',
     name: 'Menger Arches',
+    shortName: 'Menger',
     category: '3D Raymarched SDF',
     formula: 'Sponge cube subdivision + Kleinian hyperbolic lattice',
     description: 'Vaulted architectural colonnade with layered slate depth fog and geometric pillars.',
-    reactiveDescription: 'Bass dilates arch spans; Mid drifts flight forward; High highlights edge fissures.',
+    reactiveDescription: 'Bass dilates arch spans; Mid drifts flight forward; Treble highlights edge fissures.',
   },
   {
     id: 'kaliset',
     index: 5,
     keyNumber: '6',
+    keyCode: 'Digit6',
     name: 'Kaliset 3D IFS',
+    shortName: 'Kaliset',
     category: '3D Raymarched SDF',
     formula: 'x ↦ |x|/|x|² · S - C (iterated kaleidoscopic fold)',
     description: 'Kaleidoscopic iterated function system with crystalline folding planes.',
-    reactiveDescription: 'Bass modulates fold offset; Mid tumbles lattice rotation; High sparks cavity reflections.',
+    reactiveDescription: 'Bass modulates fold offset; Mid tumbles lattice rotation; Treble sparks cavity reflections.',
+  },
+  {
+    id: 'mandelbox',
+    index: 6,
+    keyNumber: '7',
+    keyCode: 'Digit7',
+    name: 'Mandelbox Lattice',
+    shortName: 'Mandelbox',
+    category: '3D Raymarched SDF',
+    formula: 'v ↦ s·sphereFold(boxFold(v)) + c',
+    description: 'Brushed architectural vaults and stepped alcoves carved from mineral stone and brass.',
+    reactiveDescription: 'Bass breathes vault scale and gallery depth; Mids glide camera drift; Treble gleams stepped bevels.',
+  },
+  {
+    id: 'kifs-cathedral',
+    index: 7,
+    keyNumber: '8',
+    keyCode: 'Digit8',
+    name: 'KIFS Folded Cathedral',
+    shortName: 'Cathedral',
+    category: '3D Raymarched SDF',
+    formula: 'Kaleidoscopic octahedral origami vault folds',
+    description: 'Crisp folded stone origami arches opening and contracting inside a vaulted chamber.',
+    reactiveDescription: 'Low- & High-Mid open folded origami arches smoothly; Bass lifts vault ribs; Treble kisses carved ridges.',
+  },
+  {
+    id: 'apollonian-spheres',
+    index: 8,
+    keyNumber: '9',
+    keyCode: 'Digit9',
+    name: 'Apollonian Sphere Packing',
+    shortName: 'Orrery Spheres',
+    category: '3D Raymarched SDF',
+    formula: 'p ↦ s·wrap(p)/|wrap(p)|² (3D sphere inversion)',
+    description: 'Nested ivory-and-bronze planetary spheres evoking literal orrery mechanics in deep space.',
+    reactiveDescription: 'Bass breathes planetary packing curvature; Mids rotate the orrery azimuth; Treble catches bronze meridians.',
+  },
+  {
+    id: 'gyroid-tunnel',
+    index: 9,
+    keyNumber: '0',
+    keyCode: 'Digit0',
+    name: 'Gyroid / Schwarz D Tunnel',
+    shortName: 'Gyroid Tunnel',
+    category: '3D Raymarched SDF',
+    formula: 'sin(x)cos(y) + sin(y)cos(z) + sin(z)cos(x) = 0',
+    description: 'Sculpted ceramic-and-bone minimal-surface acoustic tunnels gliding forward with the beat.',
+    reactiveDescription: 'Bass & Beat drive smooth forward glide; Mids morph Gyroid/Schwarz D relief; Treble glazes curved walls.',
+  },
+  {
+    id: 'mandelbrot-dive',
+    index: 10,
+    keyNumber: '-',
+    keyCode: 'Minus',
+    name: 'Mandelbrot Infinite Dive',
+    shortName: 'Mandelbrot Dive',
+    category: '2D + Pseudo-3D Dive',
+    formula: 'z_{k+1} = z_k² + c (double-single relief + harmonic arcs)',
+    description: 'Continuous deep-zoom tour through curated Mandelbrot landmarks with carved relief, dust motes, and harmonic ribbons.',
+    reactiveDescription: 'Bass pulses dive cadence; Low- & High-Mid flow silk-and-brass ribbons; Treble lifts satin relief and drifting dust.',
   },
 ];
 
 export interface ResonancePalette {
   id: ResonancePaletteId;
   name: string;
+  shortName: string;
   subtitle: string;
-  ground: string;      // 60% dominant neutral canvas
-  mid: string;         // 30% structural surfaces
-  highlight: string;   // 10% specular / rim accent
-  accent: string;      // vibrant pulse point
+  group: 'mineral' | 'studio';
+  ground: string;      // 60% dominant neutral canvas (deep matte shadow)
+  mid: string;         // 30% structural matte pigment surface
+  highlight: string;   // 10% soft satin mineral highlight
+  accent: string;      // restrained metallic / mineral gleam
   groundRgb: [number, number, number];
   midRgb: [number, number, number];
   highlightRgb: [number, number, number];

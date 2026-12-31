@@ -3,20 +3,25 @@ import test from 'node:test';
 import {getResonancePalette, RESONANCE_PALETTES} from './palettes';
 import type {ResonancePaletteId} from './types';
 
-test('all resonance palettes have valid normalized rgb values and non-empty metadata', () => {
+test('all 8 resonance palettes have valid normalized rgb values and heirloom matte-mineral bounds', () => {
   const expectedIds: ResonancePaletteId[] = [
+    'patina-alabaster',
+    'obsidian-cinnabar',
+    'lapis-parchment',
+    'celadon-pewter',
     'antique-gold',
     'brushed-silver',
     'turquoise-slate',
     'crimson-ash',
   ];
 
-  assert.equal(RESONANCE_PALETTES.length, 4);
+  assert.equal(RESONANCE_PALETTES.length, 8);
 
   for (const id of expectedIds) {
     const pal = getResonancePalette(id);
     assert.equal(pal.id, id);
     assert.ok(pal.name.length > 0);
+    assert.ok(pal.shortName.length > 0);
     assert.ok(pal.subtitle.length > 0);
 
     for (const rgb of [pal.groundRgb, pal.midRgb, pal.highlightRgb, pal.accentRgb]) {
@@ -26,14 +31,19 @@ test('all resonance palettes have valid normalized rgb values and non-empty meta
       }
     }
 
-    // Verify dark charcoal/slate grounds for all palettes (ground lightness under 0.12)
-    const groundLightness = 0.2126 * pal.groundRgb[0] + 0.7152 * pal.groundRgb[1] + 0.0722 * pal.groundRgb[2];
-    assert.ok(groundLightness < 0.12, `${id} ground is not a deep dark charcoal/slate base`);
+    // Verify deep charcoal/soot/slate grounds for all palettes (ground lightness under 0.12)
+    const groundLightness =
+      0.2126 * pal.groundRgb[0] + 0.7152 * pal.groundRgb[1] + 0.0722 * pal.groundRgb[2];
+    assert.ok(groundLightness < 0.12, `${id} ground is not a deep dark matte base`);
   }
+
+  // Verify the 4 new Artisan's Orrery matte-mineral palettes are grouped cleanly
+  const mineralGroup = RESONANCE_PALETTES.filter((p) => p.group === 'mineral');
+  assert.equal(mineralGroup.length, 4);
 });
 
 test('getResonancePalette falls back gracefully on unknown id', () => {
   // @ts-expect-error testing unknown id fallback
   const fallback = getResonancePalette('unknown-palette');
-  assert.equal(fallback.id, 'antique-gold');
+  assert.equal(fallback.id, 'patina-alabaster');
 });

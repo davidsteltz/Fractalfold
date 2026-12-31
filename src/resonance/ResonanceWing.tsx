@@ -1,9 +1,11 @@
 import {
   ArrowLeft,
+  Camera,
   Cast,
   Eye,
   EyeOff,
   FileAudio,
+  Film,
   HelpCircle,
   Maximize2,
   Mic,
@@ -12,13 +14,22 @@ import {
   Pause,
   Play,
   SlidersHorizontal,
+  Square,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {AudioReactiveEngine} from './audioAnalyzer';
+import {
+  createExportConcurrencyGate,
+  DEFAULT_LOOP_DURATION_SEC,
+  detectLoopExportSupport,
+  embedPngTextMetadata,
+  releaseCanvasMemory,
+} from '../fractal/export';
+import {startCanvasLoopRecording, type LoopRecorderController} from '../fractal/loopRecorder';
 import {isEmbeddedPreviewContext} from '../fractal/previewSafety';
+import {AudioReactiveEngine} from './audioAnalyzer';
 import {RESONANCE_PALETTES} from './palettes';
 import {ResonanceCanvas, type ResonanceCanvasHandle} from './ResonanceCanvas';
 import {
@@ -42,10 +53,22 @@ function formatAudioTime(seconds?: number): string {
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
+const FEATURED_WHISPER_IDS: readonly ResonanceShaderId[] = [
+  'mandelbrot-dive',
+  'mandelbox',
+  'kifs-cathedral',
+  'apollonian-spheres',
+  'gyroid-tunnel',
+];
+
+const NEW_SHADER_IDS = new Set<ResonanceShaderId>(FEATURED_WHISPER_IDS);
+
 export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
   const isEmbedded = useMemo(() => isEmbeddedPreviewContext(), []);
-  const [shaderId, setShaderId] = useState<ResonanceShaderId>('chladni');
-  const [paletteId, setPaletteId] = useState<ResonancePaletteId>('antique-gold');
+  const loopSupport = useMemo(() => detectLoopExportSupport(), []);
+
+  const [shaderId, setShaderId] = useState<ResonanceShaderId>('mandelbrot-dive');
+  const [paletteId, setPaletteId] = useState<ResonancePaletteId>('patina-alabaster');
   const [qualityTier, setQualityTier] = useState<QualityTier>(() =>
     isEmbeddedPreviewContext() ? 'light' : 'auto',
   );
@@ -61,7 +84,12 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
   const [drmModalOpen, setDrmModalOpen] = useState<boolean>(false);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [idleQuiet, setIdleQuiet] = useState<boolean>(false);
-  const [, setFps] = useState<number>(60);
+
+  // Hardened Pass 6 export state (no per-frame updates; only state transitions)
+  const [exportBusy, setExportBusy] = useState<boolean>(false);
+  const [recordingLoop, setRecordingLoop] = useState<boolean>(false);
+  const [loopElapsedSec, setLoopElapsedSec] = useState<number>(0);
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
 
   const [audioStatus, setAudioStatus] = useState<AudioInputStatus>({
     mode: 'silent',
@@ -70,30 +98,60 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
     fallbackActive: true,
   });
 
-  const [bands, setBands] = useState<AudioBands>({
-    bass: 0,
-    mid: 0,
-    high: 0,
-    energy: 0,
-    beat: 0,
-    rawRms: 0,
-  });
-
   const engineRef = useRef<AudioReactiveEngine | null>(null);
   const canvasHandleRef = useRef<ResonanceCanvasHandle | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const exportGateRef = useRef(createExportConcurrencyGate());
+  const loopRecorderRef = useRef<LoopRecorderController | null>(null);
+  const revokeTimersRef = useRef<number[]>([]);
+  const noticeTimerRef = useRef<number>(0);
+
+  // Direct DOM meter refs (compositor-only scaleY/scaleX — zero React re-renders per frame)
+  const bassBarRef = useRef<HTMLSpanElement | null>(null);
+  const lowMidBarRef = useRef<HTMLSpanElement | null>(null);
+  const highMidBarRef = useRef<HTMLSpanElement | null>(null);
+  const highBarRef = useRef<HTMLSpanElement | null>(null);
+  const micLevelBarRef = useRef<HTMLDivElement | null>(null);
 
   const activeShaderMeta = RESONANCE_SHADERS.find((s) => s.id === shaderId) ?? RESONANCE_SHADERS[0];
   const activePalette =
     RESONANCE_PALETTES.find((p) => p.id === paletteId) ?? RESONANCE_PALETTES[0];
-  const accentHex = activePalette.highlight;
+  const accentHex = activePalette.accent;
+
+  const newPresets = useMemo(
+    () => RESONANCE_SHADERS.filter((s) => NEW_SHADER_IDS.has(s.id)),
+    [],
+  );
+  const classicPresets = useMemo(
+    () => RESONANCE_SHADERS.filter((s) => !NEW_SHADER_IDS.has(s.id)),
+    [],
+  );
+  const mineralPalettes = useMemo(
+    () => RESONANCE_PALETTES.filter((p) => p.group === 'mineral'),
+    [],
+  );
+  const studioPalettes = useMemo(
+    () => RESONANCE_PALETTES.filter((p) => p.group === 'studio'),
+    [],
+  );
+
+  const showExportNotice = useCallback((message: string) => {
+    setExportNotice(message);
+    if (noticeTimerRef.current) {
+      window.clearTimeout(noticeTimerRef.current);
+    }
+    noticeTimerRef.current = window.setTimeout(() => {
+      setExportNotice(null);
+      noticeTimerRef.current = 0;
+    }, 4500);
+  }, []);
 
   // Keep CSS --accent synchronized with the active mineral palette
   useEffect(() => {
     document.documentElement.style.setProperty('--accent', accentHex);
   }, [accentHex]);
 
-  // Initialize Web Audio analyzer + silent drift loop
+  // Initialize Web Audio analyzer (updated directly inside ResonanceCanvas RAF — zero React setState per frame)
   useEffect(() => {
     const engine = new AudioReactiveEngine({
       sensitivity,
@@ -105,19 +163,28 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
       setAudioStatus({...status});
     });
 
-    let animId = 0;
-    const updateLoop = (now: number) => {
-      const currentBands = engine.update(now / 1000);
-      setBands({...currentBands});
-      animId = requestAnimationFrame(updateLoop);
-    };
-    animId = requestAnimationFrame(updateLoop);
-
     return () => {
-      cancelAnimationFrame(animId);
       unsubscribe();
       engine.destroy();
       engineRef.current = null;
+    };
+  }, []);
+
+  // Clean up any active recorder or pending Object URL revoke timers on unmount
+  useEffect(() => {
+    return () => {
+      canvasHandleRef.current?.setLoopCaptureCallback(null);
+      loopRecorderRef.current?.dispose();
+      loopRecorderRef.current = null;
+      exportGateRef.current.release();
+      if (noticeTimerRef.current) {
+        window.clearTimeout(noticeTimerRef.current);
+        noticeTimerRef.current = 0;
+      }
+      for (const id of revokeTimersRef.current) {
+        window.clearTimeout(id);
+      }
+      revokeTimersRef.current = [];
     };
   }, []);
 
@@ -139,7 +206,7 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
 
   // Auto-quiet HUD after 2.8s of stillness when drawer is closed; wakes smoothly on pointer, touch, or keypress
   useEffect(() => {
-    if (!hudCollapsed || galleryMode || drmModalOpen) {
+    if (!hudCollapsed || galleryMode || drmModalOpen || recordingLoop) {
       setIdleQuiet(false);
       return;
     }
@@ -162,9 +229,43 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
       window.removeEventListener('wheel', wake);
       window.removeEventListener('keydown', wake);
     };
-  }, [hudCollapsed, galleryMode, drmModalOpen]);
+  }, [hudCollapsed, galleryMode, drmModalOpen, recordingLoop]);
 
-  const autoQuiet = idleQuiet && hudCollapsed && !galleryMode;
+  const autoQuiet = idleQuiet && hudCollapsed && !galleryMode && !recordingLoop;
+
+  // Fallback static zero bands (only used during initial ref setup before engine mounts)
+  const fallbackBandsRef = useRef<AudioBands>({
+    bass: 0.25,
+    lowMid: 0.22,
+    highMid: 0.2,
+    mid: 0.21,
+    high: 0.16,
+    energy: 0.22,
+    beat: 0,
+    rawRms: 0.22,
+  });
+
+  const sampleBands = useCallback((timeSec: number): AudioBands => {
+    return engineRef.current ? engineRef.current.update(timeSec) : fallbackBandsRef.current;
+  }, []);
+
+  const handleBandsFrame = useCallback((b: AudioBands) => {
+    if (bassBarRef.current) {
+      bassBarRef.current.style.transform = `scaleY(${Math.max(0.18, Math.min(1, b.bass))})`;
+    }
+    if (lowMidBarRef.current) {
+      lowMidBarRef.current.style.transform = `scaleY(${Math.max(0.18, Math.min(1, b.lowMid))})`;
+    }
+    if (highMidBarRef.current) {
+      highMidBarRef.current.style.transform = `scaleY(${Math.max(0.18, Math.min(1, b.highMid))})`;
+    }
+    if (highBarRef.current) {
+      highBarRef.current.style.transform = `scaleY(${Math.max(0.18, Math.min(1, b.high))})`;
+    }
+    if (micLevelBarRef.current) {
+      micLevelBarRef.current.style.transform = `scaleX(${Math.max(0.02, Math.min(1, b.rawRms * 1.4))})`;
+    }
+  }, []);
 
   const handleToggleFullscreen = useCallback(() => {
     if (!document.fullscreenElement) {
@@ -187,6 +288,13 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
     [shaderId],
   );
 
+  const handleCyclePalette = useCallback(() => {
+    setPaletteId((prev) => {
+      const idx = RESONANCE_PALETTES.findIndex((p) => p.id === prev);
+      return RESONANCE_PALETTES[(idx + 1) % RESONANCE_PALETTES.length].id;
+    });
+  }, []);
+
   const handleSwitchAudioMode = useCallback(async (mode: AudioInputMode) => {
     if (mode === 'file') {
       fileInputRef.current?.click();
@@ -203,7 +311,156 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
     e.target.value = '';
   }, []);
 
-  // Global keyboard shortcuts (1-6 shaders, G gallery, H controls, F fullscreen, Esc close/exit, M mute)
+  // Pass 6 memory-hardened lossless PNG export for Resonance Wing
+  const handleExportPng = useCallback(() => {
+    if (!exportGateRef.current.tryAcquire('frame')) return;
+    setExportBusy(true);
+    setExportNotice(null);
+
+    const snap = canvasHandleRef.current?.captureFrame() ?? null;
+    if (!snap) {
+      exportGateRef.current.release('frame');
+      setExportBusy(false);
+      showExportNotice('Unable to capture frame under current memory or WebGL state.');
+      return;
+    }
+
+    const w = snap.width;
+    const h = snap.height;
+    const filename = `fractalfold-resonance-${shaderId}-${paletteId}-${w}x${h}.png`;
+
+    try {
+      snap.toBlob(async (blob) => {
+        // Immediately release temporary capture canvas backing store
+        releaseCanvasMemory(snap);
+        try {
+          if (!blob) {
+            showExportNotice('PNG encoding failed under current memory pressure.');
+            return;
+          }
+          let finalBlob: Blob | null = blob;
+          try {
+            let rawBytes: Uint8Array | null = new Uint8Array(await blob.arrayBuffer());
+            let taggedBytes: Uint8Array | null = embedPngTextMetadata(rawBytes, {
+              Software: "Fractalfold — An Artisan's Orrery (Resonance Chamber)",
+              Description: `${activeShaderMeta.name} · ${activePalette.name}`,
+              Source: typeof window !== 'undefined' ? window.location.href : 'https://fractalfold.art',
+            });
+            rawBytes = null;
+            finalBlob = new Blob([taggedBytes.buffer as ArrayBuffer], {type: 'image/png'});
+            taggedBytes = null;
+          } catch {
+            finalBlob = blob;
+          }
+
+          const url = URL.createObjectURL(finalBlob);
+          finalBlob = null;
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = filename;
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+
+          const timerId = window.setTimeout(() => {
+            URL.revokeObjectURL(url);
+            revokeTimersRef.current = revokeTimersRef.current.filter((id) => id !== timerId);
+          }, 1000);
+          revokeTimersRef.current.push(timerId);
+          showExportNotice(`Saved ${w}×${h} PNG frame.`);
+        } catch {
+          showExportNotice('Unable to save PNG frame under current memory limits.');
+        } finally {
+          exportGateRef.current.release('frame');
+          setExportBusy(false);
+        }
+      }, 'image/png');
+    } catch {
+      releaseCanvasMemory(snap);
+      exportGateRef.current.release('frame');
+      setExportBusy(false);
+      showExportNotice('Unable to capture PNG frame.');
+    }
+  }, [shaderId, paletteId, activeShaderMeta.name, activePalette.name, showExportNotice]);
+
+  // Pass 6 memory-hardened WebM loop export for Resonance Wing
+  const handleToggleLoopRecording = useCallback(() => {
+    if (recordingLoop) {
+      loopRecorderRef.current?.stop();
+      return;
+    }
+    if (!loopSupport.supported || !loopSupport.mimeType) {
+      showExportNotice('WebM loop recording is not supported in this browser.');
+      return;
+    }
+    if (!exportGateRef.current.tryAcquire('loop')) return;
+
+    const liveCanvas = canvasHandleRef.current?.getCanvas();
+    const policy = canvasHandleRef.current?.getLoopCapturePolicy();
+    if (!liveCanvas || !policy) {
+      exportGateRef.current.release('loop');
+      showExportNotice('WebGL canvas is unavailable for recording.');
+      return;
+    }
+
+    setExportBusy(true);
+    setRecordingLoop(true);
+    setLoopElapsedSec(0);
+    setExportNotice(null);
+
+    const filename = `fractalfold-resonance-${shaderId}-${paletteId}-${policy.width}x${policy.height}-loop.webm`;
+    const cleanupLoopState = () => {
+      canvasHandleRef.current?.setLoopCaptureCallback(null);
+      loopRecorderRef.current = null;
+      setRecordingLoop(false);
+      setLoopElapsedSec(0);
+      exportGateRef.current.release('loop');
+      setExportBusy(false);
+    };
+
+    const controller = startCanvasLoopRecording({
+      canvas: liveCanvas,
+      mimeType: loopSupport.mimeType,
+      durationSec: DEFAULT_LOOP_DURATION_SEC,
+      filename,
+      policy,
+      onProgress: (elapsed) => {
+        // Quantize to 0.5s increments so HUD readout stays calm with minimal re-renders
+        setLoopElapsedSec((prev) => {
+          const rounded = Math.round(elapsed * 2) / 2;
+          return prev === rounded ? prev : rounded;
+        });
+      },
+      onComplete: (result) => {
+        cleanupLoopState();
+        if (result.notice) {
+          showExportNotice(result.notice);
+        } else if (result.saved) {
+          showExportNotice(`Saved ${policy.width}×${policy.height} WebM loop.`);
+        }
+      },
+      onError: (msg) => {
+        cleanupLoopState();
+        showExportNotice(msg);
+      },
+    });
+
+    if (exportGateRef.current.activeKind() === 'loop') {
+      loopRecorderRef.current = controller;
+      canvasHandleRef.current?.setLoopCaptureCallback((src) => controller.pushFrame(src));
+    }
+  }, [recordingLoop, loopSupport, shaderId, paletteId, showExportNotice]);
+
+  // Ensure clean teardown when navigating back to Apeiron
+  const handleNavigateBack = useCallback(() => {
+    canvasHandleRef.current?.setLoopCaptureCallback(null);
+    loopRecorderRef.current?.dispose();
+    loopRecorderRef.current = null;
+    exportGateRef.current.release();
+    onNavigateToFlight();
+  }, [onNavigateToFlight]);
+
+  // Global keyboard shortcuts (1-9, 0, - geometries; [ ] step; P palette; G gallery; H controls; F fullscreen; Esc; M; Space)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target;
@@ -238,24 +495,35 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
           return;
         }
         e.preventDefault();
-        onNavigateToFlight();
+        handleNavigateBack();
         return;
       }
 
       if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        const keyMap: Record<string, ResonanceShaderId> = {
-          Digit1: 'chladni',
-          Digit2: 'apollonian',
-          Digit3: 'nova',
-          Digit4: 'mandelbulb',
-          Digit5: 'menger',
-          Digit6: 'kaliset',
-        };
-        if (keyMap[e.code]) {
+        const matchedShader = RESONANCE_SHADERS.find((s) => s.keyCode === e.code);
+        if (matchedShader) {
           e.preventDefault();
-          setShaderId(keyMap[e.code]);
+          setShaderId(matchedShader.id);
           return;
         }
+      }
+
+      if (!e.repeat && e.code === 'BracketLeft') {
+        e.preventDefault();
+        handleCycleShader(-1);
+        return;
+      }
+
+      if (!e.repeat && e.code === 'BracketRight') {
+        e.preventDefault();
+        handleCycleShader(1);
+        return;
+      }
+
+      if (!e.repeat && e.code === 'KeyP') {
+        e.preventDefault();
+        handleCyclePalette();
+        return;
       }
 
       if (!e.repeat && e.code === 'KeyG') {
@@ -299,7 +567,16 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
     return () => {
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [drmModalOpen, galleryMode, hudCollapsed, audioStatus, handleToggleFullscreen, onNavigateToFlight]);
+  }, [
+    drmModalOpen,
+    galleryMode,
+    hudCollapsed,
+    audioStatus,
+    handleCyclePalette,
+    handleCycleShader,
+    handleToggleFullscreen,
+    handleNavigateBack,
+  ]);
 
   const isMobileUa =
     typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
@@ -310,7 +587,7 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
 
   const sourceStatusLabel =
     audioStatus.mode === 'silent'
-      ? 'Silent Drift · LFO fallback'
+      ? 'Silent Drift · Autonomous'
       : audioStatus.mode === 'mic'
         ? audioStatus.active
           ? 'Microphone · Live acoustic'
@@ -320,7 +597,7 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
             ? 'Tab / System Audio · Live'
             : 'Tab Audio · Connecting'
           : audioStatus.paused
-            ? `${audioStatus.fileName ?? 'Local File'} · Paused (Silent Drift)`
+            ? `${audioStatus.fileName ?? 'Local File'} · Paused`
             : `${audioStatus.fileName ?? 'Local File'} · Playing`;
 
   return (
@@ -345,10 +622,10 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
           shaderId={shaderId}
           paletteId={paletteId}
           qualityTier={qualityTier}
-          bands={bands}
+          sampleBands={sampleBands}
+          onBandsFrame={handleBandsFrame}
           sensitivity={sensitivity}
           reducedMotion={reducedMotion}
-          onFpsUpdate={setFps}
         />
       </div>
 
@@ -390,7 +667,7 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
           <div className="pointer-events-auto flex items-center gap-3 min-w-0">
             <button
               type="button"
-              onClick={onNavigateToFlight}
+              onClick={handleNavigateBack}
               aria-label="Return to Apeiron 3D fractal flight"
               className="group flex items-center gap-1.5 py-1.5 pr-2 text-xs font-mono-tabular text-[#b8c4d9] hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-1 focus-visible:outline-offset-3"
               style={{outlineColor: accentHex}}
@@ -409,22 +686,22 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
               <span className="font-editorial italic text-xl sm:text-[22px] font-medium text-[#f4f6fa] leading-none truncate">
                 Resonance
               </span>
-              <span className="hidden sm:inline text-[11px] font-mono-tabular text-[#8c98ad] tracking-[0.05em] uppercase truncate">
+              <span className="hidden sm:inline text-[11px] font-mono-tabular text-[#8c98ad] tracking-[0.04em] truncate">
                 · An Artisan&apos;s Orrery
               </span>
               {isEmbedded && (
                 <span
                   data-testid="hud-preview-badge"
                   title="Studio embedded preview safety profile active (capped at 1.0 DPR & light raymarch steps)"
-                  className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded-2xs text-[9.5px] font-mono-tabular uppercase tracking-[0.08em] text-[#93a1b8] bg-white/6 border border-white/8 shrink-0"
+                  className="hidden sm:inline text-[10px] font-mono-tabular text-[#93a1b8] shrink-0"
                 >
-                  Preview
+                  · Preview
                 </span>
               )}
             </div>
           </div>
 
-          {/* Center: Clean unboxed metadata + live FFT spectrum bars */}
+          {/* Center: Clean unboxed metadata + compositor-driven 4-band FFT spectrum */}
           <div
             className={`pointer-events-auto hidden md:flex items-center gap-3 text-xs font-mono-tabular text-[#b6c2d6] min-w-0 transition-opacity duration-700 ease-out ${
               autoQuiet ? 'opacity-35 hover:opacity-100 focus-within:opacity-100' : 'opacity-100'
@@ -436,11 +713,15 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
             <span aria-hidden="true" className="text-white/25">
               ·
             </span>
+            <span className="text-[#9eabc2] whitespace-nowrap">{activePalette.shortName}</span>
+            <span aria-hidden="true" className="text-white/25">
+              ·
+            </span>
             <button
               type="button"
               onClick={() => setHudCollapsed(false)}
               title="Open audio input & visualizer controls (H)"
-              className="truncate max-w-[260px] hover:text-white transition-colors cursor-pointer focus-visible:outline-1 focus-visible:outline-offset-2"
+              className="truncate max-w-[210px] hover:text-white transition-colors cursor-pointer focus-visible:outline-1 focus-visible:outline-offset-2"
               style={{outlineColor: accentHex}}
               data-testid="audio-source-status"
             >
@@ -450,26 +731,33 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
             <div
               className="flex items-end gap-1 h-3.5 ml-1"
               aria-label="Live frequency band levels"
-              title="Bass · Mid · High · Beat"
+              title="Bass · Low-Mid · High-Mid · Treble"
             >
               <span
-                className="w-1 rounded-2xs transition-all duration-75"
+                ref={bassBarRef}
+                className="w-1 h-full origin-bottom rounded-2xs"
                 style={{
-                  height: `${Math.max(18, bands.bass * 100)}%`,
+                  transform: 'scaleY(0.24)',
                   backgroundColor: accentHex,
                 }}
               />
               <span
-                className="w-1 rounded-2xs transition-all duration-75 bg-[#cbd5e1]"
-                style={{height: `${Math.max(18, bands.mid * 100)}%`}}
+                ref={lowMidBarRef}
+                className="w-1 h-full origin-bottom rounded-2xs"
+                style={{
+                  transform: 'scaleY(0.22)',
+                  backgroundColor: activePalette.highlight,
+                }}
               />
               <span
-                className="w-1 rounded-2xs transition-all duration-75 bg-[#94a3b8]"
-                style={{height: `${Math.max(18, bands.high * 100)}%`}}
+                ref={highMidBarRef}
+                className="w-1 h-full origin-bottom rounded-2xs bg-[#b7c3d6]"
+                style={{transform: 'scaleY(0.20)'}}
               />
               <span
-                className="w-1 rounded-2xs transition-all duration-75 bg-white"
-                style={{height: `${Math.max(18, bands.beat * 100)}%`}}
+                ref={highBarRef}
+                className="w-1 h-full origin-bottom rounded-2xs bg-white/80"
+                style={{transform: 'scaleY(0.18)'}}
               />
             </div>
           </div>
@@ -480,6 +768,20 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
               autoQuiet ? 'opacity-35 hover:opacity-100 focus-within:opacity-100' : 'opacity-100'
             }`}
           >
+            {recordingLoop && (
+              <button
+                type="button"
+                onClick={handleToggleLoopRecording}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 mr-1 rounded-xs gallery-glass text-[11px] font-mono-tabular text-white hover:bg-white/12 transition-colors cursor-pointer whitespace-nowrap"
+                title="Stop WebM loop recording"
+              >
+                <Square className="h-3 w-3" style={{color: accentHex}} aria-hidden="true" />
+                <span>
+                  {loopElapsedSec.toFixed(1)}s / {DEFAULT_LOOP_DURATION_SEC}s
+                </span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => setDrmModalOpen(true)}
@@ -522,6 +824,18 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
         </header>
       )}
 
+      {/* Quiet export status notice */}
+      {exportNotice && !galleryMode && (
+        <div
+          role="status"
+          data-testid="resonance-export-notice"
+          className="fixed left-1/2 -translate-x-1/2 z-40 px-3.5 py-2 rounded-sm gallery-glass text-xs font-mono-tabular text-[#eef2f8] pointer-events-none whitespace-nowrap"
+          style={{top: 'max(4.5rem, calc(env(safe-area-inset-top) + 3.5rem))'}}
+        >
+          {exportNotice}
+        </div>
+      )}
+
       {/* Gallery Mode hover-reveal exit button */}
       {galleryMode && (
         <div
@@ -540,7 +854,7 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
         </div>
       )}
 
-      {/* Whisper-soft bottom gradient scrim when drawer is closed so floating controls stay crisp */}
+      {/* Whisper-soft bottom gradient scrim when drawer is closed */}
       {!galleryMode && hudCollapsed && (
         <div
           aria-hidden="true"
@@ -567,12 +881,12 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
           style={{bottom: 'max(1rem, env(safe-area-inset-bottom))'}}
         >
           <div className="mx-auto flex flex-col items-center md:items-start max-w-[1380px]">
-            {/* Collapsible Dark-Glass Controls Panel (docked left on desktop so center silhouette stays open) */}
+            {/* Collapsible Dark-Glass Controls Panel */}
             {!hudCollapsed && (
               <section
                 id="resonance-controls-panel"
                 aria-label="Resonance visualizer controls"
-                className="pointer-events-auto mb-2.5 w-full max-w-[456px] rounded-md gallery-glass px-4 py-3.5 max-h-[68dvh] md:max-h-[calc(100dvh-8.5rem)] overflow-y-auto drawer-rise"
+                className="pointer-events-auto mb-2.5 w-full max-w-[492px] rounded-md gallery-glass px-4 py-3.5 max-h-[70dvh] md:max-h-[calc(100dvh-8.5rem)] overflow-y-auto drawer-rise"
               >
                 {/* Panel Header */}
                 <div className="flex items-center justify-between gap-3 border-b border-white/10 pb-2">
@@ -584,11 +898,11 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
                       <span className="text-[10.5px] font-mono-tabular text-[#8995ab] whitespace-nowrap">
                         {activeShaderMeta.category}
                       </span>
-                      <span className="hidden sm:inline text-[10px] font-mono-tabular text-[#7a869c] tracking-[0.05em] uppercase">
-                        · An Artisan&apos;s Orrery
-                      </span>
                     </div>
-                    <p className="mt-0.5 text-[11px] font-mono-tabular truncate" style={{color: accentHex}}>
+                    <p
+                      className="mt-0.5 text-[11px] font-mono-tabular truncate"
+                      style={{color: accentHex}}
+                    >
                       {activeShaderMeta.formula}
                     </p>
                   </div>
@@ -635,7 +949,7 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
                       <Music className="h-3.5 w-3.5 shrink-0" style={{color: accentHex}} aria-hidden="true" />
                       <div className="min-w-0">
                         <div className="text-xs font-medium truncate">Silent Drift</div>
-                        <div className="text-[10px] text-[#8490a6] truncate">Procedural LFO</div>
+                        <div className="text-[10px] text-[#8490a6] truncate">Autonomous Flow</div>
                       </div>
                     </button>
 
@@ -654,7 +968,7 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
                       <Mic className="h-3.5 w-3.5 shrink-0" style={{color: accentHex}} aria-hidden="true" />
                       <div className="min-w-0">
                         <div className="text-xs font-medium truncate">Microphone</div>
-                        <div className="text-[10px] text-[#8490a6] truncate">Room / Ambient</div>
+                        <div className="text-[10px] text-[#8490a6] truncate">Room / Acoustic</div>
                       </div>
                     </button>
 
@@ -705,15 +1019,16 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
                     </button>
                   </div>
 
-                  {/* Live Microphone Level Bar */}
+                  {/* Live Microphone Level Bar (compositor scaleX) */}
                   {audioStatus.mode === 'mic' && (
                     <div className="mt-2.5 flex items-center gap-2.5 text-[11px] font-mono-tabular text-[#b2bfd4]">
                       <span>Input Level</span>
                       <div className="flex-1 h-1.5 rounded-full bg-white/10 overflow-hidden">
                         <div
-                          className="h-full transition-all duration-75"
+                          ref={micLevelBarRef}
+                          className="h-full w-full origin-left"
                           style={{
-                            width: `${Math.min(100, Math.round(bands.rawRms * 140))}%`,
+                            transform: 'scaleX(0.05)',
                             backgroundColor: accentHex,
                           }}
                         />
@@ -790,7 +1105,6 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
                     </div>
                   )}
 
-                  {/* Error / Permission Notice */}
                   {audioStatus.error && (
                     <div
                       role="status"
@@ -799,34 +1113,54 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
                       {audioStatus.error}
                     </div>
                   )}
-
-                  {/* Compact Factual DRM Helper Note */}
-                  <p className="mt-2 text-[10.5px] leading-snug text-[#8894aa]">
-                    Direct native Spotify &amp; Apple Music streams are blocked by browser/OS DRM.
-                    Use{' '}
-                    <span className="text-[#cbd5e1]">
-                      {isTabAudioSupported
-                        ? 'Tab / System Audio'
-                        : 'Tab Audio (desktop Chromium)'}
-                    </span>
-                    , a <span className="text-[#cbd5e1]">Local Audio File</span>, or{' '}
-                    <span className="text-[#cbd5e1]">Microphone</span>.{' '}
-                    <button
-                      type="button"
-                      onClick={() => setDrmModalOpen(true)}
-                      className="underline decoration-white/25 hover:text-white cursor-pointer"
-                      style={{color: accentHex}}
-                    >
-                      Details
-                    </button>
-                  </p>
                 </div>
 
-                {/* 2. Shader Lineup (1-6) */}
+                {/* 2. Geometry Presets (New Orrery & Dive + Classic Fields) */}
                 <div className="mt-2.5 pt-2.5 border-t border-white/8">
                   <div className="flex items-center justify-between mb-1.5">
                     <span className="text-[11px] font-mono-tabular text-[#8e9ab0]">
-                      Shader Field
+                      Orrery Chamber &amp; Infinite Dive
+                    </span>
+                    <span className="text-[10.5px] font-mono-tabular text-[#7a869c]">
+                      Keys 7–0, -
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {newPresets.map((s) => {
+                      const active = s.id === shaderId;
+                      return (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={() => handleSelectShader(s.id)}
+                          aria-pressed={active}
+                          className={`flex flex-col items-start px-2.5 py-1.5 rounded-xs border text-left transition-colors cursor-pointer focus-visible:outline-1 focus-visible:outline-offset-1 ${
+                            s.id === 'mandelbrot-dive' ? 'col-span-2' : ''
+                          } ${
+                            active
+                              ? 'bg-white/12 border-white/30 text-white'
+                              : 'bg-black/25 border-white/8 text-[#9aa6bc] hover:text-white hover:bg-white/6'
+                          }`}
+                          style={{outlineColor: accentHex}}
+                        >
+                          <div className="flex items-center justify-between w-full text-[10px] font-mono-tabular">
+                            <span style={{color: accentHex}}>{s.keyNumber}</span>
+                            <span className="opacity-65">
+                              {s.id === 'mandelbrot-dive' ? '2D + 3D Layers' : '3D SDF'}
+                            </span>
+                          </div>
+                          <span className="mt-0.5 text-xs font-medium truncate w-full">
+                            {s.name}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex items-center justify-between mt-3 mb-1.5">
+                    <span className="text-[11px] font-mono-tabular text-[#8e9ab0]">
+                      Classic Acoustic Fields
                     </span>
                     <span className="text-[10.5px] font-mono-tabular text-[#7a869c]">
                       Keys 1–6
@@ -834,7 +1168,7 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
                   </div>
 
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                    {RESONANCE_SHADERS.map((s) => {
+                    {classicPresets.map((s) => {
                       const active = s.id === shaderId;
                       return (
                         <button
@@ -864,7 +1198,77 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
                   </div>
                 </div>
 
-                {/* 3. Tuning: Sensitivity, Quality LOD & Reduced Motion */}
+                {/* 3. Matte-Mineral Palettes (Independent from Geometry) */}
+                <div className="mt-2.5 pt-2.5 border-t border-white/8">
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className="text-[11px] font-mono-tabular text-[#8e9ab0]">
+                      Mineral Palette
+                    </span>
+                    <span className="text-[10.5px] font-mono-tabular text-[#7a869c]">
+                      Key P
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {mineralPalettes.map((pal) => {
+                      const active = pal.id === paletteId;
+                      return (
+                        <button
+                          key={pal.id}
+                          type="button"
+                          aria-pressed={active}
+                          title={pal.subtitle}
+                          onClick={() => setPaletteId(pal.id)}
+                          className={`flex items-center gap-2 px-2.5 py-1.5 text-[11px] rounded-xs font-mono-tabular border text-left transition-colors cursor-pointer focus-visible:outline-1 focus-visible:outline-offset-1 ${
+                            active
+                              ? 'bg-white/12 border-white/30 text-white font-medium'
+                              : 'bg-black/25 border-white/8 text-[#9aa6bc] hover:text-white hover:bg-white/6'
+                          }`}
+                          style={{outlineColor: accentHex}}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className="inline-flex h-2.5 w-6 rounded-2xs overflow-hidden border border-white/20 shrink-0"
+                          >
+                            <span className="flex-1" style={{backgroundColor: pal.mid}} />
+                            <span className="flex-1" style={{backgroundColor: pal.highlight}} />
+                            <span className="flex-1" style={{backgroundColor: pal.accent}} />
+                          </span>
+                          <span className="truncate">{pal.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                    {studioPalettes.map((pal) => {
+                      const active = pal.id === paletteId;
+                      return (
+                        <button
+                          key={pal.id}
+                          type="button"
+                          aria-pressed={active}
+                          title={pal.name}
+                          onClick={() => setPaletteId(pal.id)}
+                          className={`flex items-center gap-1.5 px-2 py-1 text-[10.5px] rounded-xs font-mono-tabular border transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-white/12 border-white/30 text-white font-medium'
+                              : 'bg-black/25 border-white/8 text-[#8f9bb0] hover:text-white'
+                          }`}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className="h-2 w-2 rounded-full border border-white/20"
+                            style={{backgroundColor: pal.highlight}}
+                          />
+                          <span>{pal.shortName}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 4. Tuning: Sensitivity, Quality LOD, Export & Reduced Motion */}
                 <div className="mt-2.5 pt-2.5 border-t border-white/8 space-y-2.5">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <label className="flex flex-col gap-1">
@@ -923,33 +1327,43 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
                     </div>
                   </div>
 
-                  {/* Palette Strip & Reduced Motion */}
+                  {/* Pass 6 Safe Export + Reduced Motion row */}
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/6">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {RESONANCE_PALETTES.map((pal) => {
-                        const active = pal.id === paletteId;
-                        return (
-                          <button
-                            key={pal.id}
-                            type="button"
-                            aria-pressed={active}
-                            title={pal.name}
-                            onClick={() => setPaletteId(pal.id)}
-                            className={`flex items-center gap-1.5 px-2 py-1 text-[11px] rounded-xs font-mono-tabular border transition-colors cursor-pointer ${
-                              active
-                                ? 'bg-white/12 border-white/30 text-white font-medium'
-                                : 'bg-black/25 border-white/8 text-[#9aa6bc] hover:text-white'
-                            }`}
-                          >
-                            <span
-                              aria-hidden="true"
-                              className="h-2 w-2 rounded-full border border-white/25"
-                              style={{backgroundColor: pal.highlight}}
-                            />
-                            <span>{pal.name.split(' & ')[0]}</span>
-                          </button>
-                        );
-                      })}
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={exportBusy && !recordingLoop}
+                        onClick={handleExportPng}
+                        className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xs border border-white/12 bg-black/25 text-[11px] font-mono-tabular text-[#d5deed] hover:text-white hover:bg-white/10 disabled:opacity-45 transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <Camera className="h-3.5 w-3.5" style={{color: accentHex}} aria-hidden="true" />
+                        <span>Export Frame</span>
+                      </button>
+
+                      {loopSupport.supported && (
+                        <button
+                          type="button"
+                          disabled={exportBusy && !recordingLoop}
+                          onClick={handleToggleLoopRecording}
+                          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xs border text-[11px] font-mono-tabular transition-colors cursor-pointer whitespace-nowrap disabled:opacity-45 ${
+                            recordingLoop
+                              ? 'bg-white/14 border-white/30 text-white'
+                              : 'bg-black/25 border-white/12 text-[#d5deed] hover:text-white hover:bg-white/10'
+                          }`}
+                        >
+                          {recordingLoop ? (
+                            <>
+                              <Square className="h-3 w-3" style={{color: accentHex}} aria-hidden="true" />
+                              <span>Stop ({loopElapsedSec.toFixed(1)}s)</span>
+                            </>
+                          ) : (
+                            <>
+                              <Film className="h-3.5 w-3.5" style={{color: accentHex}} aria-hidden="true" />
+                              <span>Record Loop</span>
+                            </>
+                          )}
+                        </button>
+                      )}
                     </div>
 
                     <button
@@ -973,7 +1387,7 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
             {/* Compact Frosted Bottom Whisper Bar */}
             <nav
               aria-label="Resonance quick switcher"
-              className={`pointer-events-auto flex items-center gap-3 sm:gap-5 max-w-full rounded-md gallery-glass-bar px-3.5 sm:px-5 py-2 transition-opacity duration-700 ease-out ${
+              className={`pointer-events-auto flex items-center gap-3 sm:gap-4 max-w-full rounded-md gallery-glass-bar px-3.5 sm:px-5 py-2 transition-opacity duration-700 ease-out ${
                 autoQuiet
                   ? 'opacity-35 hover:opacity-100 focus-within:opacity-100'
                   : 'opacity-100'
@@ -997,32 +1411,35 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
 
               <span aria-hidden="true" className="h-3.5 w-px bg-white/15 shrink-0" />
 
-              {/* Mobile non-clipping prev/next shader stepper */}
-              <div className="flex sm:hidden items-center gap-2 text-xs font-mono-tabular min-w-0">
+              {/* Compact prev/next stepper covering all 11 presets cleanly on every viewport */}
+              <div className="flex items-center gap-2 text-xs font-mono-tabular min-w-0">
                 <button
                   type="button"
                   onClick={() => handleCycleShader(-1)}
-                  aria-label="Previous shader"
+                  aria-label="Previous geometry preset"
+                  title="Previous geometry ([)"
                   className="px-1.5 py-0.5 text-[#9aa6bc] hover:text-white cursor-pointer shrink-0"
                 >
                   ‹
                 </button>
-                <span className="text-white font-medium truncate max-w-[165px]">
-                  {activeShaderMeta.keyNumber}/6 · {activeShaderMeta.name}
+                <span className="text-white font-medium truncate max-w-[175px] sm:max-w-[200px]">
+                  {activeShaderMeta.index + 1}/{RESONANCE_SHADERS.length} · {activeShaderMeta.shortName}
                 </span>
                 <button
                   type="button"
                   onClick={() => handleCycleShader(1)}
-                  aria-label="Next shader"
+                  aria-label="Next geometry preset"
+                  title="Next geometry (])"
                   className="px-1.5 py-0.5 text-[#9aa6bc] hover:text-white cursor-pointer shrink-0"
                 >
                   ›
                 </button>
               </div>
 
-              {/* Desktop direct 1-6 shader strip */}
-              <div className="hidden sm:flex items-center gap-3.5 text-xs font-mono-tabular">
-                {RESONANCE_SHADERS.map((s) => {
+              {/* Desktop quick-access buttons for the 5 Orrery & Infinite Dive modes */}
+              <span aria-hidden="true" className="hidden lg:inline-block h-3.5 w-px bg-white/15 shrink-0" />
+              <div className="hidden lg:flex items-center gap-3.5 text-xs font-mono-tabular">
+                {newPresets.map((s) => {
                   const active = s.id === shaderId;
                   return (
                     <button
@@ -1035,7 +1452,7 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
                       }`}
                       style={{outlineColor: accentHex}}
                     >
-                      <span>{s.name}</span>
+                      <span>{s.shortName}</span>
                       <span
                         aria-hidden="true"
                         className="absolute inset-x-0 bottom-0 h-px transition-opacity duration-200"
@@ -1097,7 +1514,7 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
                 <p className="text-[#98a6bd]">
                   Browser and OS DRM (Encrypted Media Extensions / Widevine) blocks web apps from
                   reading decoded audio buffers from protected streaming services. Resonance works
-                  around this sandbox with three local Web Audio paths plus Silent Drift.
+                  around this sandbox with three local Web Audio paths plus autonomous Silent Drift.
                 </p>
               </div>
 
@@ -1126,7 +1543,7 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
                     <strong className="text-white block">Local Audio File</strong>
                     <span className="text-[#8e9ab0]">
                       Load any MP3, WAV, FLAC, or OGG file from your device for zero-compression
-                      playback and spectrum analysis.
+                      playback and 4-band spectrum analysis.
                     </span>
                   </div>
                 </li>
