@@ -207,6 +207,29 @@ test('Brass Astrolabe, Gyroid Tunnel, Kaleido-Torus, and Layer 4 Dust Trails imp
   assert.match(comp, /vec2 trebleDrift =/);
   assert.match(comp, /vec3 warmBassTint =/);
   assert.match(comp, /float trebleGlint =/);
+  assert.match(comp, /float crowdHighlightDamp =/);
+  assert.match(comp, /const float compKnee = 0\.74;/);
 });
+
+test('2D analytical presets use 4-tap RGSS, fwidth derivative line AA, and soft-knee highlight roll-off without touching 3D raymarching', () => {
+  for (const id of ['nova', 'chladni', 'apollonian'] as const) {
+    const src = getResonanceFragmentSource(id, 'auto');
+    assert.match(src, /vec2\(\s*0\.125,\s*-0\.375\)/, `${id} missing RGSS tap 1`);
+    assert.match(src, /vec2\(-0\.125,\s*0\.375\)/, `${id} missing RGSS tap 2`);
+    assert.match(src, /vec2\(\s*0\.375,\s*0\.125\)/, `${id} missing RGSS tap 3`);
+    assert.match(src, /vec2\(-0\.375,\s*-0\.125\)/, `${id} missing RGSS tap 4`);
+    assert.match(src, /fwidth\(/, `${id} missing fwidth AA`);
+    assert.match(src, /res2dSoftKnee\(/, `${id} missing soft-knee highlight roll-off`);
+  }
+
+  const nova = getResonanceFragmentSource('nova', 'auto');
+  assert.match(nova, /float crowdDamp =/);
+  assert.match(nova, /float trapFw = max\(fwidth\(trap\), 0\.006\);/);
+
+  const dive = getResonanceFragmentSource('mandelbrot-dive', 'auto');
+  assert.match(dive, /float deAa = clamp\(deFw \* 0\.34/);
+  assert.match(dive, /const float diveKnee = 0\.64;/);
+});
+
 
 

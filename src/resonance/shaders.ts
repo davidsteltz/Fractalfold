@@ -271,44 +271,47 @@ export function getQualityDefines(tier: QualityTier, shaderId: ResonanceShaderId
   }
 }
 
-// Shader 1: Chladni Plate (2D Analytical Acoustic Resonance)
+// Shared soft-knee highlight compressor for 2D analytical presets:
+// keeps dark matte mineral ground & midtones untouched while preventing dense intersections from clipping white
+const RESONANCE_2D_SOFT_KNEE_GLSL = `
+vec3 res2dSoftKnee(vec3 c) {
+  const float knee = 0.62;
+  vec3 over = max(c - knee, 0.0);
+  return min(c, knee) + (0.36 * over) / (0.36 + over);
+}
+`;
+
+// Shader 1: Chladni Plate (2D Analytical Acoustic Resonance with 4-tap RGSS + fwidth AA)
 export const CHLADNI_FRAGMENT_SOURCE = `
+${RESONANCE_2D_SOFT_KNEE_GLSL}
 // 2D Chladni Plate — Standing wave nodal acoustics
-vec3 evalChladni(vec2 uv) {
-  float motion = (1.0 - uReducedMotion * 0.55);
-  float n = 2.5 + uBass * 3.8 * motion + 0.35 * sin(uTime * 0.25);
-  float m = 3.5 + uMid * 3.6 * motion + 0.35 * cos(uTime * 0.21);
-
-  float angle = uTime * 0.08 * motion + uBeat * 0.14 * motion;
-  float ca = cos(angle), sa = sin(angle);
-  mat2 rot = mat2(ca, -sa, sa, ca);
+vec3 evalChladni(vec2 uv, float motion, float n, float m, mat2 rot, float a, float b) {
   vec2 p = rot * uv * 3.14159265;
-
-  float a = 1.0 + 0.35 * sin(uTime * 0.45 + uEnergy * 1.2);
-  float b = 1.0 + 0.35 * cos(uTime * 0.58 - uEnergy * 1.1);
 
   float w1 = sin(n * p.x) * sin(m * p.y);
   float w2 = sin(m * p.x) * sin(n * p.y);
   float chladni = a * w1 - b * w2;
 
   float overtone = sin(n * 2.0 * p.x) * cos(m * 2.0 * p.y) * uHigh;
-  chladni += overtone * 0.28;
+  chladni += overtone * 0.24;
 
   float distToNode = abs(chladni);
-  float ridgeWidth = 0.045 + 0.075 * (1.0 - uHigh * 0.65);
-  float nodeRidge = smoothstep(ridgeWidth, 0.0, distToNode);
+  float nodeFw = max(fwidth(chladni), 0.004);
+  float ridgeWidth = max(0.042 + 0.070 * (1.0 - uHigh * 0.62), nodeFw * 1.45);
+  float nodeRidge = smoothstep(ridgeWidth + nodeFw * 0.50, 0.0, distToNode);
 
-  float grain = fract(sin(dot(uv, vec2(12.9898, 78.233))) * 43758.5453);
-  float powder = nodeRidge * (0.82 + 0.18 * grain);
+  float grain = fract(sin(dot(floor(uv * min(uResolution.x, uResolution.y) * 0.5), vec2(12.9898, 78.233))) * 43758.5453);
+  float powder = nodeRidge * (0.86 + 0.14 * grain);
 
   float r = length(uv);
+  float rFw = max(fwidth(r), 0.001);
   float plateEdge = smoothstep(0.84, 0.44, r);
-  float borderRim = smoothstep(0.015, 0.0, abs(r - 0.445));
+  float borderRim = smoothstep(0.011 + rFw * 1.35, 0.0, abs(r - 0.445));
 
   vec3 col = uColorGround;
   col = mix(col, uColorMid, smoothstep(0.0, 1.15, distToNode * 0.48) * plateEdge);
   col = mix(col, uColorHighlight, powder * plateEdge);
-  col += uColorAccent * (borderRim * 0.75 + pow(nodeRidge, 3.5) * (uBeat * 0.65 + uHigh * 0.45) * plateEdge);
+  col += uColorAccent * (borderRim * 0.68 + pow(nodeRidge, 3.2) * (uBeat * 0.44 + uHigh * 0.28) * plateEdge);
   col *= smoothstep(1.22, 0.22, r);
   return col;
 }
@@ -317,40 +320,37 @@ void main() {
   float minDim = min(uResolution.x, uResolution.y);
   vec2 uv = (gl_FragCoord.xy - 0.5 * uResolution.xy) / minDim;
 
-  vec3 col = vec3(0.0);
-  if (SAMPLES == 1) {
-    col = evalChladni(uv);
-  } else {
-    float stepSize = 0.45 / minDim;
-    for (int i = 0; i < SAMPLES; i++) {
-      float fi = float(i);
-      vec2 jitter = vec2(cos(fi * 1.9 + 0.5), sin(fi * 1.9 + 0.5)) * stepSize;
-      col += evalChladni(uv + jitter);
-    }
-    col /= float(SAMPLES);
-  }
+  float motion = (1.0 - uReducedMotion * 0.55);
+  float n = 2.5 + uBass * 3.8 * motion + 0.35 * sin(uTime * 0.25);
+  float m = 3.5 + uMid * 3.6 * motion + 0.35 * cos(uTime * 0.21);
+  float angle = uTime * 0.08 * motion + uBeat * 0.14 * motion;
+  float ca = cos(angle), sa = sin(angle);
+  mat2 rot = mat2(ca, -sa, sa, ca);
+  float a = 1.0 + 0.35 * sin(uTime * 0.45 + uEnergy * 1.2);
+  float b = 1.0 + 0.35 * cos(uTime * 0.58 - uEnergy * 1.1);
 
+  float px = 1.0 / minDim;
+  vec3 col = 0.25 * (
+    evalChladni(uv + vec2( 0.125, -0.375) * px, motion, n, m, rot, a, b) +
+    evalChladni(uv + vec2(-0.125,  0.375) * px, motion, n, m, rot, a, b) +
+    evalChladni(uv + vec2( 0.375,  0.125) * px, motion, n, m, rot, a, b) +
+    evalChladni(uv + vec2(-0.375, -0.125) * px, motion, n, m, rot, a, b)
+  );
+
+  col = res2dSoftKnee(col);
   fragColor = vec4(col, 1.0);
 }
 `;
 
-// Shader 2: Apollonian Gasket (2D Analytical Circle Inversion)
+// Shader 2: Apollonian Gasket (2D Analytical Circle Inversion with 4-tap RGSS + fwidth AA)
 export const APOLLONIAN_FRAGMENT_SOURCE = `
+${RESONANCE_2D_SOFT_KNEE_GLSL}
 // 2D Apollonian Gasket — Hyperbolic circle inversion packing
-void main() {
-  vec2 uv = (gl_FragCoord.xy - 0.5 * uResolution.xy) / min(uResolution.x, uResolution.y);
-
-  float motion = (1.0 - uReducedMotion * 0.55);
-  float zoom = 1.28 - 0.16 * uBass * motion - 0.06 * uBeat * motion;
-  vec2 p = uv * zoom;
-
-  float theta = uTime * 0.075 * motion + uMid * 0.85 * motion;
-  float ct = cos(theta), st = sin(theta);
-  p = mat2(ct, -st, st, ct) * p;
+vec3 evalApollonian(vec2 uv, float px, float zoom, mat2 rot, float kBase) {
+  vec2 p = rot * (uv * zoom);
 
   float totalScale = 1.0;
   float trap = 0.0;
-  float kBase = 1.14 + 0.15 * uBass * motion + 0.05 * sin(uTime * 0.32);
 
   for (int i = 0; i < MAX_ITERS; i++) {
     p = -1.0 + 2.0 * fract(0.5 * p + 0.5);
@@ -365,28 +365,52 @@ void main() {
   float dCircle = abs(length(p) - 1.0) / totalScale;
   float dLine = min(dFoam, dCircle * 0.85);
 
-  float px = 1.35 / min(uResolution.x, uResolution.y);
-  float aa = max(fwidth(dLine), px);
-  float hairline = smoothstep(px * 1.45 + aa * 0.85, 0.0, dLine);
-  float rimGlow = exp(-dLine * (160.0 + 90.0 * uHigh));
+  float aa = max(fwidth(dLine), px * 1.15);
+  float hairline = smoothstep(px * 1.35 + aa * 0.85, 0.0, dLine);
+  float crowd = smoothstep(3.8, 10.5, log(max(totalScale, 1.0)));
+  float clusterDamp = mix(1.0, 0.44, crowd);
+  float rimGlow = exp(-dLine * (145.0 + 55.0 * uHigh)) * clusterDamp;
 
   float depthShade = clamp(log(totalScale) * 0.042, 0.0, 0.72);
   float innerMist = clamp(trap / float(MAX_ITERS) * 0.55, 0.0, 0.65);
 
   vec3 col = uColorGround;
   col = mix(col, uColorMid, depthShade * 0.48 + innerMist * 0.25);
-  col = mix(col, uColorHighlight, hairline * 0.88);
-  col += uColorAccent * (rimGlow * (0.34 + 0.66 * uHigh + 0.42 * uBeat) + hairline * 0.22);
+  col = mix(col, uColorHighlight, hairline * (0.86 - 0.14 * crowd));
+  col += uColorAccent * (rimGlow * (0.30 + 0.40 * uHigh + 0.30 * uBeat) + hairline * 0.18 * clusterDamp);
+  return col;
+}
+
+void main() {
+  float minDim = min(uResolution.x, uResolution.y);
+  vec2 uv = (gl_FragCoord.xy - 0.5 * uResolution.xy) / minDim;
+
+  float motion = (1.0 - uReducedMotion * 0.55);
+  float zoom = 1.28 - 0.16 * uBass * motion - 0.06 * uBeat * motion;
+  float theta = uTime * 0.075 * motion + uMid * 0.85 * motion;
+  float ct = cos(theta), st = sin(theta);
+  mat2 rot = mat2(ct, -st, st, ct);
+  float kBase = 1.14 + 0.15 * uBass * motion + 0.05 * sin(uTime * 0.32);
+
+  float px = 1.0 / minDim;
+  vec3 col = 0.25 * (
+    evalApollonian(uv + vec2( 0.125, -0.375) * px, px, zoom, rot, kBase) +
+    evalApollonian(uv + vec2(-0.125,  0.375) * px, px, zoom, rot, kBase) +
+    evalApollonian(uv + vec2( 0.375,  0.125) * px, px, zoom, rot, kBase) +
+    evalApollonian(uv + vec2(-0.375, -0.125) * px, px, zoom, rot, kBase)
+  );
 
   float vignette = smoothstep(1.28, 0.32, length(uv));
   col *= vignette;
+  col = res2dSoftKnee(col);
 
   fragColor = vec4(col, 1.0);
 }
 `;
 
-// Shader 3: Nova Fractal (2D Complex Relaxed Newton-Raphson)
+// Shader 3: Nova Fractal (2D Complex Relaxed Newton-Raphson with 4-tap RGSS + fwidth AA + Soft Highlight Roll-Off)
 export const NOVA_FRAGMENT_SOURCE = `
+${RESONANCE_2D_SOFT_KNEE_GLSL}
 // 2D Nova Fractal — Relaxed Newton-Raphson basins of attraction
 vec2 cmul(vec2 a, vec2 b) {
   return vec2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x);
@@ -397,21 +421,12 @@ vec2 cdiv(vec2 a, vec2 b) {
   return vec2(dot(a, b), a.y * b.x - a.x * b.y) / max(d, 1e-7);
 }
 
-void main() {
-  vec2 uv = (gl_FragCoord.xy - 0.5 * uResolution.xy) / min(uResolution.x, uResolution.y);
-
-  float motion = (1.0 - uReducedMotion * 0.55);
-  vec2 z = uv * (2.1 - 0.35 * uEnergy * motion);
-
-  float angle = uTime * 0.05 * motion + uMid * 1.15 * motion;
-  float ca = cos(angle), sa = sin(angle);
-  z = mat2(ca, -sa, sa, ca) * z;
-
-  vec2 R = vec2(1.0 + 0.32 * uBass * motion, 0.18 * sin(uTime * 0.3 + uBass));
-  vec2 c = vec2(0.18 + 0.1 * sin(uTime * 0.2 + uMid), -0.15 + 0.08 * cos(uTime * 0.25));
+vec3 evalNova(vec2 uv, float zoom, mat2 rot, vec2 R, vec2 c) {
+  vec2 z = (rot * uv) * zoom;
 
   float iterCount = float(MAX_ITERS);
   float trap = 1e6;
+  float prevDelta = 1.0;
 
   for (int i = 0; i < MAX_ITERS; i++) {
     vec2 z2 = cmul(z, z);
@@ -426,23 +441,57 @@ void main() {
     trap = min(trap, abs(length(zNext) - 1.0));
 
     if (delta < 0.001) {
-      iterCount = float(i) + clamp(delta / 0.001, 0.0, 1.0);
+      float logRatio = max(log(max(prevDelta, 1e-5) / max(delta, 1e-6)), 0.14);
+      float sub = clamp(log(0.001 / max(delta, 1e-6)) / logRatio, 0.0, 1.0);
+      iterCount = float(i) + 1.0 - sub;
       break;
     }
+    prevDelta = delta;
     z = zNext;
   }
 
   float t = iterCount / float(MAX_ITERS);
-  float basinGradient = clamp(fwidth(t) * 18.0, 0.0, 1.0);
-  float filamentGlint = max(basinGradient, smoothstep(0.06, 0.0, trap) * 0.65) * (0.75 + 0.45 * uHigh);
+  float tFw = fwidth(t);
+  float trapFw = max(fwidth(trap), 0.006);
+
+  // Smooth fwidth-scaled basin & orbit-trap contour edges (silky 1-1.5px strokes, zero stippled beads)
+  float basinGradient = smoothstep(0.010, 0.185, tFw * 1.85);
+  float trapContour = smoothstep(max(0.032, trapFw * 1.45) + trapFw * 0.45, 0.0, trap);
+  // Damp crowded chaotic spiral cores gently so dense intersections glow like cream/gold ink instead of neon blocks
+  float crowdDamp = mix(1.0, 0.46, smoothstep(0.16, 0.62, tFw) * smoothstep(0.24, 0.70, t));
+  float filamentGlint = max(basinGradient * 0.88, trapContour * 0.62) * crowdDamp * (0.70 + 0.24 * uHigh * crowdDamp);
 
   vec3 col = uColorGround;
-  col = mix(col, uColorMid, smoothstep(0.05, 0.65, t));
-  col = mix(col, uColorHighlight, clamp(filamentGlint * 0.88, 0.0, 1.0));
-  col += uColorAccent * (pow(filamentGlint, 2.0) * (0.45 + 0.75 * uBeat) + exp(-t * 7.0) * 0.14);
+  col = mix(col, uColorMid, smoothstep(0.05, 0.66, t));
+  col = mix(col, uColorHighlight, clamp(filamentGlint * 0.86, 0.0, 0.90));
+  col += uColorAccent * (pow(filamentGlint, 2.2) * (0.30 + 0.36 * uBeat) * crowdDamp + exp(-t * 7.2) * 0.12);
+  return col;
+}
+
+void main() {
+  float minDim = min(uResolution.x, uResolution.y);
+  vec2 uv = (gl_FragCoord.xy - 0.5 * uResolution.xy) / minDim;
+
+  float motion = (1.0 - uReducedMotion * 0.55);
+  float zoom = 2.1 - 0.35 * uEnergy * motion;
+  float angle = uTime * 0.05 * motion + uMid * 1.15 * motion;
+  float ca = cos(angle), sa = sin(angle);
+  mat2 rot = mat2(ca, -sa, sa, ca);
+
+  vec2 R = vec2(1.0 + 0.32 * uBass * motion, 0.18 * sin(uTime * 0.3 + uBass));
+  vec2 c = vec2(0.18 + 0.1 * sin(uTime * 0.2 + uMid), -0.15 + 0.08 * cos(uTime * 0.25));
+
+  float px = 1.0 / minDim;
+  vec3 col = 0.25 * (
+    evalNova(uv + vec2( 0.125, -0.375) * px, zoom, rot, R, c) +
+    evalNova(uv + vec2(-0.125,  0.375) * px, zoom, rot, R, c) +
+    evalNova(uv + vec2( 0.375,  0.125) * px, zoom, rot, R, c) +
+    evalNova(uv + vec2(-0.375, -0.125) * px, zoom, rot, R, c)
+  );
 
   float vignette = smoothstep(1.35, 0.35, length(uv));
   col *= vignette;
+  col = res2dSoftKnee(col);
 
   fragColor = vec4(col, 1.0);
 }
@@ -1978,13 +2027,14 @@ vec3 evalMandelbrotView(
   vec2 lampDir2D = normalize(mix(vec2(cos(lampYaw), sin(lampYaw)), keyDir.xy, 0.45));
   float lampSweep = smoothstep(-0.75, 0.90, dot(uv, lampDir2D));
   float rimResponse = clamp(dot(screenGrad, lampDir2D) * 0.5 + 0.5, 0.0, 1.0);
-  float lampReactive = 0.78 + 0.36 * uBass + 0.28 * uMid + 0.24 * uHigh + 0.42 * uBeat;
+  float lampReactive = 0.74 + 0.24 * uBass + 0.18 * uMid + 0.16 * uHigh + 0.28 * uBeat;
 
-  // Razor-sharp gleaming hairline antique-gold rim (~0.75-1.15 px) + tight brushed bronze shoulder
-  float strokePeak = exp(-pow(max(dePx - 0.18 * pxScale, 0.0) / (0.48 * pxScale), 1.65));
-  float strokeCore = smoothstep(0.92 * pxScale, 0.08 * pxScale, dePx);
+  // Razor-sharp gleaming hairline antique-gold rim (~0.8-1.4 px) smoothed with derivative AA (deFw)
+  float deAa = clamp(deFw * 0.34, 0.0, 0.85 * pxScale);
+  float strokePeak = exp(-pow(max(dePx - 0.18 * pxScale, 0.0) / ((0.48 + 0.18 * (deAa / pxScale)) * pxScale), 1.65));
+  float strokeCore = smoothstep(0.92 * pxScale + deAa, 0.08 * pxScale, dePx);
   float hairline = clamp(max(strokePeak, strokeCore * 0.92), 0.0, 1.0);
-  float bronzeEdge = exp(-dePx * (1.28 / pxScale)) * smoothstep(0.05 * pxScale, 0.55 * pxScale, dePx);
+  float bronzeEdge = exp(-dePx * (1.28 / max(pxScale + deAa * 0.35, 0.5))) * smoothstep(0.05 * pxScale, 0.55 * pxScale + deAa * 0.4, dePx);
 
   // Subtle smooth cool-celadon contour halo radiating softly outward from filaments into the dark field
   float celadonOuter = exp(-max(dePx - 0.55 * pxScale, 0.0) * (0.28 / pxScale))
@@ -2009,12 +2059,12 @@ vec3 evalMandelbrotView(
   float rimGleam = pow(rimResponse, 1.45) * (0.55 + 0.45 * lampSweep) + fresnelRim * 0.45;
 
   col += antiqueGold * (bronzeEdge * (0.14 + 0.28 * rimGleam + 0.24 * uBeat) * lampReactive * mix(1.0, 0.62, crowdFactor));
-  col += uColorHighlight * (satinSpec * (0.36 + 0.48 * hairline) * pocketAO);
+  col += uColorHighlight * (satinSpec * (0.36 + 0.48 * hairline) * pocketAO * mix(1.0, 0.58, crowdFactor));
 
   vec3 ridgeCol = mix(
     antiqueGold * (0.64 + 0.36 * keyDiff),
-    champagneCrest * (1.18 + 0.24 * uBeat),
-    clamp(rimGleam * 0.68 + satinSpec * 0.55 + uBeat * 0.25, 0.0, 1.0)
+    champagneCrest * (1.14 + 0.20 * uBeat),
+    clamp(rimGleam * 0.68 + satinSpec * 0.52 + uBeat * 0.22, 0.0, 1.0)
   );
   col = mix(col, ridgeCol * lampReactive * laceVelvet, hairline * 0.94);
 
@@ -2063,8 +2113,10 @@ void main() {
     filamentMask *= (1.0 - mist);
   }
 
-  // Soft heirloom filmic shoulder; encode ridge mask cleanly in alpha for 5-layer depth weaving
-  col = col / (1.0 + col * 0.14);
+  // Soft heirloom knee shoulder prevents bright spiral filaments from blowing out; encode ridge mask in alpha
+  const float diveKnee = 0.64;
+  vec3 diveOver = max(col - diveKnee, 0.0);
+  col = min(col, diveKnee) + (0.34 * diveOver) / (0.34 + diveOver);
   float edgeGuard = mix(1.0, 0.34, filamentMask);
 
   fragColor = vec4(col, edgeGuard);
@@ -2385,20 +2437,23 @@ void main() {
 
     // Sweeping raking key sheen across the viewport + bass warm nudge onto fractal ridges
     float keySweep = clamp(dot(uv, keyDir.xy) * 0.65 + 0.45, 0.0, 1.0);
-    float rakingWash = pow(keySweep, 2.2) * (0.036 + 0.064 * uHigh + 0.048 * uBass + 0.048 * uBeat);
+    float crowdHighlightDamp = 1.0 - smoothstep(0.55, 1.05, heroLuma) * 0.62;
+    float rakingWash = pow(keySweep, 2.2) * (0.034 + 0.052 * uHigh + 0.044 * uBass + 0.044 * uBeat)
+      * (1.0 - smoothstep(0.68, 1.15, heroLuma) * 0.42);
     vec3 warmBassTint = mix(uColorHighlight, uColorAccent, clamp(0.32 + 0.38 * uBass, 0.0, 0.72));
     col += warmBassTint
       * (rakingWash * uLightingWeight * (0.45 + 0.55 * heroLuma + 0.42 * ridgePresence));
 
-    // Restrained treble specular edge glint kissing illuminated fractal ridges
-    float trebleGlint = pow(keySweep, 3.6) * (0.048 * uHigh * motion) * (0.28 + 0.72 * ridgePresence + 0.35 * heroLuma);
+    // Restrained treble specular edge glint kissing illuminated fractal ridges (damped on bright clusters)
+    float trebleGlint = pow(keySweep, 3.6) * (0.038 * uHigh * motion)
+      * (0.26 + 0.62 * ridgePresence + 0.28 * heroLuma) * crowdHighlightDamp;
     col += uColorHighlight * (trebleGlint * uLightingWeight);
 
     // Soft directional Fresnel rim glow along screen periphery catching beat & treble
     float edgeDist = length(uv - uMotionCurve * 0.12);
     float rimBand = smoothstep(0.32, 0.88, edgeDist) * smoothstep(1.36, 0.72, edgeDist);
     float rimDir = 0.45 + 0.55 * keySweep;
-    col += mix(uColorAccent, uColorHighlight, 0.45 - 0.18 * uBass) * (rimBand * rimDir * (0.034 + 0.068 * uHigh + 0.085 * uBeat) * uLightingWeight);
+    col += mix(uColorAccent, uColorHighlight, 0.45 - 0.18 * uBass) * (rimBand * rimDir * (0.032 + 0.058 * uHigh + 0.075 * uBeat) * uLightingWeight);
 
     // Gentle volumetric depth fog anchored at the active motion vanishing point
     float vpGlow = exp(-length(uv - uMotionCurve * 0.28) * 2.3) * (0.030 + 0.068 * uBass + 0.052 * uEnergy);
@@ -2409,8 +2464,11 @@ void main() {
     col *= vignette;
   }
 
-  // Soft heirloom shoulder prevents clipping when all 5 layers sing together
-  col = col / (1.0 + col * 0.07);
+  // Soft-knee highlight compression preserves dark/midtone mood while keeping dense luminous peaks under 1.0
+  const float compKnee = 0.74;
+  vec3 compOver = max(col - compKnee, 0.0);
+  col = min(col, compKnee) + (0.26 * compOver) / (0.26 + compOver);
+  col = col / (1.0 + col * 0.06);
   fragColor = vec4(col, 1.0);
 }
 `;
