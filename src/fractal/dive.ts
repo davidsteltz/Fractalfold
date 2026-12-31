@@ -46,6 +46,8 @@ export function getDiveDurationSeconds(realmId: RealmId): number {
       return 11.0;
     case 'prism-sanctuary':
       return 11.5;
+    case 'vesperine':
+      return 13.0;
   }
 }
 
@@ -111,6 +113,9 @@ export function modulateContemplativeDivePhase(rawPhase: number, realmId: RealmI
   } else if (realmId === 'prism-sanctuary') {
     a1 = -0.14;
     a2 = 0.04;
+  } else if (realmId === 'vesperine') {
+    a1 = -0.11;
+    a2 = 0.03;
   }
   const warped =
     p + (a1 / twoPi) * Math.sin(twoPi * p) + (a2 / (4 * Math.PI)) * Math.sin(4 * Math.PI * p);
@@ -341,6 +346,33 @@ export function computeInfiniteDiveState(
       const yaw = (0.075 * Math.sin(theta) + 0.02 * Math.sin(2 * theta)) * rmScale;
       const pitch = 0.085 + (0.035 * (Math.cos(theta) - 1.0) * 0.5) * rmScale;
       const roll = (0.042 * Math.sin(theta) - 0.014 * Math.sin(2 * theta)) * rmScale;
+      return {
+        active: clampedMix > 0.001,
+        mix: clampedMix,
+        phase,
+        zoomScale: 1,
+        genOctaves: 7,
+        crossfade: 0,
+        nextPhase: phase - 1,
+        nextZoomScale: 1,
+        nextOctaves: 7,
+        anchor: {x: 0, y: 0, z: 0},
+        pose: {pos, yaw, pitch, roll},
+      };
+    }
+
+    case 'vesperine': {
+      // Restful nocturnal forward glide through the intertwined bark portal arches (exact 4.2-unit bay period)
+      const swayX = (0.11 * Math.sin(theta) + 0.025 * Math.sin(2 * theta)) * rmScale;
+      const swayY = (0.065 * (Math.cos(theta) - 1.0) * 0.5 + 0.02 * Math.sin(2 * theta)) * rmScale;
+      const pos: Vec3 = {
+        x: swayX,
+        y: -0.18 + swayY,
+        z: 2.65,
+      };
+      const yaw = (0.062 * Math.sin(theta) + 0.018 * Math.sin(2 * theta)) * rmScale;
+      const pitch = 0.075 + (0.028 * (Math.cos(theta) - 1.0) * 0.5) * rmScale;
+      const roll = (0.032 * Math.sin(theta) - 0.010 * Math.sin(2 * theta)) * rmScale;
       return {
         active: clampedMix > 0.001,
         mix: clampedMix,

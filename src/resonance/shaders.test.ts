@@ -25,12 +25,13 @@ const SHADER_IDS: ResonanceShaderId[] = [
   'mycelial-canopy',
   'honmoon-arena',
   'luthiers-grain',
+  'quiet-hours',
 ];
 
 const QUALITY_TIERS: QualityTier[] = ['auto', 'crisp', 'light'];
 
-test('all 17 shaders produce valid WebGL2 source code with 4-band and Motion Conductor uniforms', () => {
-  assert.equal(RESONANCE_SHADERS.length, 17);
+test('all 18 shaders produce valid WebGL2 source code with 4-band and Motion Conductor uniforms', () => {
+  assert.equal(RESONANCE_SHADERS.length, 18);
   for (const id of SHADER_IDS) {
     for (const tier of QUALITY_TIERS) {
       const src = getResonanceFragmentSource(id, tier);
@@ -164,6 +165,7 @@ test('injects world-space micro-bump, unbiased curvature patina, and mineral tra
     'schwarz-p-tunnel',
     'kaleido-torus',
     'mycelial-canopy',
+    'quiet-hours',
   ];
   const non3d: ResonanceShaderId[] = [
     'chladni',
@@ -285,4 +287,25 @@ test("Luthier's Grain builds procedural woodgrain fBM, marquetry rosette, Chladn
   assert.match(comp, /vec3 stringHarmonics =/);
   assert.match(comp, /float barnShaft =/);
   assert.match(comp, /vec3 hearthEmber =/);
+});
+
+test('Quiet Hours builds intertwined bark portal arches, golden lumenfruit lanterns, hollow 6-point star glints, hydrangea shadow hollows, and uMotionMode == 8 nocturnal layers', () => {
+  const qhCrisp = getQualityDefines('crisp', 'quiet-hours');
+  const qhLight = getQualityDefines('light', 'quiet-hours');
+  assert.match(qhCrisp, /MAX_STEPS 80/);
+  assert.match(qhLight, /MAX_STEPS 38/);
+
+  const qh = getResonanceFragmentSource('quiet-hours', 'auto');
+  assert.match(qh, /float quietHoursSDF\(/);
+  assert.match(qh, /float qhStar6\(/);
+  assert.match(qh, /vec3 charcoalBark =/);
+  assert.match(qh, /vec3 lumenGold =/);
+  assert.match(qh, /vec3 hydrangeaTeal =/);
+  assert.match(qh, /vec3 emberCrimson =/);
+
+  const comp = getComposite5LayerFragmentSource('auto');
+  assert.match(comp, /uMotionMode == 8/);
+  assert.match(comp, /vec3 indigoWisp =/);
+  assert.match(comp, /vec3 lumenWarmth =/);
+  assert.match(comp, /float hollowStar =/);
 });

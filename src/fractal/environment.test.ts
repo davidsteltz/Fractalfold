@@ -41,6 +41,9 @@ test('resolveMaterialShaderIndex maps native materials per realm and explicit ov
   assert.equal(resolveMaterialShaderIndex('native', 'prism-sanctuary'), 5);
   assert.equal(getRealmNativeMaterialLabel('prism-sanctuary'), 'Prism Nacre');
   assert.equal(getDefaultEnvironmentForRealm('prism-sanctuary').paletteId, 'smoked-prism');
+  assert.equal(resolveMaterialShaderIndex('native', 'vesperine'), 6);
+  assert.equal(getRealmNativeMaterialLabel('vesperine'), 'Vesperine Bark & Gold');
+  assert.equal(getDefaultEnvironmentForRealm('vesperine').paletteId, 'vesperine-twilight');
 
   assert.equal(resolveMaterialShaderIndex('masonry', 'mandelbulb'), 1);
   assert.equal(resolveMaterialShaderIndex('crystal', 'menger'), 2);

@@ -258,3 +258,25 @@ test('Prism Sanctuary infinite dive glides inside clear nave air and wraps seaml
     );
   }
 });
+
+test('Vesperine infinite dive glides through portal corridor and wraps seamlessly across loop cycles', () => {
+  const realm = getRealmById('vesperine');
+  const duration = getDiveDurationSeconds('vesperine') / realm.defaults.speed;
+  const start = computeInfiniteDiveState('vesperine', 0, realm.defaults, 1.0);
+  const mid = computeInfiniteDiveState('vesperine', duration * 0.5, realm.defaults, 1.0);
+  const end = computeInfiniteDiveState('vesperine', duration, realm.defaults, 1.0);
+
+  assert.equal(start.active, true);
+  assert.ok(Math.abs(start.pose.pos.x - end.pose.pos.x) < 1e-4);
+  assert.ok(Math.abs(start.pose.pos.y - end.pose.pos.y) < 1e-4);
+  assert.ok(Math.abs(start.pose.yaw - end.pose.yaw) < 1e-4);
+  assert.ok(mid.phase > 0.4 && mid.phase < 0.6);
+
+  for (const pose of [start.pose, mid.pose, end.pose]) {
+    const clearance = estimateFractalDistance(pose.pos, 'vesperine', realm.defaults);
+    assert.ok(
+      Number.isFinite(clearance) && clearance > 0.35,
+      `Expected clear portal sanctuary path during Vesperine dive, got ${clearance}`,
+    );
+  }
+});

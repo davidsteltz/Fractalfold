@@ -4,7 +4,8 @@ export type RealmId =
   | 'apollonian'
   | 'kleinian'
   | 'mycelial'
-  | 'prism-sanctuary';
+  | 'prism-sanctuary'
+  | 'vesperine';
 
 export interface Vec3 {
   x: number;
@@ -21,7 +22,7 @@ export interface FractalParams {
 
 export interface FractalRealm {
   id: RealmId;
-  plate: 'I' | 'II' | 'III' | 'IV' | 'V' | 'VI';
+  plate: 'I' | 'II' | 'III' | 'IV' | 'V' | 'VI' | 'VII';
   shaderIndex: number;
   name: string;
   subtitle: string;
@@ -215,6 +216,35 @@ export const FRACTAL_REALMS: readonly FractalRealm[] = [
       powerMin: 2.2,
       powerMax: 3.8,
       scale: 'Vault Span',
+      scaleMin: 0.78,
+      scaleMax: 1.32,
+    },
+  },
+  {
+    id: 'vesperine',
+    plate: 'VII',
+    shaderIndex: 6,
+    name: 'Vesperine',
+    subtitle: 'Intertwined bark portal arches, golden lumenfruit, and hydrangea hollows in twilight ink',
+    formula: 'arch(z) + KIFS(canopy) + lumenfruit',
+    accentHex: '#c9a227',
+    spawnPos: {x: 0.0, y: -0.18, z: 2.65},
+    spawnYaw: 0.0,
+    spawnPitch: 0.07,
+    orbitRadius: 0.78,
+    orbitHeight: -0.16,
+    orbitTarget: {x: 0.0, y: 0.14, z: 0.0},
+    defaults: {
+      power: 3.0,
+      scale: 1.0,
+      fog: 0.25,
+      speed: 0.85,
+    },
+    paramLabels: {
+      power: 'Canopy Fold',
+      powerMin: 2.2,
+      powerMax: 3.8,
+      scale: 'Portal Span',
       scaleMin: 0.78,
       scaleMax: 1.32,
     },

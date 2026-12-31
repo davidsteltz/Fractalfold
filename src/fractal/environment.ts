@@ -11,7 +11,8 @@ export type PalettePresetId =
   | 'amethyst-void'
   | 'emerald-cavern'
   | 'celestial-pearl'
-  | 'solar-flare';
+  | 'solar-flare'
+  | 'vesperine-twilight';
 
 export type AtmospherePresetId =
   | 'studio-gallery'
@@ -108,6 +109,7 @@ const REALM_NATIVE_MATERIAL_INDEX: Record<RealmId, number> = {
   kleinian: 3,
   mycelial: 4,
   'prism-sanctuary': 5,
+  vesperine: 6,
 };
 
 const REALM_NATIVE_MATERIAL_LABEL: Record<RealmId, string> = {
@@ -117,6 +119,7 @@ const REALM_NATIVE_MATERIAL_LABEL: Record<RealmId, string> = {
   kleinian: 'Basalt Ore',
   mycelial: 'Mycelial Ivory',
   'prism-sanctuary': 'Prism Nacre',
+  vesperine: 'Vesperine Bark & Gold',
 };
 
 const MATERIAL_SHADER_INDEX: Record<Exclude<SurfaceMaterialId, 'native'>, number> = {
@@ -229,6 +232,14 @@ export const COLOR_PALETTES: readonly ColorPalettePreset[] = [
     colorHighlight: '#f5b642',
     colorSky: '#2b1410',
   },
+  {
+    id: 'vesperine-twilight',
+    name: 'Vesperine Twilight',
+    colorShadow: '#16283f',
+    colorMid: '#23272e',
+    colorHighlight: '#c9a227',
+    colorSky: '#16283f',
+  },
 ];
 
 export const ATMOSPHERE_PRESETS: readonly AtmospherePreset[] = [
@@ -296,6 +307,7 @@ const REALM_DEFAULT_PALETTE: Record<RealmId, PalettePresetId> = {
   kleinian: 'volcanic-copper',
   mycelial: 'mycelial-amber',
   'prism-sanctuary': 'smoked-prism',
+  vesperine: 'vesperine-twilight',
 };
 
 const REALM_DEFAULT_TEXTURE: Record<RealmId, number> = {
@@ -305,6 +317,7 @@ const REALM_DEFAULT_TEXTURE: Record<RealmId, number> = {
   kleinian: 0.78,
   mycelial: 0.78,
   'prism-sanctuary': 0.80,
+  vesperine: 0.82,
 };
 
 function clampNum(val: number, min: number, max: number): number {
@@ -457,6 +470,7 @@ const PALETTE_ACCENT_MAP: Record<PalettePresetId, string> = {
   'emerald-cavern': '#6de2b5',
   'celestial-pearl': '#dce5f2',
   'solar-flare': '#f5b642',
+  'vesperine-twilight': '#c9a227',
 };
 
 /**

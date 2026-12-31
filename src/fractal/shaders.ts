@@ -29,6 +29,8 @@ vec4 gMycMasks = vec4(0.0);
 float gMycFloorMask = 0.0;
 vec4 gPrismMasks = vec4(0.0);
 float gPrismFacet = 0.0;
+vec4 gVespMasks = vec4(0.0);
+float gVespFloorMask = 0.0;
 
 mat2 rot2(float a) {
   float c = cos(a);
@@ -604,7 +606,7 @@ float mapDistWithTrap(vec3 p, out float trap) {
   return mycelialEval(p, trap, true);
 }
 
-#else
+#elif REALM_ID == 5
 // --- Plate VI: Prism Sanctuary (Faceted Smoked-Glass & Champagne-Gold Vaulted Chamber) ---
 float prismSmin(float a, float b, float k) {
   float h = clamp(0.5 + 0.5 * (b - a) / max(k, 1e-4), 0.0, 1.0);
@@ -715,6 +717,125 @@ float mapDistFast(vec3 p) {
 
 float mapDistWithTrap(vec3 p, out float trap) {
   return prismSanctuaryEval(p, trap, true);
+}
+
+#else
+// --- Plate VII: Vesperine (Intertwined Bark Portal Arches, Golden Lumenfruit & Hydrangea Hollows) ---
+float vespSmin(float a, float b, float k) {
+  float h = clamp(0.5 + 0.5 * (b - a) / max(k, 1e-4), 0.0, 1.0);
+  return mix(b, a, h) - k * h * (1.0 - h);
+}
+
+float vespFloorY(vec2 xz) {
+  // Exact 4.2-unit Z periodicity (k = 2*PI / 4.2 = 1.4959965) for seamless Infinite Dive wrap
+  return -1.48
+    + 0.08 * sin(xz.x * 1.1) * cos(xz.y * 1.4959965)
+    + 0.04 * cos(xz.x * 2.2 + xz.y * 1.4959965);
+}
+
+float vesperineEval(vec3 p, out float outTrap, bool wantTrap) {
+  vec3 evalP = uDiveMix > 0.001 ? p - vec3(0.0, 0.0, 4.2 * fract(gDivePhase) * uDiveMix) : p;
+  float span = clamp(uScale, 0.78, 1.32);
+  float canopyFold = clamp(uPower, 2.2, 3.8);
+
+  float ax = abs(evalP.x);
+  float zBay = mod(evalP.z + 2.1, 4.2) - 2.1;
+
+  // Undulating mossy garden floor
+  float fyHere = vespFloorY(evalP.xz);
+  float dFloor = (evalP.y - fyHere) * 0.85;
+
+  // Intertwined charcoal-bark portal arches rising from mossy roots and meeting at crown
+  float hNorm = clamp((evalP.y + 1.55) / (3.25 * span), 0.0, 1.0);
+  float archX = 1.28 * span * (1.0 - pow(hNorm, 1.55));
+  float trunkR = 0.165 - 0.065 * hNorm;
+  float barkFlute = 0.007 * sin(atan(zBay, max(abs(ax - archX), 1e-4)) * 10.0 + evalP.y * 3.8);
+  float dxArch = ax - archX;
+  float dMain = max(length(vec2(dxArch, zBay)) - (trunkR + barkFlute), evalP.y - 1.74 * span) * 0.72;
+
+  float coilAngle = hNorm * 9.424778 + (evalP.x >= 0.0 ? 0.35 : -0.35);
+  vec2 coilOff = vec2(cos(coilAngle), sin(coilAngle)) * 0.078;
+  float dVineA = max(length(vec2(dxArch, zBay) - coilOff) - trunkR * 0.56, evalP.y - 1.72 * span) * 0.72;
+  float dVineB = max(length(vec2(dxArch, zBay) + coilOff) - trunkR * 0.52, evalP.y - 1.72 * span) * 0.72;
+  float dArch = vespSmin(dMain, vespSmin(dVineA, dVineB, 0.05), 0.055);
+
+  // Compact 3-step KIFS canopy branching boughs overhead
+  float dCanopyBound = max(ax - 1.68 * span, abs(evalP.y - 1.32 * span) - 0.92);
+  float dCanopy = dCanopyBound * 0.90;
+  if (dCanopyBound < 0.32) {
+    vec3 kq = vec3(ax - 0.62 * span, evalP.y - 1.18 * span, zBay);
+    float branchReach = mix(0.26, 0.38, clamp((canopyFold - 2.2) / 1.6, 0.0, 1.0));
+    float kScale = 1.0;
+    float dTwig = 1e4;
+    for (int k = 0; k < 3; k++) {
+      kq.xz = abs(kq.xz);
+      if (kq.x < kq.z) kq.xz = kq.xz.yx;
+      kq.xy *= rot2(0.36);
+      kq.yz *= rot2(0.22);
+      kq -= vec3(branchReach / kScale, 0.22 / kScale, 0.14 / kScale);
+      float segLen = 0.24 / kScale;
+      float seg = length(max(abs(kq) - vec3(0.028 / kScale, segLen, 0.028 / kScale), 0.0)) - 0.014 / kScale;
+      dTwig = min(dTwig, seg);
+      kScale *= 1.68;
+    }
+    dCanopy = max(dTwig * 0.85, max(dCanopyBound, 0.25 - evalP.y));
+  }
+
+  float dBark = vespSmin(dArch, dCanopy, 0.072);
+
+  // Hanging warm golden lumenfruit orbs + slender drop tendrils
+  float dOrbInner = length(vec3(ax - 0.68 * span, evalP.y - 0.68 * span, zBay)) - 0.115;
+  float dOrbOuter = length(vec3(ax - 0.94 * span, evalP.y - 0.92 * span, abs(zBay) - 0.85)) - 0.095;
+  float dOrbCrown = length(vec3(evalP.x, evalP.y - 1.38 * span, zBay)) - 0.135;
+  float dOrbs = min(dOrbInner, min(dOrbOuter, dOrbCrown));
+
+  float dDropSide = max(length(vec2(ax - 0.68 * span, zBay)) - 0.014, max(0.68 * span - evalP.y, evalP.y - 1.02 * span));
+  float dDropCrown = max(length(vec2(evalP.x, zBay)) - 0.016, max(1.38 * span - evalP.y, evalP.y - 1.72 * span));
+  dBark = min(dBark, min(dDropSide, dDropCrown));
+
+  // Matte turquoise hydrangea-floret clusters tucked into mossy arch-base hollows
+  float fyBase = vespFloorY(vec2(1.24 * span, 0.48));
+  float floretRelief = 0.014 * sin(evalP.x * 24.0) * sin(evalP.y * 24.0) * cos(evalP.z * 24.0);
+  float dHydA = length(vec3(ax - 1.24 * span, evalP.y - (fyBase + 0.16), abs(zBay) - 0.48)) - 0.21;
+  float dHydB = length(vec3(ax - 1.04 * span, evalP.y - (fyBase + 0.12), abs(zBay) - 0.88)) - 0.17;
+  float dHyd = (min(dHydA, dHydB) - floretRelief) * 0.85;
+
+  float dBotanic = min(dBark, dOrbs);
+  float dGarden = vespSmin(dFloor, dHyd, 0.075);
+  float dTotal = vespSmin(dBotanic, dGarden, 0.085);
+
+  if (wantTrap) {
+    float isOrb = smoothstep(0.032, -0.008, dOrbs - dBark) * step(0.03, dGarden - dOrbs);
+    float isHyd = smoothstep(0.038, -0.010, dHyd - min(dBark, dFloor)) * (1.0 - isOrb);
+    float isFloor = smoothstep(0.14, -0.04, dFloor - dBotanic) * (1.0 - isHyd) * (1.0 - isOrb);
+    float isBark = clamp(1.0 - isOrb - isHyd - isFloor, 0.0, 1.0);
+    float emberGlow = smoothstep(0.64, 0.0, length(vec2(ax - 1.22 * span, abs(zBay) - 0.45)))
+      * smoothstep(fyBase + 0.48, fyBase - 0.04, evalP.y);
+    gVespMasks = vec4(isBark, isOrb, isHyd, emberGlow);
+    gVespFloorMask = isFloor;
+
+    float zoneTrap = mix(0.28, 0.92, isOrb);
+    zoneTrap = mix(zoneTrap, 0.62, isHyd);
+    zoneTrap = mix(zoneTrap, 0.14, isFloor);
+    outTrap = clamp(zoneTrap, 0.0, 1.0);
+  } else {
+    outTrap = 0.42;
+  }
+
+  return dTotal;
+}
+
+float mapDist(vec3 p) {
+  float unusedTrap;
+  return vesperineEval(p, unusedTrap, false);
+}
+
+float mapDistFast(vec3 p) {
+  return mapDist(p);
+}
+
+float mapDistWithTrap(vec3 p, out float trap) {
+  return vesperineEval(p, trap, true);
 }
 #endif
 `;
@@ -1061,9 +1182,12 @@ vec3 microNormalGrain(vec3 p, vec3 n, float t, float pixelCone) {
   #elif MATERIAL_ID == 4
   const float texScale = 16.5;
   const float bumpAmp = 0.072;
-  #else
+  #elif MATERIAL_ID == 5
   const float texScale = 18.0;
   const float bumpAmp = 0.042;
+  #else
+  const float texScale = 15.0;
+  const float bumpAmp = 0.068;
   #endif
 
   vec3 gp = p * texScale;
@@ -1299,7 +1423,7 @@ float sampleSurfaceHeight(vec3 p, vec3 n, out vec4 outAux, bool wantAux) {
     outAux = vec4(fiber, pores, velvet, 0.0);
   }
   return 0.42 * fiber + 0.34 * pores + 0.24 * velvet;
-  #else
+  #elif MATERIAL_ID == 5
   // Prism Nacre: honed smoked-glass micro-cleavage + fine brushed champagne-gold striations
   float grain = fbm3D(p * 10.5);
   float brushed = sin(p.z * 26.0 + p.x * 16.0 + grain * 2.2);
@@ -1308,6 +1432,15 @@ float sampleSurfaceHeight(vec3 p, vec3 n, out vec4 outAux, bool wantAux) {
     outAux = vec4(grain, brushed, facetWave, 0.0);
   }
   return 0.38 * grain + 0.32 * brushed + 0.30 * (1.0 - facetWave);
+  #else
+  // Vesperine Bark & Gold: furrowed charcoal tree bark + mossy stone floor + matte floret tooth
+  float barkFiber = sin(p.y * 5.4 + atan(p.z, p.x) * 3.0 + fbm3D(vec3(p.x * 14.0, p.y * 3.5, p.z * 14.0)) * 4.8);
+  float mossTooth = fbm3D(p * 12.0);
+  float floretCell = gyroid3D(p * 28.0);
+  if (wantAux) {
+    outAux = vec4(barkFiber, mossTooth, floretCell, 0.0);
+  }
+  return 0.44 * barkFiber + 0.34 * mossTooth + 0.22 * floretCell;
   #endif
 }
 
@@ -1444,6 +1577,31 @@ SurfaceMaterialSample evaluateSurfaceMaterial(
     #elif REALM_ID == 5
     vec3 tpA = tp - vec3(0.0, 0.0, 3.2 * ph * realmTexScale);
     vec3 tpB = tp - vec3(0.0, 0.0, 3.2 * (ph - 1.0) * realmTexScale);
+    vec4 aux0;
+    vec4 aux1;
+    float hA = sampleSurfaceHeight(tpA, n, aux0, true);
+    float hB = sampleSurfaceHeight(tpB, n, aux1, true);
+    aux = mix(aux0, aux1, ph);
+    h0 = mix(hA, hB, ph);
+    float hx = mix(
+      sampleSurfaceHeight(tpA + vec3(bumpEps, 0.0, 0.0), n, unusedAux, false),
+      sampleSurfaceHeight(tpB + vec3(bumpEps, 0.0, 0.0), n, unusedAux, false),
+      ph
+    );
+    float hy = mix(
+      sampleSurfaceHeight(tpA + vec3(0.0, bumpEps, 0.0), n, unusedAux, false),
+      sampleSurfaceHeight(tpB + vec3(0.0, bumpEps, 0.0), n, unusedAux, false),
+      ph
+    );
+    float hz = mix(
+      sampleSurfaceHeight(tpA + vec3(0.0, 0.0, bumpEps), n, unusedAux, false),
+      sampleSurfaceHeight(tpB + vec3(0.0, 0.0, bumpEps), n, unusedAux, false),
+      ph
+    );
+    grad = vec3(hx - h0, hy - h0, hz - h0) / max(bumpEps, 1e-5);
+    #elif REALM_ID == 6
+    vec3 tpA = tp - vec3(0.0, 0.0, 4.2 * ph * realmTexScale);
+    vec3 tpB = tp - vec3(0.0, 0.0, 4.2 * (ph - 1.0) * realmTexScale);
     vec4 aux0;
     vec4 aux1;
     float hA = sampleSurfaceHeight(tpA, n, aux0, true);
@@ -1615,7 +1773,7 @@ SurfaceMaterialSample evaluateSurfaceMaterial(
   mat.sssStrength = mix(0.14, 0.56, gillMask) * (1.0 - floorZone * 0.85);
   mat.sssTint = mix(vec3(0.95, 0.66, 0.28), pal.highlight, 0.38);
 
-  #else
+  #elif MATERIAL_ID == 5
   // --- Prism Nacre (Smoked Indigo Quartz, Champagne Gold Ribs & Thin-Film Opal Bevels) ---
   float grain = aux.x;
   float brushed = 0.5 + 0.5 * aux.y;
@@ -1647,6 +1805,47 @@ SurfaceMaterialSample evaluateSurfaceMaterial(
   mat.metallic = mix(0.06, mix(0.08, 0.78, goldMask), texAmt);
   mat.sssStrength = mix(0.18, 0.04, goldMask);
   mat.sssTint = mix(vec3(0.46, 0.64, 0.78), pal.highlight, 0.45);
+
+  #else
+  // --- Vesperine Bark & Gold (Charcoal Bark #23272E, Lumenfruit Gold #C9A227, Hydrangea Turquoise #4E8FA6, Ember Recesses #A63A3A) ---
+  float barkFiber = 0.5 + 0.5 * aux.x;
+  float mossTooth = aux.y;
+  float floretCell = 0.5 + 0.5 * aux.z;
+
+  #if REALM_ID == 6
+  float orbMask = clamp(gVespMasks.y, 0.0, 1.0);
+  float hydMask = clamp(gVespMasks.z, 0.0, 1.0);
+  float emberZone = clamp(gVespMasks.w, 0.0, 1.0);
+  float floorMask = clamp(gVespFloorMask, 0.0, 1.0);
+  #else
+  float orbMask = smoothstep(0.70, 0.92, trap);
+  float hydMask = smoothstep(0.44, 0.66, trap) * (1.0 - orbMask);
+  float emberZone = smoothstep(-0.22, -0.58, curvature);
+  float floorMask = smoothstep(0.24, 0.05, trap);
+  #endif
+
+  vec3 charcoalBark = mix(pal.mid, vec3(0.018, 0.022, 0.029), 0.48) * mix(0.78, 1.16, barkFiber);
+  vec3 lumenGold = mix(pal.highlight, vec3(0.58, 0.42, 0.07), 0.25) * mix(0.88, 1.14, floretCell);
+  vec3 hydrangeaTurq = vec3(0.076, 0.275, 0.376) * mix(0.82, 1.14, floretCell);
+  vec3 mossyIndigoFloor = mix(pal.shadow * 0.85, vec3(0.022, 0.052, 0.055), 0.42 + 0.36 * mossTooth);
+  vec3 emberCrimson = vec3(0.380, 0.042, 0.042);
+
+  vec3 zoneCol = mix(charcoalBark, mossyIndigoFloor, floorMask);
+  zoneCol = mix(zoneCol, hydrangeaTurq, hydMask);
+  zoneCol = mix(zoneCol, lumenGold, orbMask);
+  zoneCol = mix(zoneCol, emberCrimson, emberZone * (0.22 + 0.18 * concaveDust) * (1.0 - orbMask));
+  zoneCol = mix(zoneCol, mix(pal.highlight, vec3(0.44, 0.29, 0.04), 0.30), convexWear * 0.12 * (1.0 - hydMask));
+
+  mat.albedo = mix(baseAlbedo, zoneCol, texAmt);
+  mat.normal = normalize(n - tangentGrad * (mix(0.018, 0.008, orbMask) * texAmt));
+  mat.roughness = mix(
+    0.82,
+    clamp(mix(0.84, 0.34, orbMask) + hydMask * 0.08 - ridgeSheen * 0.06, 0.30, 0.96),
+    texAmt
+  );
+  mat.metallic = mix(0.02, mix(0.02, 0.62, orbMask), texAmt);
+  mat.sssStrength = mix(0.06, 0.68, orbMask) + hydMask * 0.20;
+  mat.sssTint = mix(lumenGold, hydrangeaTurq, hydMask * 0.72);
   #endif
 
   // Curvature-driven patina & edge burnish (always-on natural mineral aging + amplified when uPatina > 0)
@@ -1677,10 +1876,14 @@ SurfaceMaterialSample evaluateSurfaceMaterial(
   vec3 forestLichen = mix(vec3(0.09, 0.18, 0.12), mix(pal.shadow, vec3(0.18, 0.32, 0.20), 0.55), creviceNoise);
   mat.albedo = mix(mat.albedo, forestLichen, basePatinaAmt * (0.28 + 0.48 * clamp(uPatina, 0.0, 1.0)));
   mat.roughness = mix(mat.roughness, 0.93, basePatinaAmt * 0.60);
-  #else
+  #elif MATERIAL_ID == 5
   vec3 indigoDust = mix(vec3(0.05, 0.07, 0.12), mix(pal.shadow, vec3(0.18, 0.22, 0.32), 0.45), creviceNoise);
   mat.albedo = mix(mat.albedo, indigoDust, basePatinaAmt * (0.24 + 0.42 * clamp(uPatina, 0.0, 1.0)));
   mat.roughness = mix(mat.roughness, 0.76, basePatinaAmt * 0.50);
+  #else
+  vec3 mossEmberPatina = mix(vec3(0.03, 0.09, 0.11), mix(vec3(0.16, 0.04, 0.04), pal.shadow, 0.55), creviceNoise);
+  mat.albedo = mix(mat.albedo, mossEmberPatina, basePatinaAmt * (0.26 + 0.44 * clamp(uPatina, 0.0, 1.0)));
+  mat.roughness = mix(mat.roughness, 0.90, basePatinaAmt * 0.55);
   #endif
 
   // Orbit-trap + curvature varied roughness + geometric specular AA + distance-faded micro-grain
@@ -1807,6 +2010,11 @@ vec3 sampleDustFlecks(vec3 ro, vec3 rd, float maxT, vec3 sunColor) {
         vec3 pearlTone = mix(vec3(0.76, 0.84, 0.92), vec3(0.86, 0.72, 0.78), fract(seed * 29.1));
         vec3 fleckTint = mix(mix(sunColor, vec3(0.92, 0.82, 0.60), 0.52), pearlTone, smoothstep(0.55, 0.96, fract(seed * 13.7)) * 0.65);
         dustAccum += fleckTint * mote * twinkle * depthWeight * 0.048;
+        #elif REALM_ID == 6
+        vec3 emberTint = vec3(0.82, 0.20, 0.16);
+        vec3 goldStarTint = vec3(0.96, 0.78, 0.28);
+        vec3 fleckTint = mix(goldStarTint, emberTint, smoothstep(0.45, 0.95, fract(seed * 23.7)));
+        dustAccum += fleckTint * mote * twinkle * depthWeight * 0.056;
         #else
         vec3 fleckTint = mix(sunColor, vec3(0.95, 0.82, 0.62), 0.48);
         dustAccum += fleckTint * mote * twinkle * depthWeight * 0.052;
@@ -2040,6 +2248,23 @@ vec3 renderSceneLayer(
     float filigree = float(stepsUsed) / float(max(uMaxSteps, 1));
     col += pal.highlight * filigree * filigree * 0.028 * (0.4 + 0.6 * ao);
 
+    #if REALM_ID == 6
+    // Warm lantern glow radiating outward from golden lumenfruit orbs + subtle crimson arch-base bounce
+    vec3 evalGlowP = uDiveMix > 0.001 ? p - vec3(0.0, 0.0, 4.2 * fract(gDivePhase) * uDiveMix) : p;
+    float spanGlow = clamp(uScale, 0.78, 1.32);
+    float zBayGlow = mod(evalGlowP.z + 2.1, 4.2) - 2.1;
+    vec3 toSideOrb = vec3(abs(evalGlowP.x) - 0.68 * spanGlow, evalGlowP.y - 0.68 * spanGlow, zBayGlow);
+    vec3 toCrownOrb = vec3(evalGlowP.x, evalGlowP.y - 1.38 * spanGlow, zBayGlow);
+    float dSideLantern = length(toSideOrb);
+    float dCrownLantern = length(toCrownOrb);
+    float sideAtten = exp(-dSideLantern * 1.45) * clamp(dot(n, normalize(-toSideOrb + vec3(1e-4))) * 0.55 + 0.45, 0.15, 1.0);
+    float crownAtten = exp(-dCrownLantern * 1.35) * clamp(dot(n, normalize(-toCrownOrb + vec3(1e-4))) * 0.55 + 0.45, 0.15, 1.0);
+    vec3 lanternWarmth = vec3(0.96, 0.70, 0.18) * (sideAtten * 0.42 + crownAtten * 0.52) * albedo;
+    lanternWarmth += vec3(0.98, 0.74, 0.22) * gVespMasks.y * (0.42 + 0.14 * sin(uTime * 0.9));
+    vec3 emberGlowCol = vec3(0.66, 0.16, 0.16) * gVespMasks.w * (0.28 + 0.24 * (1.0 - max(n.y, 0.0)));
+    col += lanternWarmth + emberGlowCol;
+    #endif
+
     // --- Aerial Perspective & Volumetric Distance Haze into Deep Obsidian Atmosphere ---
     float fogDensity = max(uFog, 0.02);
     float depthFade = max(0.0, t - 0.85);
@@ -2054,6 +2279,29 @@ vec3 renderSceneLayer(
     float godRay = sampleVolumetricScatter(ro, rd, t, sunDir, dither);
     col += sunColor * godRay * (0.022 + 0.075 * miePhase) * clamp(uKeyIntensity * 0.55, 0.22, 1.2) * clamp(fogDensity * 3.4, 0.35, 1.1);
   }
+
+  #if REALM_ID == 6
+  // Crisp hollow six-pointed star glints along outer canopy branches in nearest foreground bay
+  float starSpan = clamp(uScale, 0.78, 1.32);
+  float bayZ = floor((ro.z + 2.1) / 4.2) * 4.2 + (uDiveMix > 0.001 ? 4.2 * fract(gDivePhase) * uDiveMix : 0.0);
+  for (int si = 0; si < 2; si++) {
+    vec3 starPos = si == 0
+      ? vec3(0.86 * starSpan, 1.18 * starSpan, bayZ - 0.62)
+      : vec3(-0.48 * starSpan, 1.56 * starSpan, bayZ - 0.42);
+    float sDepth = dot(starPos - ro, rd);
+    if (sDepth > 0.45 && sDepth < sceneHitT + 0.04) {
+      vec3 sOffset = (ro + rd * sDepth) - starPos;
+      vec2 sProj = vec2(dot(sOffset, uCamRight), dot(sOffset, uCamUp));
+      float sr = length(sProj);
+      if (sr < 0.095) {
+        float sa = abs(mod(atan(sProj.y, sProj.x) + 0.5235988, 1.04719755) - 0.5235988);
+        float starBound = sr * (cos(sa) + 0.58 * sin(sa)) - (0.040 + 0.008 * float(si));
+        float hollowStar = smoothstep(0.011, 0.002, abs(starBound)) * smoothstep(0.010, 0.022, sr);
+        col += vec3(0.96, 0.84, 0.52) * hollowStar * 0.68;
+      }
+    }
+  }
+  #endif
 
   gPrimaryHitDist = sceneHitT;
   col += sampleDustFlecks(ro, rd, sceneHitT, sunColor);

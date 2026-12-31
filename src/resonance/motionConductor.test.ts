@@ -327,3 +327,21 @@ test("Luthier's Grain binds to hearth motion mode 7 with acoustic 5-layer parall
   assert.ok(state.travel > 0.15, 'hearth travel should advance gently');
 });
 
+test('Quiet Hours binds to vesperine motion mode 8 with extra-gentle nocturnal 5-layer coupling', () => {
+  const profile = getVisualizerMotionProfile('quiet-hours');
+  assert.equal(profile.mode, 'vesperine');
+  assert.equal(getMotionModeId('vesperine'), 8);
+  assert.ok(profile.baseSpeed <= 0.30, `expected extra-gentle nocturnal drift, got ${profile.baseSpeed}`);
+  assert.equal(profile.parallax.field, 0.25);
+  assert.equal(profile.parallax.ribbons, 1.15);
+  assert.equal(profile.parallax.dust, 1.45);
+
+  const state = createMotionState('quiet-hours');
+  for (let i = 0; i < 30; i++) {
+    stepMotionConductor(state, 1 / 60, ENERGETIC_BANDS, 'quiet-hours', DEFAULT_LAYER_VISIBILITY, false);
+  }
+  assert.equal(state.mode, 'vesperine');
+  assert.equal(state.modeId, 8);
+  assert.ok(state.travel > 0.10, 'vesperine travel should advance gently');
+});
+

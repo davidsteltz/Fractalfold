@@ -60,7 +60,7 @@ test('cinema lens fStopToWorldAperture and computeAutoDof produce calibrated sha
 });
 
 test('all curated vistas across every realm are clear of solid fractal geometry', () => {
-  assert.equal(CURATED_VISTAS.length, 30);
+  assert.equal(CURATED_VISTAS.length, 35);
   for (const vista of CURATED_VISTAS) {
     const realm = getRealmById(vista.realmId);
     const clearance = estimateFractalDistance(vista.pos, vista.realmId, realm.defaults);

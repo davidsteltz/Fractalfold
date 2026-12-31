@@ -117,6 +117,21 @@ export const RESONANCE_PALETTES: readonly ResonancePalette[] = [
     highlightRgb: hexToRgb('#e5cfa8'),
     accentRgb: hexToRgb('#d6903c'),
   },
+  {
+    id: 'vesperine-twilight',
+    name: 'Vesperine Twilight',
+    shortName: 'Vesperine',
+    subtitle: 'Deep indigo ink, charcoal bark, golden lumenfruit, tarnished brass, and quiet hydrangea shadow',
+    group: 'mineral',
+    ground: '#0e1828',
+    mid: '#23272e',
+    highlight: '#c9a227',
+    accent: '#b08a2e',
+    groundRgb: hexToRgb('#0e1828'),
+    midRgb: hexToRgb('#23272e'),
+    highlightRgb: hexToRgb('#c9a227'),
+    accentRgb: hexToRgb('#b08a2e'),
+  },
   // Existing harmonized studio palettes
   {
     id: 'antique-gold',

@@ -58,6 +58,7 @@ function formatAudioTime(seconds?: number): string {
 
 const FEATURED_WHISPER_IDS: readonly ResonanceShaderId[] = [
   'mandelbrot-dive',
+  'quiet-hours',
   'luthiers-grain',
   'honmoon-arena',
   'mycelial-canopy',
@@ -78,15 +79,18 @@ const ORRERY_CHAMBER_IDS = new Set<ResonanceShaderId>([
   'mycelial-canopy',
   'honmoon-arena',
   'luthiers-grain',
+  'quiet-hours',
 ]);
 
 const PRESET_CURATED_PALETTES: Partial<Record<ResonanceShaderId, ResonancePaletteId>> = {
   'mycelial-canopy': 'mycelial-amber',
   'honmoon-arena': 'golden-honmoon',
   'luthiers-grain': 'hearth-spruce',
+  'quiet-hours': 'vesperine-twilight',
 };
 
 function getPresetBadge(id: ResonanceShaderId): string {
+  if (id === 'quiet-hours') return '3D Grove';
   if (id === 'luthiers-grain') return '2D Wood';
   if (id === 'honmoon-arena') return '2D Seal';
   if (id === 'mandelbrot-dive') return '2D + 3D DE';
@@ -1240,7 +1244,7 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
                       Orrery, Tunnels &amp; Infinite Dive
                     </span>
                     <span className="text-[10.5px] font-mono-tabular text-[#7a869c]">
-                      Keys 7–=, L, A, C, K, D
+                      Keys 7–=, Q, L, A, C, K, D
                     </span>
                   </div>
 
@@ -1594,7 +1598,7 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
 
               <span aria-hidden="true" className="h-3.5 w-px bg-white/15 shrink-0" />
 
-              {/* Compact prev/next stepper covering all 17 presets cleanly on every viewport */}
+              {/* Compact prev/next stepper covering all 18 presets cleanly on every viewport */}
               <div className="flex items-center gap-2 text-xs font-mono-tabular min-w-0">
                 <button
                   type="button"

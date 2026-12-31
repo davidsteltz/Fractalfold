@@ -7,6 +7,7 @@ const REALM_VOICINGS: Record<RealmId, readonly [number, number, number]> = {
   kleinian: [55.0, 82.41, 123.47],
   mycelial: [61.74, 92.5, 146.83],
   'prism-sanctuary': [58.27, 87.31, 174.61],
+  vesperine: [55.0, 82.41, 164.81],
 };
 
 /**

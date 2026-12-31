@@ -170,3 +170,22 @@ test('encodeShareHash and decodeShareHash round-trip Prism Sanctuary with smoked
   assert.equal(decoded.environment.materialId, 'native');
   assert.ok(Math.abs(decoded.pos.z - 2.85) < 0.002);
 });
+
+test('encodeShareHash and decodeShareHash round-trip Vesperine with vesperine-twilight palette', () => {
+  const env = getDefaultEnvironmentForRealm('vesperine');
+  const hash = encodeShareHash({
+    realmId: 'vesperine',
+    pos: {x: 0.0, y: -0.18, z: 2.65},
+    yaw: 0.0,
+    pitch: 0.10,
+    params: {power: 3.0, scale: 1.02, fog: 0.28, speed: 0.85},
+    environment: env,
+    cinemaFocus: {locked: false, focusDist: 2.35, fStop: 2.8},
+  });
+  const decoded = decodeShareHash(hash);
+  assert.ok(decoded);
+  assert.equal(decoded.realmId, 'vesperine');
+  assert.equal(decoded.environment.paletteId, 'vesperine-twilight');
+  assert.equal(decoded.environment.materialId, 'native');
+  assert.ok(Math.abs(decoded.pos.z - 2.65) < 0.002);
+});

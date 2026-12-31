@@ -16,7 +16,7 @@ export const DEFAULT_LAYER_VISIBILITY: Readonly<LayerVisibility> = {
 
 export interface MotionState {
   mode: MotionMode;
-  /** Numeric GLSL mode selector: 0=tunnel, 1=dive, 2=spiral, 3=orbit, 4=plate, 5=canopy, 6=honmoon, 7=hearth */
+  /** Numeric GLSL mode selector: 0=tunnel, 1=dive, 2=spiral, 3=orbit, 4=plate, 5=canopy, 6=honmoon, 7=hearth, 8=vesperine */
   modeId: number;
   /** Continuous monotonic harmonic phase (radians) */
   phase: number;
@@ -112,6 +112,8 @@ export function getMotionModeId(mode: MotionMode): number {
       return 6;
     case 'hearth':
       return 7;
+    case 'vesperine':
+      return 8;
   }
 }
 
@@ -307,6 +309,17 @@ export const VISUALIZER_MOTION_PROFILES: Record<ResonanceShaderId, VisualizerMot
     bankStrength: 0.10,
     ribbonLag: 2.9,
     layers: {field: 0.56, fractals: 1.0, ribbons: 0.80, dust: 0.68, lighting: 0.76},
+    parallax: {field: 0.25, ribbons: 1.15, dust: 1.45},
+  },
+  'quiet-hours': {
+    mode: 'vesperine',
+    baseSpeed: 0.26,
+    curveAmp: [0.11, 0.06],
+    curveFreq: [0.13, 0.10],
+    rollSpeed: 0.010,
+    bankStrength: 0.08,
+    ribbonLag: 3.4,
+    layers: {field: 0.58, fractals: 1.0, ribbons: 0.64, dust: 0.68, lighting: 0.78},
     parallax: {field: 0.25, ribbons: 1.15, dust: 1.45},
   },
 };

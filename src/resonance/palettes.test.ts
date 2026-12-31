@@ -3,7 +3,7 @@ import test from 'node:test';
 import {getResonancePalette, RESONANCE_PALETTES} from './palettes';
 import type {ResonancePaletteId} from './types';
 
-test('all 11 resonance palettes have valid normalized rgb values and heirloom matte-mineral bounds', () => {
+test('all 12 resonance palettes have valid normalized rgb values and heirloom matte-mineral bounds', () => {
   const expectedIds: ResonancePaletteId[] = [
     'patina-alabaster',
     'obsidian-cinnabar',
@@ -12,13 +12,14 @@ test('all 11 resonance palettes have valid normalized rgb values and heirloom ma
     'mycelial-amber',
     'golden-honmoon',
     'hearth-spruce',
+    'vesperine-twilight',
     'antique-gold',
     'brushed-silver',
     'turquoise-slate',
     'crimson-ash',
   ];
 
-  assert.equal(RESONANCE_PALETTES.length, 11);
+  assert.equal(RESONANCE_PALETTES.length, 12);
 
   for (const id of expectedIds) {
     const pal = getResonancePalette(id);
@@ -40,9 +41,9 @@ test('all 11 resonance palettes have valid normalized rgb values and heirloom ma
     assert.ok(groundLightness < 0.12, `${id} ground is not a deep dark matte base`);
   }
 
-  // Verify the 7 Artisan's Orrery matte-mineral palettes are grouped cleanly
+  // Verify the 8 Artisan's Orrery matte-mineral palettes are grouped cleanly
   const mineralGroup = RESONANCE_PALETTES.filter((p) => p.group === 'mineral');
-  assert.equal(mineralGroup.length, 7);
+  assert.equal(mineralGroup.length, 8);
 });
 
 test('getResonancePalette falls back gracefully on unknown id', () => {

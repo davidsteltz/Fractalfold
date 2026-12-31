@@ -401,6 +401,51 @@ export function estimateFractalDistance(
       dArchStruct = smin(dArchStruct, dKeystone, 0.026);
       return smin(dArchStruct, dFloor, 0.065);
     }
+    case 'vesperine': {
+      const smin = (a: number, b: number, k: number) => {
+        const h = clamp(0.5 + (0.5 * (b - a)) / Math.max(k, 1e-4), 0, 1);
+        return b + (a - b) * h - k * h * (1 - h);
+      };
+      const span = clamp(params.scale, 0.78, 1.32);
+      const ax = Math.abs(p.x);
+      const zBay = (((p.z + 2.1) % 4.2) + 4.2) % 4.2 - 2.1;
+
+      // Exact Z-period (4.2) undulating mossy garden floor
+      const floorY =
+        -1.48 +
+        0.08 * Math.sin(p.x * 1.1) * Math.cos(p.z * 1.4959965) +
+        0.04 * Math.cos(p.x * 2.2 + p.z * 1.4959965);
+      const dFloor = (p.y - floorY) * 0.85;
+
+      // Intertwined charcoal-bark portal arches flanking the nave
+      const hNorm = clamp((p.y + 1.55) / (3.25 * span), 0, 1);
+      const archX = 1.28 * span * (1.0 - Math.pow(hNorm, 1.55));
+      const trunkR = 0.165 - 0.065 * hNorm;
+      const coilAngle = hNorm * 9.424778 + (p.x >= 0 ? 0.35 : -0.35);
+      const dxArch = ax - archX;
+      const dMain =
+        Math.max(Math.hypot(dxArch, zBay) - trunkR, p.y - 1.74 * span) * 0.72;
+      const oxA = 0.078 * Math.cos(coilAngle);
+      const ozA = 0.078 * Math.sin(coilAngle);
+      const dVineA =
+        Math.max(Math.hypot(dxArch - oxA, zBay - ozA) - trunkR * 0.56, p.y - 1.72 * span) * 0.72;
+      const dVineB =
+        Math.max(Math.hypot(dxArch + oxA, zBay + ozA) - trunkR * 0.52, p.y - 1.72 * span) * 0.72;
+      const dArch = smin(dMain, smin(dVineA, dVineB, 0.05), 0.055);
+
+      // Hanging golden lumenfruit orbs
+      const dOrbInner = Math.hypot(ax - 0.68 * span, p.y - 0.68 * span, zBay) - 0.115;
+      const dOrbOuter = Math.hypot(ax - 0.94 * span, p.y - 0.92 * span, zBay - 0.85) - 0.095;
+      const dOrbCrown = Math.hypot(p.x, p.y - 1.38 * span, zBay) - 0.135;
+      const dOrbs = Math.min(dOrbInner, dOrbOuter, dOrbCrown);
+
+      // Matte turquoise hydrangea cushion mounds around arch base
+      const dHydA = Math.hypot(ax - 1.24 * span, p.y - (floorY + 0.16), Math.abs(zBay) - 0.48) - 0.21;
+      const dHydB = Math.hypot(ax - 1.04 * span, p.y - (floorY + 0.12), Math.abs(zBay) - 0.88) - 0.17;
+      const dHyd = Math.min(dHydA, dHydB);
+
+      return smin(Math.min(dArch, dOrbs), smin(dFloor, dHyd, 0.08), 0.09);
+    }
   }
 }
 

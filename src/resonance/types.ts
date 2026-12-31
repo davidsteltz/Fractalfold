@@ -2,7 +2,7 @@ export type AudioInputMode = 'silent' | 'mic' | 'file' | 'tab';
 
 export type QualityTier = 'auto' | 'crisp' | 'light';
 
-export type MotionMode = 'tunnel' | 'dive' | 'spiral' | 'orbit' | 'plate' | 'canopy' | 'honmoon' | 'hearth';
+export type MotionMode = 'tunnel' | 'dive' | 'spiral' | 'orbit' | 'plate' | 'canopy' | 'honmoon' | 'hearth' | 'vesperine';
 
 export interface LayerWeights {
   field: number;
@@ -54,7 +54,8 @@ export type ResonanceShaderId =
   | 'mandelbrot-dive'
   | 'mycelial-canopy'
   | 'honmoon-arena'
-  | 'luthiers-grain';
+  | 'luthiers-grain'
+  | 'quiet-hours';
 
 export type ResonancePaletteId =
   | 'patina-alabaster'
@@ -64,6 +65,7 @@ export type ResonancePaletteId =
   | 'mycelial-amber'
   | 'golden-honmoon'
   | 'hearth-spruce'
+  | 'vesperine-twilight'
   | 'antique-gold'
   | 'brushed-silver'
   | 'turquoise-slate'
@@ -309,6 +311,18 @@ export const RESONANCE_SHADERS: readonly ShaderDescriptor[] = [
     formula: 'Domain-warped fBM spruce rings + Chladni soundboard rosette',
     description: 'Hand-rubbed spruce & walnut soundboard with concentric growth rings, inlaid bone-and-amber rosette, taut harmonic strings, and sunlit hearth embers.',
     reactiveDescription: 'Bass swells Chladni tap-tone ripples across the soundboard; Mids pluck vibrating acoustic string harmonics; Treble catches satin grain & cabin dust.',
+  },
+  {
+    id: 'quiet-hours',
+    index: 17,
+    keyNumber: 'Q',
+    keyCode: 'KeyQ',
+    name: 'Quiet Hours (Vesperine)',
+    shortName: 'Quiet Hours',
+    category: '3D Raymarched SDF',
+    formula: 'Intertwined bark portal arches + 3-step KIFS canopy + lumenfruit lantern SDF',
+    description: 'Nocturnal botanical sanctuary of intertwined charcoal-bark portal arches, glowing golden lumenfruit orbs, matte turquoise hydrangea hollows, and six-pointed canopy stars.',
+    reactiveDescription: 'Bass breathes golden lumenfruit warmth; Mids curl indigo-and-silver ink wisps through branches; Treble sparks crisp six-pointed star motes & rising crimson embers.',
   },
 ];
 

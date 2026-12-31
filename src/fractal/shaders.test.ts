@@ -293,6 +293,25 @@ describe('shader optimizations & algebraic math', () => {
     assert.match(depth, /#define REALM_ID 5/);
     assert.match(depth, /prismSanctuaryEval\(/);
   });
+
+  it('specializes Apeiron Plate VII (Vesperine) with REALM_ID 6, MATERIAL_ID 6, lumenfruit lanterns, 6-point stars, and depth prepass cleanly', () => {
+    const frag = createFragmentShaderSource(6, 6, {
+      isSoftwareGl: false,
+      useHdrFallback: false,
+    });
+    assert.match(frag, /#define REALM_ID 6/);
+    assert.match(frag, /#define MATERIAL_ID 6/);
+    assert.match(frag, /vesperineEval\(/);
+    assert.match(frag, /float hollowStar =/);
+    assert.match(frag, /vec3 lanternWarmth =/);
+    assert.match(frag, /lumenGold/);
+    assert.match(frag, /hydrangeaTurq/);
+    assert.match(frag, /emberCrimson/);
+
+    const depth = createDepthPrepassShaderSource(6);
+    assert.match(depth, /#define REALM_ID 6/);
+    assert.match(depth, /vesperineEval\(/);
+  });
 });
 
 

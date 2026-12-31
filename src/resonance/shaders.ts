@@ -289,6 +289,13 @@ export function getQualityDefines(tier: QualityTier, shaderId: ResonanceShaderId
         : tier === 'light'
           ? '#define GRAIN_OCTAVES 2\n'
           : '#define GRAIN_OCTAVES 3\n';
+
+    case 'quiet-hours':
+      return tier === 'crisp'
+        ? '#define MAX_STEPS 80\n#define MARCH_EPS 0.0018\n'
+        : tier === 'light'
+          ? '#define MAX_STEPS 38\n#define MARCH_EPS 0.0044\n'
+          : '#define MAX_STEPS 58\n#define MARCH_EPS 0.0026\n';
   }
 }
 
@@ -2781,6 +2788,285 @@ void main() {
 }
 `;
 
+// Shader 18: Quiet Hours (Vesperine) — Intertwined Charcoal-Bark Portal Arches, Golden Lumenfruit Lanterns & Hydrangea Hollows
+export const QUIET_HOURS_FRAGMENT_SOURCE = `
+// 3D Raymarched Quiet Hours (Vesperine) — Nocturnal botanical portal grove
+float qhSmin(float a, float b, float k) {
+  float h = clamp(0.5 + 0.5 * (b - a) / max(k, 1e-4), 0.0, 1.0);
+  return mix(b, a, h) - k * h * (1.0 - h);
+}
+
+mat2 qhRot(float a) {
+  float c = cos(a), s = sin(a);
+  return mat2(c, -s, s, c);
+}
+
+float qhFloorY(vec2 xz) {
+  // Exact 4.2-unit Z periodicity matching Vesperine Apeiron sanctuary
+  return -1.48
+    + 0.08 * sin(xz.x * 1.1) * cos(xz.y * 1.4959965)
+    + 0.04 * cos(xz.x * 2.2 + xz.y * 1.4959965);
+}
+
+// Crisp hollow six-pointed star silhouette helper for canopy branch glints
+float qhStar6(vec2 uv, float r) {
+  vec2 p = abs(uv);
+  float dTriA = max(p.x * 0.866025 + uv.y * 0.5, -uv.y) - r * 0.50;
+  float dTriB = max(p.x * 0.866025 - uv.y * 0.5, uv.y) - r * 0.50;
+  return min(dTriA, dTriB);
+}
+
+float quietHoursSDF(
+  vec3 p,
+  float bassBreath,
+  float midSway,
+  out vec4 outMasks,
+  out float outFloorMask
+) {
+  // outMasks: x=bark, y=lumenfruitOrb, z=hydrangeaFloret, w=emberGlow
+  outMasks = vec4(1.0, 0.0, 0.0, 0.0);
+  outFloorMask = 0.0;
+
+  float span = 1.04 + 0.05 * bassBreath;
+  float ax = abs(p.x);
+  float zBay = mod(p.z + 2.1, 4.2) - 2.1;
+
+  float fyHere = qhFloorY(p.xz);
+  float dFloor = (p.y - fyHere) * 0.85;
+
+  // Intertwined charcoal-bark portal arches (#23272E)
+  float hNorm = clamp((p.y + 1.55) / (3.25 * span), 0.0, 1.0);
+  float archX = 1.28 * span * (1.0 - pow(hNorm, 1.55));
+  float trunkR = 0.165 - 0.065 * hNorm;
+  float barkFlute = 0.007 * sin(atan(zBay, max(abs(ax - archX), 1e-4)) * 10.0 + p.y * 3.8);
+  float dxArch = ax - archX;
+  float dMain = max(length(vec2(dxArch, zBay)) - (trunkR + barkFlute), p.y - 1.74 * span) * 0.72;
+
+  float coilAngle = hNorm * 9.424778 + (p.x >= 0.0 ? 0.35 : -0.35);
+  vec2 coilOff = vec2(cos(coilAngle), sin(coilAngle)) * 0.078;
+  float dVineA = max(length(vec2(dxArch, zBay) - coilOff) - trunkR * 0.56, p.y - 1.72 * span) * 0.72;
+  float dVineB = max(length(vec2(dxArch, zBay) + coilOff) - trunkR * 0.52, p.y - 1.72 * span) * 0.72;
+  float dArch = qhSmin(dMain, qhSmin(dVineA, dVineB, 0.05), 0.055);
+
+  // Compact 3-step KIFS canopy branching overhead subtly breathing with mid harmonics
+  float dCanopyBound = max(ax - 1.68 * span, abs(p.y - 1.32 * span) - 0.92);
+  float dCanopy = dCanopyBound * 0.90;
+  if (dCanopyBound < 0.32) {
+    vec3 kq = vec3(ax - 0.62 * span, p.y - 1.18 * span, zBay);
+    float branchReach = 0.30 + 0.04 * midSway;
+    float kScale = 1.0;
+    float dTwig = 1e4;
+    for (int k = 0; k < 3; k++) {
+      kq.xz = abs(kq.xz);
+      if (kq.x < kq.z) kq.xz = kq.xz.yx;
+      kq.xy *= qhRot(0.36 + 0.02 * midSway);
+      kq.yz *= qhRot(0.22);
+      kq -= vec3(branchReach / kScale, 0.22 / kScale, 0.14 / kScale);
+      float segLen = 0.24 / kScale;
+      float seg = length(max(abs(kq) - vec3(0.028 / kScale, segLen, 0.028 / kScale), 0.0)) - 0.014 / kScale;
+      dTwig = min(dTwig, seg);
+      kScale *= 1.68;
+    }
+    dCanopy = max(dTwig * 0.85, max(dCanopyBound, 0.25 - p.y));
+  }
+  float dBark = qhSmin(dArch, dCanopy, 0.072);
+
+  // Hanging golden lumenfruit orbs (#C9A227 / #B08A2E) + slender tendrils
+  float orbScale = 1.0 + 0.09 * bassBreath;
+  float dOrbInner = length(vec3(ax - 0.68 * span, p.y - 0.68 * span, zBay)) - 0.115 * orbScale;
+  float dOrbOuter = length(vec3(ax - 0.94 * span, p.y - 0.92 * span, abs(zBay) - 0.85)) - 0.095 * orbScale;
+  float dOrbCrown = length(vec3(p.x, p.y - 1.38 * span, zBay)) - 0.135 * orbScale;
+  float dOrbs = min(dOrbInner, min(dOrbOuter, dOrbCrown));
+
+  float dDropSide = max(length(vec2(ax - 0.68 * span, zBay)) - 0.014, max(0.68 * span - p.y, p.y - 1.02 * span));
+  float dDropCrown = max(length(vec2(p.x, zBay)) - 0.016, max(1.38 * span - p.y, p.y - 1.72 * span));
+  dBark = min(dBark, min(dDropSide, dDropCrown));
+
+  // Matte turquoise hydrangea florets (#4E8FA6) tucked into mossy shadows around the arch base
+  float fyBase = qhFloorY(vec2(1.24 * span, 0.48));
+  float floretRelief = 0.014 * sin(p.x * 24.0) * sin(p.y * 24.0) * cos(p.z * 24.0);
+  float dHydA = length(vec3(ax - 1.24 * span, p.y - (fyBase + 0.16), abs(zBay) - 0.48)) - 0.21;
+  float dHydB = length(vec3(ax - 1.04 * span, p.y - (fyBase + 0.12), abs(zBay) - 0.88)) - 0.17;
+  float dHyd = (min(dHydA, dHydB) - floretRelief) * 0.85;
+
+  float dBotanic = min(dBark, dOrbs);
+  float dGarden = qhSmin(dFloor, dHyd, 0.075);
+  float dTotal = qhSmin(dBotanic, dGarden, 0.085);
+
+  float isOrb = smoothstep(0.032, -0.008, dOrbs - dBark) * step(0.03, dGarden - dOrbs);
+  float isHyd = smoothstep(0.038, -0.010, dHyd - min(dBark, dFloor)) * (1.0 - isOrb);
+  float isFloor = smoothstep(0.14, -0.04, dFloor - dBotanic) * (1.0 - isHyd) * (1.0 - isOrb);
+  float isBark = clamp(1.0 - isOrb - isHyd - isFloor, 0.0, 1.0);
+  float emberGlow = smoothstep(0.64, 0.0, length(vec2(ax - 1.22 * span, abs(zBay) - 0.45)))
+    * smoothstep(fyBase + 0.48, fyBase - 0.04, p.y);
+  outMasks = vec4(isBark, isOrb, isHyd, emberGlow);
+  outFloorMask = isFloor;
+
+  return dTotal;
+}
+
+vec3 calcQuietHoursNormal(vec3 p, float bassBreath, float midSway) {
+  vec4 m;
+  float fm;
+  vec2 e = vec2(0.0024, -0.0024);
+  float d1 = quietHoursSDF(p + e.xyy, bassBreath, midSway, m, fm);
+  float d2 = quietHoursSDF(p + e.yyx, bassBreath, midSway, m, fm);
+  float d3 = quietHoursSDF(p + e.yxy, bassBreath, midSway, m, fm);
+  float d4 = quietHoursSDF(p + e.xxx, bassBreath, midSway, m, fm);
+  gSurfCurvature = clamp(((d1 + d2 + d3 + d4) - 4.0 * gHitDist) / (4.0 * 0.0024), -1.4, 1.4);
+  return normalize(e.xyy * d1 + e.yyx * d2 + e.yxy * d3 + e.xxx * d4);
+}
+
+void main() {
+  vec2 uv = (gl_FragCoord.xy - 0.5 * uResolution.xy) / min(uResolution.x, uResolution.y);
+  float motion = (1.0 - uReducedMotion * 0.55);
+  float bassBreath = uBass * 0.56 * motion + uBeat * 0.16 * motion;
+  float midSway = uMid * 0.52 * motion;
+
+  // Serene nocturnal sanctuary glide along the Z arch corridor
+  float camZ = -uMotionTravel * 0.88;
+  float camX = uMotionCurve.x * 0.36 + 0.10 * sin(uMotionPhase * 0.24);
+  float camY = -0.22 + uMotionCurve.y * 0.26 + 0.06 * cos(uMotionPhase * 0.20);
+  vec3 ro = vec3(camX, camY, camZ);
+
+  float aheadZ = camZ - 2.6;
+  vec3 ta = vec3(uMotionCurve.x * 0.22, -0.02 + uMotionCurve.y * 0.18, aheadZ);
+  float bank = clamp(uMotionRoll * 0.10, -0.14, 0.14);
+  vec3 upVec = normalize(vec3(sin(bank), cos(bank), 0.0));
+  vec3 ww = normalize(ta - ro);
+  vec3 uu = normalize(cross(ww, upVec));
+  vec3 vv = cross(uu, ww);
+  vec3 rd = normalize(uv.x * uu + uv.y * vv + 1.42 * ww);
+
+  float t = 0.08;
+  bool hit = false;
+  vec3 hitPos = vec3(0.0);
+  vec4 masks = vec4(1.0, 0.0, 0.0, 0.0);
+  float floorMask = 0.0;
+
+  for (int i = 0; i < MAX_STEPS; i++) {
+    vec3 p = ro + rd * t;
+    float d = quietHoursSDF(p, bassBreath, midSway, masks, floorMask);
+    if (d < MARCH_EPS * (1.0 + t * 0.18)) {
+      hit = true;
+      hitPos = p;
+      gHitDist = d;
+      break;
+    }
+    if (t > 16.5) break;
+    t += max(d * 0.80, 0.0022);
+  }
+
+  // Deep indigo ink (#16283F) fading gently into warm parchment-tinted horizon mist
+  vec3 indigoInk = mix(uColorGround, vec3(0.086, 0.157, 0.247), 0.62);
+  vec3 parchmentMist = vec3(0.24, 0.21, 0.17);
+  float horizonBand = exp(-pow(abs(rd.y + 0.04) * 3.8, 2.0));
+  vec3 twilightBg = mix(indigoInk * 0.68, indigoInk, smoothstep(-0.2, 0.6, rd.y));
+  twilightBg = mix(twilightBg, parchmentMist, horizonBand * (0.34 + 0.14 * uBass));
+  vec3 col = twilightBg;
+
+  if (hit) {
+    vec3 geomN = calcQuietHoursNormal(hitPos, bassBreath, midSway);
+    vec3 keyDir = length(uMotionLightDir) > 0.1
+      ? normalize(vec3(uMotionLightDir.x * 0.60, abs(uMotionLightDir.y) * 0.72 + 0.34, uMotionLightDir.z * 0.60))
+      : normalize(vec3(0.42, 0.78, 0.45));
+
+    // Riffleroller Vesperine pigment palette
+    vec3 charcoalBark = mix(uColorMid, vec3(0.137, 0.153, 0.180), 0.65); // #23272E
+    vec3 lumenGold = mix(uColorHighlight, vec3(0.788, 0.635, 0.153), 0.68); // #C9A227
+    vec3 brassSheen = mix(uColorAccent, vec3(0.690, 0.541, 0.180), 0.68); // #B08A2E
+    vec3 hydrangeaTeal = vec3(0.306, 0.561, 0.651); // #4E8FA6 matte shadow turquoise
+    vec3 emberCrimson = vec3(0.651, 0.227, 0.227); // #A63A3A subtle base warmth
+    vec3 mossyEarth = mix(indigoInk * 0.75, charcoalBark * 0.85, 0.5);
+
+    vec3 baseAlbedo = charcoalBark;
+    baseAlbedo = mix(baseAlbedo, lumenGold, masks.y);
+    baseAlbedo = mix(baseAlbedo, hydrangeaTeal, masks.z);
+    baseAlbedo = mix(baseAlbedo, mossyEarth, floorMask);
+
+    // Matte hydrangea florets, silky bark tooth, gleaming golden lumenfruit
+    float baseRough = mix(0.72, 0.26, masks.y);
+    baseRough = mix(baseRough, 0.86, masks.z);
+    float texScale = mix(8.5, 13.0, masks.z);
+    float bumpAmp = mix(0.062, 0.022, masks.y);
+
+    ResSurfaceResponse surf = resSurfaceMaterial(
+      hitPos,
+      t,
+      geomN,
+      rd,
+      keyDir,
+      1.0,
+      texScale,
+      bumpAmp,
+      baseAlbedo,
+      baseRough,
+      mix(12.0, 28.0, masks.y)
+    );
+    vec3 n = surf.normal;
+
+    float wrapDiff = clamp((dot(n, keyDir) + 0.26) / 1.26, 0.0, 1.0);
+    vec3 halfVec = normalize(keyDir - rd);
+    float spec = pow(max(0.0, dot(n, halfVec)), surf.specPow)
+      * (0.14 + 0.24 * uHigh)
+      * (1.0 - surf.roughness * 0.45);
+    float rim = pow(1.0 - max(0.0, dot(-rd, n)), 2.8);
+
+    // Radial warm lantern light from nearest bay golden lumenfruit orbs (breathes softly with uBass)
+    float span = 1.04 + 0.05 * bassBreath;
+    float bayCenterZ = floor((hitPos.z + 2.1) / 4.2) * 4.2;
+    vec3 orbPosL = vec3(-0.68 * span, 0.68 * span, bayCenterZ);
+    vec3 orbPosR = vec3(0.68 * span, 0.68 * span, bayCenterZ);
+    vec3 orbPosTop = vec3(0.0, 1.38 * span, bayCenterZ);
+    vec3 orbTarget = abs(hitPos.x) < 0.38
+      ? orbPosTop
+      : (hitPos.x < 0.0 ? orbPosL : orbPosR);
+    vec3 toLantern = orbTarget - hitPos;
+    float lanDist = length(toLantern);
+    float lanAtten = exp(-lanDist * 1.15) * (0.48 + 0.56 * uBass * motion + 0.20 * uBeat);
+    float lanDiff = max(0.18, dot(n, toLantern / max(lanDist, 1e-4)));
+
+    vec3 lit = mix(indigoInk * 0.48, surf.albedo, (wrapDiff * 0.78 + 0.14) * surf.ao);
+    lit += surf.albedo * lumenGold * (lanAtten * lanDiff * 0.92);
+    // Warm self-illuminated golden lumenfruit orbs
+    lit += mix(brassSheen, lumenGold, 0.65) * (masks.y * (0.58 + 0.44 * uBass + 0.26 * uBeat));
+    // Subtle ember crimson ground warmth glowing beneath hydrangea shadows
+    lit += emberCrimson * (masks.w * (0.28 + 0.34 * uBass + 0.22 * uMid) * (0.45 + 0.55 * masks.z));
+    // Champagne rim & specular highlights on bark curls & lumenfruit edges
+    lit += lumenGold * (spec * 0.55 + rim * (0.16 + 0.22 * uHigh) * (1.0 - floorMask * 0.55));
+    lit += surf.sssGlow * 0.62;
+
+    float fog = exp(-t * 0.138);
+    col = mix(twilightBg, lit, fog);
+  }
+
+  // Hollow six-pointed star glints nestled along outer twilight canopy branches
+  float canopyBand = smoothstep(0.05, 0.46, rd.y) * smoothstep(0.85, 0.20, abs(rd.x));
+  if (canopyBand > 0.01) {
+    vec2 starGrid = (uv * vec2(1.0, 0.9) + vec2(uMotionCurve.x * 0.06, -0.05)) * 7.2;
+    vec2 sc = floor(starGrid);
+    vec2 sg = fract(starGrid) - 0.5;
+    float sh1 = fract(sin(dot(sc, vec2(127.1, 311.7))) * 43758.5453);
+    float sh2 = fract(sin(dot(sc, vec2(269.5, 183.3))) * 24634.6345);
+    if (sh1 > 0.80) {
+      vec2 starOff = vec2(sh1 - 0.90, sh2 - 0.50) * 1.1;
+      float dStar = qhStar6(sg - starOff, 0.105 + 0.025 * sh2);
+      float fw = max(fwidth(dStar), 0.008);
+      float hollowRing = smoothstep(0.016 + fw, 0.002, abs(dStar));
+      float centerPin = smoothstep(0.026, 0.004, length(sg - starOff));
+      float twinkle = 0.55 + 0.45 * sin(uTime * (0.9 + sh2 * 1.4) * motion + sh1 * 21.0);
+      float bgMask = hit ? smoothstep(5.5, 14.0, t) : 1.0;
+      vec3 starCol = mix(vec3(0.92, 0.84, 0.62), vec3(0.788, 0.635, 0.153), sh2);
+      col += starCol * (hollowRing * 0.58 + centerPin * 0.26) * canopyBand * bgMask * twinkle * (0.48 + 0.42 * uHigh);
+    }
+  }
+
+  col = col / (1.0 + col * 0.14);
+  col *= smoothstep(1.38, 0.34, length(uv));
+  fragColor = vec4(col, 1.0);
+}
+`;
+
 // Unified 5-Layer Stage Compositor driven by the Shared Motion Conductor:
 // Layer 1 (Field 0.2–0.3x) + Layer 2 (Fractals 1.0x) + Layer 3 (Ribbons 1.1–1.2x elastic/trailing)
 // + Layer 4 (Dust 1.35–1.6x brisk foreground with velocity stretch) + Layer 5 (Sweeping Lighting)
@@ -2828,10 +3114,18 @@ void evalLayer1Field(vec2 uv, float motion, out vec3 fieldHaze, out vec3 distant
   } else if (uMotionMode == 7) {
     // Deep smoked walnut & warm hearth-umber dusk haze for Luthier's Grain (never cold pure black)
     fieldBase = mix(fieldBase, vec3(0.088, 0.048, 0.024), 0.52);
+  } else if (uMotionMode == 8) {
+    // Deep Vesperine indigo ink (#16283F) fading smoothly into warm parchment horizon mist
+    vec3 indigoInk = vec3(0.086, 0.157, 0.247);
+    vec3 warmParchment = vec3(0.24, 0.21, 0.17);
+    float horBand = exp(-pow((fieldUv.y + 0.04) * 3.4, 2.0));
+    fieldBase = mix(fieldBase, mix(indigoInk, warmParchment, horBand * 0.34), 0.68);
   }
   vec3 fieldWarm = mix(fieldBase, mix(uColorAccent, uColorHighlight, 0.35), fieldWarmth * smoothstep(1.15, 0.15, r));
   if (uMotionMode == 7) {
     fieldWarm = mix(fieldBase, vec3(0.24, 0.14, 0.06), (0.35 + 0.35 * fieldWarmth) * smoothstep(1.18, 0.18, r));
+  } else if (uMotionMode == 8) {
+    fieldWarm = mix(fieldBase, mix(vec3(0.788, 0.635, 0.153), vec3(0.306, 0.561, 0.651), 0.35), (0.18 + 0.26 * fieldWarmth) * smoothstep(1.18, 0.22, r));
   }
   fieldHaze = fieldWarm * (depthHalo + roomVeil);
 
@@ -2860,7 +3154,7 @@ void evalLayer1Field(vec2 uv, float motion, out vec3 fieldHaze, out vec3 distant
       starFlow = fieldUv / rField;
     } else if (uMotionMode == 2) {
       starFlow = vec2(fieldUv.y, -fieldUv.x) / rField;
-    } else if (uMotionMode == 5 || uMotionMode == 6 || uMotionMode == 7) {
+    } else if (uMotionMode == 5 || uMotionMode == 6 || uMotionMode == 7 || uMotionMode == 8) {
       starFlow = normalize(vec2(0.14 * sin(uMotionPhase * 0.32), 1.0));
     } else {
       starFlow = normalize(vec2(-0.83, 0.55));
@@ -2885,8 +3179,8 @@ void evalLayer1Field(vec2 uv, float motion, out vec3 fieldHaze, out vec3 distant
         // Spiral: gentle celestial swirl
         vec2 sw = compRot(fieldUv, uMotionPhase * (0.04 + fl * 0.015) * motion);
         p = sw * (4.4 + fl * 2.2) + vec2(fl * 8.13, -fl * 6.41);
-      } else if (uMotionMode == 5 || uMotionMode == 6 || uMotionMode == 7) {
-        // Canopy / Honmoon / Hearth: distant spores, arena dust, or cabin embers lifting slowly
+      } else if (uMotionMode == 5 || uMotionMode == 6 || uMotionMode == 7 || uMotionMode == 8) {
+        // Canopy / Honmoon / Hearth / Vesperine: distant spores, arena dust, or twilight motes lifting slowly
         vec2 drift = vec2(sin(uMotionPhase * 0.15 + fl) * 0.08, -starTravel * (0.20 + fl * 0.06));
         p = fieldUv * (4.8 + fl * 2.1) + drift + vec2(fl * 11.7, fl * 4.9);
       } else {
@@ -3023,6 +3317,27 @@ vec3 evalLayer3Ribbons(vec2 uv, float motion) {
     return stringHarmonics * edgeFade;
   }
 
+  if (uMotionMode == 8) {
+    // Quiet Hours (Vesperine): Slow indigo-and-silver ink-in-water wisps curling gently between portal branches
+    float tFlow = uMotionPhase * 0.24 * motion;
+    float midBloom = (0.22 + 0.78 * clamp(uMid * 0.62 + uLowMid * 0.35 + uHighMid * 0.32, 0.0, 1.0)) * motion;
+    float warp = ribUv.x * 2.4 + sin(ribUv.y * 3.8 - tFlow * 0.55) * 0.48;
+    float yWisp1 = 0.08 + 0.14 * sin(warp * 1.15 + tFlow * 0.65) + 0.06 * cos(warp * 2.3 - tFlow * 0.9) * midBloom;
+    float yWisp2 = -0.14 + 0.15 * cos(warp * 0.95 - tFlow * 0.52 + 1.2) + 0.05 * sin(warp * 2.1 + tFlow * 0.8) * midBloom;
+
+    float dWisp1 = abs(ribUv.y - yWisp1);
+    float dWisp2 = abs(ribUv.y - yWisp2);
+    float core1 = smoothstep(0.0052, 0.0007, dWisp1) * (0.18 + 0.22 * uMid + 0.14 * uBeat);
+    float veil1 = exp(-dWisp1 * 34.0) * (0.06 + 0.18 * uLowMid + 0.08 * uEnergy);
+    float core2 = smoothstep(0.0046, 0.0006, dWisp2) * (0.16 + 0.22 * uHighMid + 0.10 * uEnergy);
+    float veil2 = exp(-dWisp2 * 38.0) * (0.05 + 0.16 * uMid);
+
+    vec3 indigoWisp = mix(vec3(0.086, 0.157, 0.247), vec3(0.306, 0.561, 0.651), 0.42);
+    vec3 silverInk = mix(vec3(0.76, 0.80, 0.85), uColorHighlight, 0.34);
+    float mask = smoothstep(0.96, 0.28, abs(ribUv.x)) * smoothstep(0.76, 0.12, abs(ribUv.y));
+    return (indigoWisp * (core1 + veil1) + silverInk * (core2 + veil2)) * mask;
+  }
+
   float r = length(ribUv);
   float theta = atan(ribUv.y, ribUv.x);
   vec3 ribbons = vec3(0.0);
@@ -3083,8 +3398,8 @@ vec3 evalLayer4Dust(vec2 uv, float motion) {
     flowDir = shiftedUv / rShift;
   } else if (uMotionMode == 2) {
     flowDir = vec2(shiftedUv.y, -shiftedUv.x) / rShift;
-  } else if (uMotionMode == 5 || uMotionMode == 6 || uMotionMode == 7) {
-    // Upward-rising mycelial spores, arena lightstick motes, or lazy sunlit cabin dust / hearth embers
+  } else if (uMotionMode == 5 || uMotionMode == 6 || uMotionMode == 7 || uMotionMode == 8) {
+    // Upward-rising mycelial spores, arena lightstick motes, hearth embers, or Vesperine embers & canopy stars
     flowDir = normalize(vec2(0.18 * sin(uMotionPhase * 0.36 + shiftedUv.x * 2.2) - uMotionCurve.x * 0.22, 1.0));
   } else {
     flowDir = normalize(vec2(-0.86, 0.50) - uMotionCurve * 0.25);
@@ -3112,10 +3427,10 @@ vec3 evalLayer4Dust(vec2 uv, float motion) {
       // Spiral: rotating multi-depth vortex dust
       vec2 sp = compRot(shiftedUv, uMotionPhase * (0.11 + fl * 0.03) * motion);
       p = sp * (4.4 + fl * 3.2) + vec2(fl * 3.17, fl * 5.29);
-    } else if (uMotionMode == 5 || uMotionMode == 6 || uMotionMode == 7) {
-      // Canopy / Honmoon / Hearth: spores, lightsticks, or sunlit cabin dust rising upward (+Y)
-      float gridScale = uMotionMode == 7 ? (4.4 + fl * 2.8) : (4.8 + fl * 3.2);
-      float riseRate = uMotionMode == 7 ? 0.14 : 0.22;
+    } else if (uMotionMode == 5 || uMotionMode == 6 || uMotionMode == 7 || uMotionMode == 8) {
+      // Canopy / Honmoon / Hearth / Vesperine: spores, lightsticks, hearth dust, or crimson embers & 6-point stars rising upward
+      float gridScale = (uMotionMode == 7 || uMotionMode == 8) ? (4.4 + fl * 2.8) : (4.8 + fl * 3.2);
+      float riseRate = uMotionMode == 8 ? 0.11 : (uMotionMode == 7 ? 0.14 : 0.22);
       vec2 drift = vec2(
         0.16 * sin(uMotionPhase * 0.34 + fl * 2.1) + fl * 1.73,
         -uMotionTravel * (riseRate * uParallax.z / depth) - fl * 2.41
@@ -3151,6 +3466,15 @@ vec3 evalLayer4Dust(vec2 uv, float motion) {
       float core = smoothstep(coreR, coreR * 0.16, headDist);
       float glint = smoothstep(coreR * 0.52, 0.0, headDist) * (0.28 + 0.58 * uHigh * trebleScale);
 
+      // Crisp hollow six-pointed star glints on select Quiet Hours motes
+      if (uMotionMode == 8 && h1 > 0.80) {
+        vec2 ad = abs(delta);
+        float dStarA = max(ad.x * 0.866025 + delta.y * 0.5, -delta.y) - coreR * 1.05;
+        float dStarB = max(ad.x * 0.866025 - delta.y * 0.5, delta.y) - coreR * 1.05;
+        float hollowStar = smoothstep(0.012, 0.002, abs(min(dStarA, dStarB)));
+        core = max(core * 0.45, hollowStar * 1.15);
+      }
+
       float tailLen = coreR * tailFactor;
       float uTail = clamp(-s / max(tailLen, 1e-4), 0.0, 1.0);
       float tailWidth = coreR * mix(0.68, 0.20, uTail);
@@ -3172,6 +3496,10 @@ vec3 evalLayer4Dust(vec2 uv, float motion) {
         // Sunlit honey cabin dust & rare warm hearth embers
         vec3 hearthEmber = vec3(0.92, 0.46, 0.18);
         moteAccent = mix(uColorAccent, hearthEmber, smoothstep(0.72, 0.98, fract(h2 * 13.7)));
+      } else if (uMotionMode == 8) {
+        // Quiet Hours crimson-amber rising embers (#A63A3A) & lumenfruit gold motes (#C9A227)
+        vec3 emberCrimson = vec3(0.651, 0.227, 0.227);
+        moteAccent = mix(vec3(0.788, 0.635, 0.153), emberCrimson, smoothstep(0.56, 0.95, fract(h2 * 13.7)));
       }
       vec3 tint = mix(uColorHighlight, moteAccent, fract(h2 * 13.7));
       dust += tint * intensity;
@@ -3280,6 +3608,14 @@ void main() {
         * smoothstep(-0.35, 0.75, sunAngle);
       vec3 amberBounce = mix(uColorHighlight, vec3(0.95, 0.76, 0.44), 0.45);
       col += amberBounce * (barnShaft * (0.045 + 0.042 * uBass + 0.032 * uHigh) * uLightingWeight);
+    } else if (uMotionMode == 8) {
+      // Quiet Hours soft lumenfruit lantern radial warmth + twilight indigo shadow fill
+      float lanternHaloL = exp(-length(uv - vec2(-0.32, 0.12) - uMotionCurve * 0.10) * 3.2);
+      float lanternHaloR = exp(-length(uv - vec2(0.32, 0.12) - uMotionCurve * 0.10) * 3.2);
+      vec3 lumenWarmth = vec3(0.788, 0.635, 0.153);
+      vec3 indigoFill = vec3(0.086, 0.157, 0.247);
+      col += lumenWarmth * ((lanternHaloL + lanternHaloR) * (0.038 + 0.056 * uBass + 0.032 * uBeat) * uLightingWeight * exp(-heroLuma * 1.6));
+      col += indigoFill * (0.035 * exp(-heroLuma * 2.4) * uLightingWeight);
     }
 
     // Curve-coupled optical vignette framing the chamber
@@ -3287,8 +3623,8 @@ void main() {
     col *= vignette;
   }
 
-  if (uMotionMode == 6 || uMotionMode == 7) {
-    // Refined ACES Filmic highlight roll-off preserves crisp Honmoon arcs and creamy barn-window woodgrain warmth
+  if (uMotionMode == 6 || uMotionMode == 7 || uMotionMode == 8) {
+    // Refined ACES Filmic highlight roll-off preserves crisp Honmoon arcs, barn-window warmth, and lumenfruit lantern bloom
     vec3 acesX = max(col * 1.12, 0.0);
     col = (acesX * (2.51 * acesX + 0.03)) / (acesX * (2.43 * acesX + 0.59) + 0.14);
     col = clamp(col, 0.0, 1.0);
@@ -3373,6 +3709,9 @@ export function getResonanceFragmentSource(
     case 'luthiers-grain':
       body = LUTHIERS_GRAIN_FRAGMENT_SOURCE;
       break;
+    case 'quiet-hours':
+      body = QUIET_HOURS_FRAGMENT_SOURCE;
+      break;
   }
 
   const use3dPatina =
@@ -3385,7 +3724,8 @@ export function getResonanceFragmentSource(
     shaderId === 'gyroid-tunnel' ||
     shaderId === 'schwarz-p-tunnel' ||
     shaderId === 'kaleido-torus' ||
-    shaderId === 'mycelial-canopy';
+    shaderId === 'mycelial-canopy' ||
+    shaderId === 'quiet-hours';
   const patinaHeader = use3dPatina ? `${RESONANCE_SURFACE_PATINA_GLSL}\n` : '';
 
   return `#version 300 es\n${qualityDefines}${COMMON_UNIFORMS_HEADER}\n${patinaHeader}${body}`;
