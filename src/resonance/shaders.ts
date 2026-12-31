@@ -39,6 +39,17 @@ uniform float uMotionRoll;
 uniform float uMotionRollVel;
 uniform float uMotionVelocity;
 uniform vec3 uMotionLightDir;
+uniform float uMotionFov;
+uniform float uMotionGeoBloom;
+uniform float uMotionLightBurst;
+uniform float uMotionSparkle;
+uniform float uMotionTension;
+uniform float uMotionExposure;
+uniform float uMotionVignettePull;
+
+float motionFovScale() {
+  return (uMotionFov > 0.05) ? clamp(uMotionFov, 0.84, 1.24) : 1.0;
+}
 `;
 
 // Shared World-Space Surface Texture, Curvature Patina & Mineral Translucency
@@ -588,7 +599,7 @@ void main() {
   vec3 ww = normalize(ta - ro);
   vec3 uu = normalize(cross(ww, vec3(0.0, 1.0, 0.0)));
   vec3 vv = cross(uu, ww);
-  vec3 rd = normalize(uv.x * uu + uv.y * vv + 1.6 * ww);
+  vec3 rd = normalize(uv.x * uu + uv.y * vv + (1.6 * motionFovScale()) * ww);
 
   float t = 0.5;
   float trap = 0.0;
@@ -690,7 +701,7 @@ void main() {
 
   float camZ = uTime * 0.8 * motion + uMid * 2.0 * motion;
   vec3 ro = vec3(0.0, 0.2 * sin(uTime * 0.3), camZ);
-  vec3 rd = normalize(vec3(uv.x, uv.y - 0.05, 1.4));
+  vec3 rd = normalize(vec3(uv.x, uv.y - 0.05, 1.4 * motionFovScale()));
 
   float t = 0.1;
   bool hit = false;
@@ -798,7 +809,7 @@ void main() {
   vec3 ww = normalize(ta - ro);
   vec3 uu = normalize(cross(ww, vec3(0.0, 1.0, 0.0)));
   vec3 vv = cross(uu, ww);
-  vec3 rd = normalize(uv.x * uu + uv.y * vv + 1.55 * ww);
+  vec3 rd = normalize(uv.x * uu + uv.y * vv + (1.55 * motionFovScale()) * ww);
 
   float t = 0.12;
   float trap = 0.0;
@@ -912,7 +923,7 @@ void main() {
   vec3 ww = normalize(ta - ro);
   vec3 uu = normalize(cross(ww, vec3(0.0, 1.0, 0.0)));
   vec3 vv = cross(uu, ww);
-  vec3 rd = normalize(uv.x * uu + uv.y * vv + 1.65 * ww);
+  vec3 rd = normalize(uv.x * uu + uv.y * vv + (1.65 * motionFovScale()) * ww);
 
   float t = 0.2;
   float trap = 1.0;
@@ -1048,7 +1059,7 @@ void main() {
   vec3 ww = normalize(lookTarget - ro);
   vec3 uu = normalize(cross(ww, vec3(0.0, 1.0, 0.0)));
   vec3 vv = cross(uu, ww);
-  vec3 rd = normalize(uv.x * uu + uv.y * vv + 1.52 * ww);
+  vec3 rd = normalize(uv.x * uu + uv.y * vv + (1.52 * motionFovScale()) * ww);
 
   float t = 0.16;
   float trap = 1.0;
@@ -1166,7 +1177,7 @@ void main() {
   vec3 fwd = normalize(vec3(sin(yaw) * 0.48, 0.18 * sin(uTime * 0.19 * motion), cos(yaw) * 0.88));
   vec3 uu = normalize(cross(fwd, vec3(0.0, 1.0, 0.0)));
   vec3 vv = cross(uu, fwd);
-  vec3 rd = normalize(uv.x * uu + uv.y * vv + 1.55 * fwd);
+  vec3 rd = normalize(uv.x * uu + uv.y * vv + (1.55 * motionFovScale()) * fwd);
 
   float t = 0.08;
   float trap = 1.0;
@@ -1329,7 +1340,7 @@ void main() {
   vec3 ww = normalize(ta - ro);
   vec3 uu = normalize(cross(ww, upVec));
   vec3 vv = cross(uu, ww);
-  vec3 rd = normalize(uv.x * uu + uv.y * vv + 1.38 * ww);
+  vec3 rd = normalize(uv.x * uu + uv.y * vv + (1.38 * motionFovScale()) * ww);
 
   float t = 0.08;
   float ribVal = 0.5;
@@ -1467,7 +1478,7 @@ void main() {
   vec3 ww = normalize(ta - ro);
   vec3 uu = normalize(cross(ww, upVec));
   vec3 vv = cross(uu, ww);
-  vec3 rd = normalize(uv.x * uu + uv.y * vv + 1.42 * ww);
+  vec3 rd = normalize(uv.x * uu + uv.y * vv + (1.42 * motionFovScale()) * ww);
 
   float t = 0.08;
   float corniceMask = 0.0;
@@ -1711,7 +1722,7 @@ void main() {
   // 3D camera looking into the rotating brass armillary astrolabe
   float camDist = 3.25 - 0.18 * uBass * motion;
   vec3 ro = vec3(0.0, 0.0, camDist);
-  vec3 rd = normalize(vec3(uv, -1.55));
+  vec3 rd = normalize(vec3(uv, -1.55 * motionFovScale()));
   float pxScale = 1.18 / minDim;
   vec3 keyDir = length(uMotionLightDir) > 0.1
     ? normalize(uMotionLightDir)
@@ -1828,7 +1839,7 @@ void main() {
   vec3 ww = normalize(ta - ro);
   vec3 uu = normalize(cross(ww, upVec));
   vec3 vv = cross(uu, ww);
-  vec3 rd = normalize(uv.x * uu + uv.y * vv + 1.38 * ww);
+  vec3 rd = normalize(uv.x * uu + uv.y * vv + (1.38 * motionFovScale()) * ww);
 
   float t = 0.08;
   float ribMask = 0.0;
@@ -2367,7 +2378,7 @@ void main() {
   vec3 ww = normalize(ta - ro);
   vec3 uu = normalize(cross(ww, upVec));
   vec3 vv = cross(uu, ww);
-  vec3 rd = normalize(uv.x * uu + uv.y * vv + 1.38 * ww);
+  vec3 rd = normalize(uv.x * uu + uv.y * vv + (1.38 * motionFovScale()) * ww);
 
   float t = 0.08;
   bool hit = false;
@@ -2943,7 +2954,7 @@ void main() {
   vec3 ww = normalize(ta - ro);
   vec3 uu = normalize(cross(ww, upVec));
   vec3 vv = cross(uu, ww);
-  vec3 rd = normalize(uv.x * uu + uv.y * vv + 1.42 * ww);
+  vec3 rd = normalize(uv.x * uu + uv.y * vv + (1.42 * motionFovScale()) * ww);
 
   float t = 0.08;
   bool hit = false;
@@ -3242,7 +3253,7 @@ void main() {
   vec3 ww = normalize(ta - ro);
   vec3 uu = normalize(cross(ww, upVec));
   vec3 vv = cross(uu, ww);
-  vec3 rd = normalize(uv.x * uu + uv.y * vv + 1.38 * ww);
+  vec3 rd = normalize(uv.x * uu + uv.y * vv + (1.38 * motionFovScale()) * ww);
 
   float t = 0.08;
   bool hit = false;
@@ -3386,8 +3397,8 @@ vec2 compRot(vec2 p, float a) {
 
 // Layer 1 — Field (0.2x–0.3x parallax, heavy & damped): atmospheric gradient, subtle volumetric haze & distant starfield
 void evalLayer1Field(vec2 uv, float motion, out vec3 fieldHaze, out vec3 distantStars) {
-  // Deep tidal camera/horizon swell on bass/energy drops (0.2x–0.3x parallax)
-  float tidalSwell = 1.0 + (0.16 * uBass + 0.10 * uEnergy) * motion;
+  // Deep tidal camera/horizon swell on bass/energy drops (0.2x–0.3x parallax, heavy ink-in-water release)
+  float tidalSwell = 1.0 + (0.16 * uBass + 0.10 * uEnergy + 0.12 * uMotionGeoBloom) * motion;
   vec2 fieldUv = compRot(uv * tidalSwell - uMotionCurve * (uParallax.x * 0.45), uMotionRoll * 0.22);
   float r = length(fieldUv);
 
@@ -3676,7 +3687,7 @@ vec3 evalLayer3Ribbons(vec2 uv, float motion) {
   // Broad smooth phase ripple propagated from bass swell across the ribbon chamber
   float bassRipple = sin(r * 9.0 - uMotionPhase * 1.15) * (0.014 * uBass + 0.008 * uBeat) * motion;
   float crestGlow = 1.0 + 0.58 * clamp(uEnergy * 0.85 + uBass * 0.65 - 0.40, 0.0, 1.0);
-  float dropArcExpansion = 0.036 * uBass * motion;
+  float dropArcExpansion = (0.036 * uBass + 0.045 * uMotionGeoBloom) * motion;
 
   // Arc 1: Inner fine brass harmonic filament
   float r1 = 0.26 + dropArcExpansion + 0.042 * uBass * motion + 0.018 * uBeat * motion + bassRipple
@@ -3721,8 +3732,8 @@ vec3 evalLayer4Dust(vec2 uv, float motion) {
   vec2 shiftedUv = compRot(uv - uMotionCurve * (uParallax.z * 0.30) + trebleDrift, uMotionRoll * 0.45);
   float rShift = max(length(shiftedUv), 0.001);
 
-  // Outward radial bloom / shockwave drift on big bass/energy drops (1.35x–1.6x parallax)
-  float shockwave = (uBass * 0.065 + uBeat * 0.035) * smoothstep(0.08, 0.75, rShift) * motion;
+  // Outward radial bloom / shockwave drift weighted lighter/quicker on micro-sparkle particles
+  float shockwave = (uBass * 0.055 + uBeat * 0.030 + uMotionSparkle * 0.055) * smoothstep(0.08, 0.75, rShift) * motion;
   vec2 shockUv = shiftedUv * (1.0 - shockwave);
 
   // Local kinetic flow unit vector matching the active motion mode's true screen-space travel
@@ -3820,7 +3831,9 @@ vec3 evalLayer4Dust(vec2 uv, float motion) {
       float trail = crossProfile * tailDissolve * (0.34 + 0.22 * uEnergy + 0.12 * uBass * trebleScale);
 
       float twinkle = 0.58 + 0.42 * sin(uTime * (0.95 + h2 * 1.35) * motion + h1 * 25.0);
-      float vocalBloom = uMotionMode == 6 ? (0.10 + 0.18 * uHigh * trebleScale + 0.10 * uHighMid + 0.07 * uEnergy) : (0.09 + 0.17 * uHigh * trebleScale + 0.06 * uEnergy);
+      float vocalBloom = uMotionMode == 6
+        ? (0.10 + 0.18 * uHigh * trebleScale + 0.10 * uHighMid + 0.07 * uEnergy + 0.10 * uMotionSparkle * trebleScale)
+        : (0.09 + 0.17 * uHigh * trebleScale + 0.06 * uEnergy + 0.09 * uMotionSparkle * trebleScale);
       float intensity = (core * 0.72 + glint * 0.45 + trail) * twinkle * alpha * vocalBloom / depth;
       vec3 moteAccent = uColorAccent;
       if (uMotionMode == 5) {
@@ -3908,8 +3921,8 @@ void main() {
       ? normalize(uMotionLightDir)
       : normalize(vec3(0.62, 0.48, 0.52));
 
-    // Sweeping raking key sheen across the viewport + bass warm nudge onto fractal ridges
-    float dropBloomSurge = 1.0 + 0.65 * smoothstep(0.35, 1.05, uBass + uEnergy * 0.5);
+    // Sweeping raking key sheen across the viewport + heavy asymmetric light burst on drop impacts
+    float dropBloomSurge = 1.0 + 0.65 * smoothstep(0.35, 1.05, uBass + uEnergy * 0.5) + 0.52 * uMotionLightBurst;
     float keySweep = clamp(dot(uv, keyDir.xy) * 0.65 + 0.45, 0.0, 1.0);
     float crowdHighlightDamp = 1.0 - smoothstep(0.55, 1.05, heroLuma) * 0.62;
     float rakingWash = pow(keySweep, 2.2) * (0.034 + 0.052 * uHigh + 0.044 * uBass + 0.044 * uBeat)
@@ -3968,10 +3981,15 @@ void main() {
       col += lapisCrevice * (0.028 * exp(-heroLuma * 2.2) * uLightingWeight);
     }
 
-    // Curve-coupled optical vignette framing the chamber
-    float vignette = mix(1.0, smoothstep(1.48, 0.40, edgeDist), 0.34 * uLightingWeight);
+    // Curve-coupled optical vignette framing the chamber (softly pulled in during pre-drop buildup)
+    float tensionCue = clamp(uMotionTension, 0.0, 1.0);
+    float vignetteDepth = clamp((0.34 + uMotionVignettePull) * uLightingWeight, 0.0, 0.65);
+    float vignette = mix(1.0, smoothstep(1.48 - 0.10 * tensionCue, 0.40, edgeDist), vignetteDepth);
     col *= vignette;
   }
+
+  float expMod = (uMotionExposure > 0.05) ? clamp(uMotionExposure, 0.90, 1.26) : 1.0;
+  col *= expMod;
 
   if (uMotionMode == 6 || uMotionMode == 7 || uMotionMode == 8 || uMotionMode == 9) {
     // Refined ACES Filmic highlight roll-off preserves crisp Honmoon arcs, barn-window warmth, lumenfruit bloom, and Abbasid sunbeam

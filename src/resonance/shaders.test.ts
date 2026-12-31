@@ -104,8 +104,16 @@ test('unified 5-Layer Stage Compositor shader binds all 5 layers and depth-integ
     assert.match(comp, /vec3 evalLayer3Ribbons\(/);
     assert.match(comp, /float crestGlow =/);
     assert.match(comp, /vec3 evalLayer4Dust\(/);
-    assert.match(comp, /float shockwave =/);
+    assert.match(comp, /uniform float uMotionFov;/);
+    assert.match(comp, /uniform float uMotionGeoBloom;/);
+    assert.match(comp, /uniform float uMotionLightBurst;/);
+    assert.match(comp, /uniform float uMotionSparkle;/);
+    assert.match(comp, /uniform float uMotionTension;/);
+    assert.match(comp, /uniform float uMotionExposure;/);
+    assert.match(comp, /uniform float uMotionVignettePull;/);
+    assert.match(comp, /float motionFovScale\(/);
     assert.match(comp, /float dropBloomSurge =/);
+    assert.match(comp, /float expMod =/);
   }
 });
 

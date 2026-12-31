@@ -467,4 +467,225 @@ test('rolling-baseline drop detector gates drops behind energy contrast and refr
   assert.equal(state.dropCooldownTimer, 0.0, 'cooldown timer should expire cleanly after 1s');
 });
 
+test('pre-drop riser detection builds clamped tension cues on 400Hz-6kHz rise with calm bass and decays smoothly on false risers', () => {
+  const state = createMotionState('gyroid-tunnel');
+  const ambientBands: AudioBands = {
+    bass: 0.16,
+    lowMid: 0.16,
+    highMid: 0.18,
+    mid: 0.17,
+    high: 0.15,
+    energy: 0.17,
+    beat: 0.0,
+    rawRms: 0.16,
+  };
+
+  // Settle ambient baseline for 2.0s (120 frames @ 60Hz)
+  for (let i = 0; i < 120; i++) {
+    stepMotionConductor(state, 1 / 60, ambientBands, 'gyroid-tunnel', DEFAULT_LAYER_VISIBILITY, false);
+  }
+  assert.ok(state.preDropTension < 0.02, `expected calm baseline tension, got ${state.preDropTension}`);
+  assert.ok(Math.abs(state.fovScale - 1.0) < 0.01, `expected baseline fovScale ~1.0, got ${state.fovScale}`);
+  assert.ok(Math.abs(state.exposureScale - 1.0) < 0.01, `expected baseline exposureScale ~1.0, got ${state.exposureScale}`);
+
+  // 1. Simulate 1.8s smooth mid/high riser (400 Hz - 6 kHz) with calm, steady sub-bass
+  for (let i = 0; i < 108; i++) {
+    const t = i / 107;
+    const riserBands: AudioBands = {
+      bass: 0.16,
+      lowMid: 0.16 + 0.42 * t,
+      highMid: 0.18 + 0.68 * t,
+      mid: 0.17 + 0.55 * t,
+      high: 0.15 + 0.60 * t,
+      energy: 0.17 + 0.45 * t,
+      beat: 0.0,
+      rawRms: 0.17 + 0.45 * t,
+    };
+    stepMotionConductor(state, 1 / 60, riserBands, 'gyroid-tunnel', DEFAULT_LAYER_VISIBILITY, false);
+  }
+
+  assert.ok(
+    state.preDropTension > 0.45 && state.preDropTension <= 1.0,
+    `expected clamped buildup tension in (0.45, 1.0], got ${state.preDropTension}`,
+  );
+  // Restrained cues: FOV tightens (~+5% to +12% focal length -> -3 to -5 deg), exposure pulls down -3..8%, vignette deepens
+  assert.ok(
+    state.fovScale >= 1.04 && state.fovScale <= 1.13,
+    `expected restrained FOV tighten fovScale in [1.04, 1.13], got ${state.fovScale}`,
+  );
+  assert.ok(
+    state.exposureScale >= 0.92 && state.exposureScale <= 0.97,
+    `expected subtle exposure pull-down in [0.92, 0.97], got ${state.exposureScale}`,
+  );
+  assert.ok(state.vignettePull > 0.025 && state.vignettePull <= 0.08);
+
+  // Lateral drift damp check vs zero-tension state at same phase/bands
+  const dampedState = createMotionState('gyroid-tunnel');
+  const undampedState = createMotionState('gyroid-tunnel');
+  for (let i = 0; i < 90; i++) {
+    stepMotionConductor(dampedState, 1 / 60, ambientBands, 'gyroid-tunnel', DEFAULT_LAYER_VISIBILITY, false);
+    stepMotionConductor(undampedState, 1 / 60, ambientBands, 'gyroid-tunnel', DEFAULT_LAYER_VISIBILITY, false);
+  }
+  dampedState.preDropTension = 1.0;
+  for (let i = 0; i < 60; i++) {
+    // Keep preDropTension pinned via riser config vs disabled tension on undamped
+    stepMotionConductor(
+      dampedState,
+      1 / 60,
+      {bass: 0.16, lowMid: 0.5, highMid: 0.85, mid: 0.68, high: 0.72, energy: 0.55, beat: 0, rawRms: 0.5},
+      'gyroid-tunnel',
+      DEFAULT_LAYER_VISIBILITY,
+      false,
+      undefined,
+      {riserSlopeThreshold: 0.0, riserMinMidHighLevel: 0.0},
+    );
+    stepMotionConductor(
+      undampedState,
+      1 / 60,
+      {bass: 0.16, lowMid: 0.5, highMid: 0.85, mid: 0.68, high: 0.72, energy: 0.55, beat: 0, rawRms: 0.5},
+      'gyroid-tunnel',
+      DEFAULT_LAYER_VISIBILITY,
+      false,
+      undefined,
+      {riserSlopeThreshold: 99.0},
+    );
+  }
+  assert.ok(
+    Math.abs(dampedState.rollVel) < Math.abs(undampedState.rollVel),
+    'buildup tension should gently damp lateral/roll velocity',
+  );
+
+  // 2. False riser: signal drops quietly back to ambient -> tension exhales smoothly without snapping or staying dark
+  for (let i = 0; i < 90; i++) {
+    stepMotionConductor(state, 1 / 60, ambientBands, 'gyroid-tunnel', DEFAULT_LAYER_VISIBILITY, false);
+  }
+  assert.ok(state.preDropTension < 0.18, `false riser tension should decay smoothly, got ${state.preDropTension}`);
+  assert.ok(state.exposureScale > 0.985, `ambient exposure should recover cleanly, got ${state.exposureScale}`);
+
+  // 3. High sub-bass variance (busy low-end groove) prevents riser tension buildup
+  const bassyState = createMotionState('gyroid-tunnel');
+  for (let i = 0; i < 120; i++) {
+    const t = i / 119;
+    const kickHit = i % 15 < 4 ? 0.88 : 0.12;
+    stepMotionConductor(
+      bassyState,
+      1 / 60,
+      {
+        bass: kickHit,
+        lowMid: 0.2 + 0.35 * t,
+        highMid: 0.2 + 0.55 * t,
+        mid: 0.2 + 0.45 * t,
+        high: 0.2 + 0.50 * t,
+        energy: 0.45,
+        beat: kickHit,
+        rawRms: 0.45,
+      },
+      'gyroid-tunnel',
+      DEFAULT_LAYER_VISIBILITY,
+      false,
+    );
+  }
+  assert.ok(
+    bassyState.preDropTension < 0.15,
+    `high sub-bass variance should suppress false riser buildup, got ${bassyState.preDropTension}`,
+  );
+});
+
+test('asymmetric ink-in-water drop impulses use 60-80ms attack, 600-1200ms weighted release, and ~80-120ms roll/sway phase lag', () => {
+  const state = createMotionState('gyroid-tunnel');
+  const quietBands: AudioBands = {
+    bass: 0.12,
+    lowMid: 0.12,
+    highMid: 0.12,
+    mid: 0.12,
+    high: 0.10,
+    energy: 0.12,
+    beat: 0.0,
+    rawRms: 0.12,
+  };
+  const dropBands: AudioBands = {
+    bass: 0.98,
+    lowMid: 0.86,
+    highMid: 0.52,
+    mid: 0.62,
+    high: 0.45,
+    energy: 0.92,
+    beat: 1.0,
+    rawRms: 0.90,
+  };
+
+  for (let i = 0; i < 150; i++) {
+    stepMotionConductor(state, 1 / 60, quietBands, 'gyroid-tunnel', DEFAULT_LAYER_VISIBILITY, false);
+  }
+
+  // Track single drop burst over 200ms (12 frames), then decay back to quiet for 1200ms (72 frames)
+  let geoPeak = 0;
+  let geoPeakFrame = 0;
+  let lagPeak = 0;
+  let lagPeakFrame = 0;
+
+  for (let f = 1; f <= 12; f++) {
+    stepMotionConductor(state, 1 / 60, dropBands, 'gyroid-tunnel', DEFAULT_LAYER_VISIBILITY, false);
+    if (state.dropGeoBloom > geoPeak) {
+      geoPeak = state.dropGeoBloom;
+      geoPeakFrame = f;
+    }
+    if (state.rollSwayLag > lagPeak) {
+      lagPeak = state.rollSwayLag;
+      lagPeakFrame = f;
+    }
+  }
+
+  // Fast attack (~60-80ms): channels respond strongly by 83-100ms
+  assert.ok(geoPeak > 0.60, `dropGeoBloom should bloom rapidly, got ${geoPeak}`);
+  assert.ok(state.dropLightBurst > 0.60, `dropLightBurst should bloom rapidly, got ${state.dropLightBurst}`);
+  assert.ok(state.dropFovPunch > 0.55, `dropFovPunch should punch rapidly, got ${state.dropFovPunch}`);
+  assert.ok(state.fovScale < 0.97, `drop FOV punch should widen fovScale < 1.0, got ${state.fovScale}`);
+
+  // Release phase: track peaks and measure viscous ink-in-water decay at ~600ms (36 frames)
+  let geoAt600ms = 0;
+  let lightAt600ms = 0;
+  let sparkleAt600ms = 0;
+
+  for (let f = 13; f <= 84; f++) {
+    stepMotionConductor(state, 1 / 60, quietBands, 'gyroid-tunnel', DEFAULT_LAYER_VISIBILITY, false);
+    if (state.dropGeoBloom > geoPeak) {
+      geoPeak = state.dropGeoBloom;
+      geoPeakFrame = f;
+    }
+    if (state.rollSwayLag > lagPeak) {
+      lagPeak = state.rollSwayLag;
+      lagPeakFrame = f;
+    }
+    if (f === 48) {
+      // ~600ms after drop release starts
+      geoAt600ms = state.dropGeoBloom;
+      lightAt600ms = state.dropLightBurst;
+      sparkleAt600ms = state.dropSparkle;
+    }
+  }
+
+  const phaseOffsetMs = (lagPeakFrame - geoPeakFrame) * (1000 / 60);
+  assert.ok(
+    phaseOffsetMs >= 50 && phaseOffsetMs <= 160,
+    `expected roll/sway lag ~80-120ms behind geometry peak, got ${phaseOffsetMs.toFixed(1)}ms`,
+  );
+
+  // Heavy bass-driven geometry and light decay significantly slower than micro-sparkle particles
+  assert.ok(
+    geoAt600ms > lightAt600ms * 0.95 && geoAt600ms > sparkleAt600ms * 1.4,
+    `expected heavy bass geometry (${geoAt600ms.toFixed(3)}) & light (${lightAt600ms.toFixed(3)}) tail > sparkle (${sparkleAt600ms.toFixed(3)})`,
+  );
+  assert.ok(
+    lightAt600ms > sparkleAt600ms * 1.25,
+    `expected light burst (${lightAt600ms.toFixed(3)}) > micro-sparkle (${sparkleAt600ms.toFixed(3)})`,
+  );
+
+  // Viscous tail remains smoothly alive through 600-1200ms and settles cleanly without negative bounce
+  assert.ok(geoAt600ms > 0.20, `geometry bloom should still drift at 600ms, got ${geoAt600ms}`);
+  assert.ok(state.dropGeoBloom < geoAt600ms && state.dropGeoBloom >= 0);
+  assert.ok(DEFAULT_DROP_CONFIG.impulseGeoReleaseRate < DEFAULT_DROP_CONFIG.impulseSparkleReleaseRate);
+});
+
+
 

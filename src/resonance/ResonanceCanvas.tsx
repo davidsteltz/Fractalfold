@@ -87,6 +87,9 @@ interface CompiledProgram {
   locMotionRollVel: WebGLUniformLocation | null;
   locMotionVelocity: WebGLUniformLocation | null;
   locMotionLightDir: WebGLUniformLocation | null;
+  locMotionFov: WebGLUniformLocation | null;
+  locMotionGeoBloom: WebGLUniformLocation | null;
+  locMotionTension: WebGLUniformLocation | null;
   // Mandelbrot Infinite Dive perturbation uniforms (null for non-dive shaders)
   locOrbitTex: WebGLUniformLocation | null;
   locOrbitLen: WebGLUniformLocation | null;
@@ -126,6 +129,13 @@ interface CompositeProgram {
   locMotionZoom: WebGLUniformLocation | null;
   locMotionVelocity: WebGLUniformLocation | null;
   locMotionLightDir: WebGLUniformLocation | null;
+  locMotionFov: WebGLUniformLocation | null;
+  locMotionGeoBloom: WebGLUniformLocation | null;
+  locMotionLightBurst: WebGLUniformLocation | null;
+  locMotionSparkle: WebGLUniformLocation | null;
+  locMotionTension: WebGLUniformLocation | null;
+  locMotionExposure: WebGLUniformLocation | null;
+  locMotionVignettePull: WebGLUniformLocation | null;
   locLayerWeights: WebGLUniformLocation | null;
   locLightingWeight: WebGLUniformLocation | null;
   locParallax: WebGLUniformLocation | null;
@@ -166,6 +176,9 @@ function buildCompiledProgram(
     locMotionRollVel: gl.getUniformLocation(program, 'uMotionRollVel'),
     locMotionVelocity: gl.getUniformLocation(program, 'uMotionVelocity'),
     locMotionLightDir: gl.getUniformLocation(program, 'uMotionLightDir'),
+    locMotionFov: gl.getUniformLocation(program, 'uMotionFov'),
+    locMotionGeoBloom: gl.getUniformLocation(program, 'uMotionGeoBloom'),
+    locMotionTension: gl.getUniformLocation(program, 'uMotionTension'),
     locOrbitTex: gl.getUniformLocation(program, 'uOrbitTex'),
     locOrbitLen: gl.getUniformLocation(program, 'uOrbitLen'),
     locDiveScale: gl.getUniformLocation(program, 'uDiveScale'),
@@ -213,6 +226,13 @@ function buildCompositeProgram(
     locMotionZoom: gl.getUniformLocation(program, 'uMotionZoom'),
     locMotionVelocity: gl.getUniformLocation(program, 'uMotionVelocity'),
     locMotionLightDir: gl.getUniformLocation(program, 'uMotionLightDir'),
+    locMotionFov: gl.getUniformLocation(program, 'uMotionFov'),
+    locMotionGeoBloom: gl.getUniformLocation(program, 'uMotionGeoBloom'),
+    locMotionLightBurst: gl.getUniformLocation(program, 'uMotionLightBurst'),
+    locMotionSparkle: gl.getUniformLocation(program, 'uMotionSparkle'),
+    locMotionTension: gl.getUniformLocation(program, 'uMotionTension'),
+    locMotionExposure: gl.getUniformLocation(program, 'uMotionExposure'),
+    locMotionVignettePull: gl.getUniformLocation(program, 'uMotionVignettePull'),
     locLayerWeights: gl.getUniformLocation(program, 'uLayerWeights'),
     locLightingWeight: gl.getUniformLocation(program, 'uLightingWeight'),
     locParallax: gl.getUniformLocation(program, 'uParallax'),
@@ -532,6 +552,9 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
             motionState.lightDirZ,
           );
         }
+        if (prog.locMotionFov) gl.uniform1f(prog.locMotionFov, motionState.fovScale);
+        if (prog.locMotionGeoBloom) gl.uniform1f(prog.locMotionGeoBloom, motionState.dropGeoBloom);
+        if (prog.locMotionTension) gl.uniform1f(prog.locMotionTension, motionState.preDropTension);
 
         // Mandelbrot Infinite Dive Perturbation Theory uniforms + RGBA32F orbit lookup (no-op for other shaders)
         if (prog.locOrbitTex) {
@@ -620,6 +643,13 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
             motionState.lightDirZ,
           );
         }
+        if (comp.locMotionFov) gl.uniform1f(comp.locMotionFov, motionState.fovScale);
+        if (comp.locMotionGeoBloom) gl.uniform1f(comp.locMotionGeoBloom, motionState.dropGeoBloom);
+        if (comp.locMotionLightBurst) gl.uniform1f(comp.locMotionLightBurst, motionState.dropLightBurst);
+        if (comp.locMotionSparkle) gl.uniform1f(comp.locMotionSparkle, motionState.dropSparkle);
+        if (comp.locMotionTension) gl.uniform1f(comp.locMotionTension, motionState.preDropTension);
+        if (comp.locMotionExposure) gl.uniform1f(comp.locMotionExposure, motionState.exposureScale);
+        if (comp.locMotionVignettePull) gl.uniform1f(comp.locMotionVignettePull, motionState.vignettePull);
 
         if (comp.locLayerWeights) {
           gl.uniform4f(

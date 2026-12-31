@@ -33,6 +33,68 @@ export interface ConductorDropConfig {
   baselineAdaptRate: number;
   /** Maximum velocity cap on second-order spring acceleration */
   maxSpringVelocity: number;
+
+  // --- Pre-drop tension / inhale (riser detection over 400 Hz–6 kHz) ---
+  /** Fast follower rate for 400 Hz–6 kHz riser energy (1/s, ~0.42s) */
+  riserFastRate: number;
+  /** Slow baseline rate for 1.0–2.5s riser slope window (1/s, ~1.82s) */
+  riserSlowRate: number;
+  /** Sub-bass rolling mean adaptation rate over riser window (1/s, ~1.54s) */
+  riserBassMeanRate: number;
+  /** Sub-bass variance tracker rate over riser window (1/s, ~1.18s) */
+  riserBassVarRate: number;
+  /** Sub-bass deviation scale above which calm-bass gate yields */
+  riserMaxBassVariance: number;
+  /** Minimum mid/high rising slope before buildup tension engages (ambient guard) */
+  riserSlopeThreshold: number;
+  /** Minimum mid/high level required before riser slope engages tension */
+  riserMinMidHighLevel: number;
+  /** Multiplier mapping excess riser slope to [0, 1] tension */
+  riserSlopeGain: number;
+  /** Smooth inhale attack rate for preDropTension (1/s) */
+  riserTensionAttackRate: number;
+  /** Smooth exhale decay rate on false risers (1/s) */
+  riserTensionDecayRate: number;
+  /** Crisp release rate when a genuine drop arrives (1/s) */
+  riserTensionDropReleaseRate: number;
+  /** Focal-length tighten fraction at full tension (~-4 deg FOV tighten) */
+  tensionFovTighten: number;
+  /** Lateral drift & banking damp fraction during buildup (10-15%) */
+  tensionLateralDamp: number;
+  /** Subtle exposure pull-down fraction during buildup (-5 to -8%) */
+  tensionExposurePull: number;
+  /** Subtle vignette deepen fraction during buildup (5-8%) */
+  tensionVignettePull: number;
+
+  // --- Asymmetric "ink in water" drop impulse channels (60-80ms attack / 600-1200ms release) ---
+  /** FOV punch attack rate (1/s, ~68 ms 2nd-order rise time constant) */
+  impulseFovAttackRate: number;
+  /** FOV punch release rate (1/s, ~740 ms 2nd-order viscous settle) */
+  impulseFovReleaseRate: number;
+  /** FOV wide punch amplitude on drop impulse */
+  dropFovPunchGain: number;
+  /** Bass-driven radial/geometry bloom attack rate (1/s, ~74 ms) */
+  impulseGeoAttackRate: number;
+  /** Bass-driven radial/geometry bloom release rate (1/s, ~1075 ms) */
+  impulseGeoReleaseRate: number;
+  /** Light burst attack rate (1/s, ~64 ms) */
+  impulseLightAttackRate: number;
+  /** Light burst release rate (1/s, ~935 ms) */
+  impulseLightReleaseRate: number;
+  /** Camera surge attack rate (1/s, ~72 ms) */
+  impulseCamAttackRate: number;
+  /** Camera surge release rate (1/s, ~825 ms) */
+  impulseCamReleaseRate: number;
+  /** Micro-sparkle particle burst attack rate (1/s, ~53 ms) */
+  impulseSparkleAttackRate: number;
+  /** Micro-sparkle particle burst release rate (1/s, ~465 ms lighter tail) */
+  impulseSparkleReleaseRate: number;
+  /** Exposure lift gain on drop light burst */
+  dropLightGain: number;
+
+  // --- Camera roll/sway fluid phase lag ---
+  /** Viscous phase-lag rate keeping roll/sway ~80-120 ms behind geometry response (1/s) */
+  rollSwayLagRate: number;
 }
 
 export const DEFAULT_DROP_CONFIG: Readonly<ConductorDropConfig> = {
@@ -43,6 +105,37 @@ export const DEFAULT_DROP_CONFIG: Readonly<ConductorDropConfig> = {
   refractoryCooldown: 0.48,
   baselineAdaptRate: 0.55,
   maxSpringVelocity: 4.8,
+  // Pre-drop tension / inhale defaults
+  riserFastRate: 2.4,
+  riserSlowRate: 0.55,
+  riserBassMeanRate: 0.65,
+  riserBassVarRate: 0.85,
+  riserMaxBassVariance: 0.085,
+  riserSlopeThreshold: 0.055,
+  riserMinMidHighLevel: 0.30,
+  riserSlopeGain: 6.5,
+  riserTensionAttackRate: 1.6,
+  riserTensionDecayRate: 1.4,
+  riserTensionDropReleaseRate: 14.0,
+  tensionFovTighten: 0.115,
+  tensionLateralDamp: 0.13,
+  tensionExposurePull: 0.065,
+  tensionVignettePull: 0.065,
+  // Asymmetric "ink in water" impulse defaults
+  impulseFovAttackRate: 36.0,
+  impulseFovReleaseRate: 2.8,
+  dropFovPunchGain: 0.085,
+  impulseGeoAttackRate: 33.0,
+  impulseGeoReleaseRate: 1.85,
+  impulseLightAttackRate: 38.0,
+  impulseLightReleaseRate: 2.15,
+  impulseCamAttackRate: 34.0,
+  impulseCamReleaseRate: 2.45,
+  impulseSparkleAttackRate: 46.0,
+  impulseSparkleReleaseRate: 5.4,
+  dropLightGain: 0.14,
+  // Roll/sway ~80-120 ms phase lag behind geometry response
+  rollSwayLagRate: 22.0,
 };
 
 /**
@@ -165,6 +258,32 @@ export interface MotionState {
   dropSurgeVel: number;
   /** Resolved dynamic headroom factor (1.0 to 1.65+) */
   dropHeadroom: number;
+  /** Pre-drop riser detector state (400 Hz–6 kHz slope + sub-bass variance) */
+  riserFastMidHigh: number;
+  riserSlowMidHigh: number;
+  riserBassMean: number;
+  riserBassVar: number;
+  /** Softly clamped buildup tension cue [0, 1] */
+  preDropTension: number;
+  /** Dedicated asymmetric "ink in water" drop impulse channels + pre-filters */
+  dropFovPunch: number;
+  dropFovPunchPre: number;
+  dropGeoBloom: number;
+  dropGeoBloomPre: number;
+  dropLightBurst: number;
+  dropLightBurstPre: number;
+  dropCamSurge: number;
+  dropCamSurgePre: number;
+  dropSparkle: number;
+  dropSparklePre: number;
+  /** Camera roll/sway phase-lagged impulse driver (~80-120 ms behind geometry) */
+  rollSwayLag: number;
+  /** Focal-length multiplier (1.0 nominal; >1 tightens FOV on tension, <1 opens FOV on drop) */
+  fovScale: number;
+  /** Exposure multiplier (1.0 nominal; pulled down -5..8% on buildup, lifted softly on drop light burst) */
+  exposureScale: number;
+  /** Additional vignette depth during pre-drop buildup [0, 0.08] */
+  vignettePull: number;
 }
 
 export function getMotionModeId(mode: MotionMode): number {
@@ -492,6 +611,25 @@ export function createMotionState(shaderId: ResonanceShaderId): MotionState {
     dropSurgePre: 0,
     dropSurgeVel: 0,
     dropHeadroom: 1.0,
+    riserFastMidHigh: 0.16,
+    riserSlowMidHigh: 0.16,
+    riserBassMean: 0.2,
+    riserBassVar: 0.0,
+    preDropTension: 0,
+    dropFovPunch: 0,
+    dropFovPunchPre: 0,
+    dropGeoBloom: 0,
+    dropGeoBloomPre: 0,
+    dropLightBurst: 0,
+    dropLightBurstPre: 0,
+    dropCamSurge: 0,
+    dropCamSurgePre: 0,
+    dropSparkle: 0,
+    dropSparklePre: 0,
+    rollSwayLag: 0,
+    fovScale: 1.0,
+    exposureScale: 1.0,
+    vignettePull: 0,
   };
 }
 
@@ -611,26 +749,71 @@ export function stepMotionConductor(
   const baselineRef = Math.max(0.10, state.dropLongBaseline);
   const energyContrast = Math.max(0, state.dropShortEnergy - baselineRef * 0.85) / baselineRef;
 
-  // Gate full drop expansion behind soft threshold + refractory cooldown so rapid hits never strobe
+  // Gate full drop expansion behind soft threshold + refractory cooldown so rapid hits never strobe.
+  // Allow the active initial ~85ms onset of the same drop to ratchet up to its true peak without resetting cooldown.
   const isRisingOnset = instantBassEnergy > state.dropShortEnergy * 0.88;
   if (energyContrast > dropCfg.dropThreshold && isRisingOnset) {
     const excess = energyContrast - dropCfg.dropThreshold;
     const normalizedExcess = Math.min(1.0, excess / (dropCfg.dropThreshold * 1.5 + 0.25));
     // Soft-knee curve for smooth onset
     const softSurge = normalizedExcess * normalizedExcess * (3.0 - 2.0 * normalizedExcess) * dropCfg.dropIntensity;
-    if (state.dropCooldownTimer <= 0 && softSurge > 0.05) {
+    const inInitialOnsetWindow = state.dropCooldownTimer > dropCfg.refractoryCooldown - 0.085;
+    if ((state.dropCooldownTimer <= 0 || inInitialOnsetWindow) && softSurge > 0.05) {
       if (softSurge > state.dropTarget) {
         state.dropTarget = softSurge;
-        state.dropCooldownTimer = dropCfg.refractoryCooldown;
+        if (state.dropCooldownTimer <= 0) {
+          state.dropCooldownTimer = dropCfg.refractoryCooldown;
+        }
       }
     }
   }
 
   // Sovereign silk decay of drop target
-  state.dropTarget = Math.max(0, state.dropTarget - clampedDt * dropCfg.releaseDecay * 0.75);
+  state.dropTarget = Math.max(0, state.dropTarget - clampedDt * dropCfg.releaseDecay * 1.05);
 
-  // 3. ASYMMETRIC "INK IN WATER" DROP ENVELOPE (SECOND-ORDER INERTIA)
-  // Fast commanding swell on attack (~55-80ms) followed by long sovereign silk decay (~700-1100ms)
+  // 1b. PRE-DROP TENSION / INHALE (RISER DETECTION: 400 Hz–6 kHz slope + low sub-bass variance)
+  // Computed strictly from existing analyzer bands (no extra FFT passes)
+  const midHighRiser = 0.22 * targetLowMid + 0.52 * targetHighMid + 0.26 * targetTreble;
+  state.riserFastMidHigh +=
+    (midHighRiser - state.riserFastMidHigh) * expAlpha(clampedDt, dropCfg.riserFastRate);
+  state.riserSlowMidHigh +=
+    (midHighRiser - state.riserSlowMidHigh) * expAlpha(clampedDt, dropCfg.riserSlowRate);
+
+  state.riserBassMean +=
+    (targetBass - state.riserBassMean) * expAlpha(clampedDt, dropCfg.riserBassMeanRate);
+  const bassDeviation = Math.abs(targetBass - state.riserBassMean);
+  state.riserBassVar +=
+    (bassDeviation - state.riserBassVar) * expAlpha(clampedDt, dropCfg.riserBassVarRate);
+
+  const riserSlope = Math.max(0, state.riserFastMidHigh - state.riserSlowMidHigh);
+  const bassVarNorm = state.riserBassVar / Math.max(0.01, dropCfg.riserMaxBassVariance);
+  const bassCalmGate = Math.exp(-bassVarNorm * bassVarNorm);
+  const bassLoudSuppress = Math.max(0, 1.0 - Math.max(0, targetBass - 0.58) * 2.2);
+  const riserPresenceGate =
+    state.riserFastMidHigh > dropCfg.riserMinMidHighLevel
+      ? Math.min(1.0, (state.riserFastMidHigh - dropCfg.riserMinMidHighLevel) / 0.14)
+      : 0.0;
+  const slopeExcess = Math.max(0, riserSlope - dropCfg.riserSlopeThreshold);
+  const rawSlopeNorm = Math.min(1.0, slopeExcess * dropCfg.riserSlopeGain);
+  const smoothSlope = rawSlopeNorm * rawSlopeNorm * (3.0 - 2.0 * rawSlopeNorm);
+  const dropActiveSuppress = Math.max(0, 1.0 - state.dropSurge * 2.5 - state.dropTarget * 2.0);
+  const targetTension = Math.max(
+    0,
+    Math.min(1.0, smoothSlope * bassCalmGate * bassLoudSuppress * riserPresenceGate * dropActiveSuppress),
+  );
+
+  // Smooth inhale on buildup, crisp release on drop impact, gentle exhale on false risers
+  const isDropReleasing = state.dropTarget > 0.12 || state.dropSurge > 0.18;
+  const tensionRate = isDropReleasing
+    ? dropCfg.riserTensionDropReleaseRate
+    : targetTension > state.preDropTension
+      ? dropCfg.riserTensionAttackRate * (reducedMotion ? 0.65 : 1.0)
+      : dropCfg.riserTensionDecayRate;
+  state.preDropTension += (targetTension - state.preDropTension) * expAlpha(clampedDt, tensionRate);
+  state.preDropTension = Math.max(0, Math.min(1.0, state.preDropTension));
+
+  // 3. ASYMMETRIC "INK IN WATER" DROP ENVELOPES (SECOND-ORDER INERTIA)
+  // Fast commanding swell on attack (~60-80ms) followed by viscous slow release (~600-1200ms)
   const dropAttack = dropCfg.attackRate * (reducedMotion ? 0.55 : 1.0);
   const dropDecay = dropCfg.releaseDecay * (reducedMotion ? 0.70 : 1.0);
   [state.dropSurge, state.dropSurgePre] = dampViscous2ndOrder(
@@ -642,6 +825,56 @@ export function stepMotionConductor(
     dropDecay,
   );
   state.dropHeadroom = 1.0 + state.dropSurge * 0.65;
+
+  // Dedicated transient impulse driver for weighted asymmetric channels
+  const impulseDrive = state.dropTarget;
+  const impAttackScale = reducedMotion ? 0.6 : 1.0;
+  const impReleaseScale = reducedMotion ? 0.78 : 1.0;
+
+  [state.dropFovPunch, state.dropFovPunchPre] = dampViscous2ndOrder(
+    state.dropFovPunch,
+    state.dropFovPunchPre,
+    impulseDrive,
+    clampedDt,
+    dropCfg.impulseFovAttackRate * impAttackScale,
+    dropCfg.impulseFovReleaseRate * impReleaseScale,
+  );
+  [state.dropGeoBloom, state.dropGeoBloomPre] = dampViscous2ndOrder(
+    state.dropGeoBloom,
+    state.dropGeoBloomPre,
+    impulseDrive,
+    clampedDt,
+    dropCfg.impulseGeoAttackRate * impAttackScale,
+    dropCfg.impulseGeoReleaseRate * impReleaseScale,
+  );
+  [state.dropLightBurst, state.dropLightBurstPre] = dampViscous2ndOrder(
+    state.dropLightBurst,
+    state.dropLightBurstPre,
+    impulseDrive,
+    clampedDt,
+    dropCfg.impulseLightAttackRate * impAttackScale,
+    dropCfg.impulseLightReleaseRate * impReleaseScale,
+  );
+  [state.dropCamSurge, state.dropCamSurgePre] = dampViscous2ndOrder(
+    state.dropCamSurge,
+    state.dropCamSurgePre,
+    impulseDrive,
+    clampedDt,
+    dropCfg.impulseCamAttackRate * impAttackScale,
+    dropCfg.impulseCamReleaseRate * impReleaseScale,
+  );
+  [state.dropSparkle, state.dropSparklePre] = dampViscous2ndOrder(
+    state.dropSparkle,
+    state.dropSparklePre,
+    impulseDrive,
+    clampedDt,
+    dropCfg.impulseSparkleAttackRate * impAttackScale,
+    dropCfg.impulseSparkleReleaseRate * impReleaseScale,
+  );
+
+  // Camera roll/sway phase lag (~80-120 ms behind bass-driven geometry response)
+  state.rollSwayLag +=
+    (state.dropGeoBloom - state.rollSwayLag) * expAlpha(clampedDt, dropCfg.rollSwayLagRate);
 
   // Second-order viscous damping ("ink drops in water") across every band for camera/motion physics
   const riseRate = reducedMotion ? 2.6 : 4.4;
@@ -789,11 +1022,13 @@ export function stepMotionConductor(
   state.visBeat = expandDynamicHeadroom(state.rawVisBeat, state.dropSurge * 0.9);
 
   // 4. LAYER-BY-LAYER DROP CHOREOGRAPHY (PRESERVING 5-LAYER STACK)
-  // Forward velocity: surges with physical weight on drops and coasts smoothly
-  const dropVelSurge = 1.0 + state.dropSurge * 0.45;
+  // Forward velocity: surges with physical weight on drops (asymmetric camera surge) and coasts smoothly
+  const dropVelSurge = 1.0 + state.dropCamSurge * 0.45;
+  const tensionVelDamp = 1.0 - state.preDropTension * 0.08;
   const targetVel =
     profile.baseSpeed *
     motionScale *
+    tensionVelDamp *
     (1.0 + (state.visBass * 0.28 + state.visEnergy * 0.16 + state.visBeat * 0.12) * dropVelSurge);
   [state.velocity, state.velocityVel] = stepSpring2ndOrder(
     state.velocity,
@@ -808,10 +1043,12 @@ export function stepMotionConductor(
   state.travel += state.velocity * clampedDt;
   state.phase += (0.40 + state.velocity * 0.44) * clampedDt;
 
-  // Cohesive lateral/vertical curve offset guided by 2nd-order damped spring with drop tidal swell
+  // Cohesive lateral/vertical curve offset: gently damped 10-15% during buildup tension,
+  // and phase-lagged ~80-120 ms behind geometry response via rollSwayLag so viewer floats in fluid
   const [ampX, ampY] = profile.curveAmp;
   const [freqX, freqY] = profile.curveFreq;
-  const dropCurveSwell = 1.0 + state.dropSurge * 0.32;
+  const lateralTensionDamp = 1.0 - state.preDropTension * dropCfg.tensionLateralDamp;
+  const dropCurveSwell = (1.0 + state.rollSwayLag * 0.32) * lateralTensionDamp;
   const targetCurveX = ampX * Math.sin(state.travel * freqX) * dropCurveSwell;
   const targetCurveY = ampY * Math.cos(state.travel * freqY) * dropCurveSwell;
   const curveOmega = reducedMotion ? 2.2 : 3.1;
@@ -834,22 +1071,23 @@ export function stepMotionConductor(
     dropCfg.maxSpringVelocity,
   );
 
-  // Second-order spring banking on roll: graceful torsion leaning into turns & mid harmonic lifts with drop boost
-  const dropBankBoost = 1.0 + state.dropSurge * 0.30;
+  // Second-order spring banking on roll: lagged ~80-120 ms behind geometry bloom and gently damped during buildup
+  const dropBankBoost = (1.0 + state.rollSwayLag * 0.34) * lateralTensionDamp;
   const curveSlopeX = ampX * freqX * Math.cos(state.travel * freqX) * dropCurveSwell;
   const midBankBias = (state.visMid - 0.18) * 0.14 * profile.bankStrength * Math.sign(profile.rollSpeed || 1);
   const bankTarget = (-curveSlopeX * profile.bankStrength * 2.0 + midBankBias) * dropBankBoost;
   const baseRollRate =
     (profile.rollSpeed + (state.visMid - 0.2) * 0.045 * Math.sign(profile.rollSpeed || 1)) *
-    motionScale;
+    motionScale *
+    lateralTensionDamp;
   state.rollAccum += baseRollRate * clampedDt;
   [state.rollBank, state.rollBankVel] = stepSpring2ndOrder(
     state.rollBank,
     state.rollBankVel,
     bankTarget,
     clampedDt,
-    reducedMotion ? 2.3 : 3.2,
-    0.90,
+    reducedMotion ? 2.3 : 3.0,
+    0.92,
     dropCfg.maxSpringVelocity,
   );
   state.roll = state.rollAccum + state.rollBank;
@@ -861,14 +1099,32 @@ export function stepMotionConductor(
   state.ribbonLagY += (state.curveOffsetY - state.ribbonLagY) * lagAlpha;
   state.ribbonRoll += (state.roll - state.ribbonRoll) * expAlpha(clampedDt, profile.ribbonLag * 0.72);
 
-  // Bounded zoom / scale with subtle monumental scale pulse on drops
+  // Pre-drop FOV tighten (-3 to -5 deg) vs asymmetric drop FOV punch + exposure/vignette inhale
+  const rawFovScale =
+    1.0 +
+    state.preDropTension * dropCfg.tensionFovTighten * motionScale -
+    state.dropFovPunch * dropCfg.dropFovPunchGain * motionScale;
+  state.fovScale = Math.max(0.84, Math.min(1.24, rawFovScale));
+
+  const rawExposureScale =
+    1.0 -
+    state.preDropTension * dropCfg.tensionExposurePull +
+    state.dropLightBurst * dropCfg.dropLightGain * motionScale;
+  state.exposureScale = Math.max(0.90, Math.min(1.26, rawExposureScale));
+  state.vignettePull = Math.max(
+    0,
+    Math.min(0.08, state.preDropTension * dropCfg.tensionVignettePull),
+  );
+
+  // Bounded zoom / scale with asymmetric drop bloom pulse
   if (profile.mode === 'dive' && typeof diveZoomOverride === 'number' && isFinite(diveZoomOverride)) {
     const safeZoom = Math.max(0.25, Math.min(MANDELBROT_MAX_SAFE_ZOOM, diveZoomOverride));
     state.zoom = safeZoom;
     state.scale = 1.0 / safeZoom;
   } else {
-    const targetZoom = 1.0 + state.visBass * 0.10 + state.visBeat * 0.04 + state.dropSurge * 0.06;
-    state.zoom += (targetZoom - state.zoom) * expAlpha(clampedDt, 3.4);
+    const targetZoom = 1.0 + state.visBass * 0.10 + state.visBeat * 0.04 + state.dropGeoBloom * 0.06;
+    const zoomRate = targetZoom > state.zoom ? 14.0 : 2.1;
+    state.zoom += (targetZoom - state.zoom) * expAlpha(clampedDt, zoomRate);
     state.scale = 1.0 / Math.max(0.25, state.zoom);
   }
 
