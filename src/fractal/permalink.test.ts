@@ -151,3 +151,22 @@ test('sceneStateToCanonicalV2 and canonicalV2ToSceneState round-trip custom pale
     sky: 'aabbcc',
   });
 });
+
+test('encodeShareHash and decodeShareHash round-trip Prism Sanctuary with smoked-prism palette', () => {
+  const env = getDefaultEnvironmentForRealm('prism-sanctuary');
+  const hash = encodeShareHash({
+    realmId: 'prism-sanctuary',
+    pos: {x: 0.0, y: -0.18, z: 2.85},
+    yaw: 0.0,
+    pitch: 0.09,
+    params: {power: 3.0, scale: 1.0, fog: 0.24, speed: 0.95},
+    environment: env,
+    cinemaFocus: {locked: false, focusDist: 2.4, fStop: 2.8},
+  });
+  const decoded = decodeShareHash(hash);
+  assert.ok(decoded);
+  assert.equal(decoded.realmId, 'prism-sanctuary');
+  assert.equal(decoded.environment.paletteId, 'smoked-prism');
+  assert.equal(decoded.environment.materialId, 'native');
+  assert.ok(Math.abs(decoded.pos.z - 2.85) < 0.002);
+});

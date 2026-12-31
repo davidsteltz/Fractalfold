@@ -62,12 +62,19 @@ function getSculptPresetsForRealm(realmId: RealmId): readonly SculptPreset[] {
         {id: 'hyperbolic', name: 'Hyperbolic', power: 1.6, scale: 1.35},
       ];
     case 'mycelial':
-    default:
       return [
         {id: 'broad', name: 'Broad Caps', power: 2.4, scale: 1.24},
         {id: 'cathedral', name: 'Ivory Vault', power: 3.0, scale: 1.0},
         {id: 'lamellae', name: 'Fine Lamellae', power: 3.85, scale: 1.06},
         {id: 'cluster', name: 'Spore Cluster', power: 4.3, scale: 0.84},
+      ];
+    case 'prism-sanctuary':
+    default:
+      return [
+        {id: 'silent-vault', name: 'Silent Vault', power: 2.45, scale: 1.08},
+        {id: 'balanced', name: 'Balanced', power: 3.0, scale: 1.0},
+        {id: 'diamond-lace', name: 'Diamond Lace', power: 3.6, scale: 0.96},
+        {id: 'grand-span', name: 'Grand Span', power: 3.15, scale: 1.22},
       ];
   }
 }
@@ -274,7 +281,7 @@ export function ControlDock({
               {/* Tab 1: Realms & Curated Vistas */}
               {activeTab === 'realms' && (
                 <div className="mt-4">
-                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-x-3.5 gap-y-3">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-3">
                     {FRACTAL_REALMS.map((item) => {
                       const selected = item.id === realm.id;
                       return (
@@ -1236,7 +1243,7 @@ export function ControlDock({
                   {/* Subtle Keyboard & Gamepad Reference Strip */}
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-1.5 border-t border-white/8 pt-3 text-[11px] font-mono-tabular text-[#8e9ab0]">
                     <div className="truncate">
-                      <span style={{color: accentHex}}>1–4 / V</span> Plate &amp; Vista
+                      <span style={{color: accentHex}}>1–6 / V</span> Plate &amp; Vista
                     </div>
                     <div className="truncate">
                       <span style={{color: accentHex}}>O / G</span> Motion &amp; Gallery

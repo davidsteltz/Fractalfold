@@ -38,6 +38,9 @@ test('resolveMaterialShaderIndex maps native materials per realm and explicit ov
   assert.equal(resolveMaterialShaderIndex('native', 'kleinian'), 3);
   assert.equal(resolveMaterialShaderIndex('native', 'mycelial'), 4);
   assert.equal(getRealmNativeMaterialLabel('mycelial'), 'Mycelial Ivory');
+  assert.equal(resolveMaterialShaderIndex('native', 'prism-sanctuary'), 5);
+  assert.equal(getRealmNativeMaterialLabel('prism-sanctuary'), 'Prism Nacre');
+  assert.equal(getDefaultEnvironmentForRealm('prism-sanctuary').paletteId, 'smoked-prism');
 
   assert.equal(resolveMaterialShaderIndex('masonry', 'mandelbulb'), 1);
   assert.equal(resolveMaterialShaderIndex('crystal', 'menger'), 2);

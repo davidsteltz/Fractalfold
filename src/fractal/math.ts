@@ -322,6 +322,85 @@ export function estimateFractalDistance(
       const dFloor = (p.y - floorY(p.x, p.z)) * 0.85;
       return smin(dFungi, dFloor, 0.24);
     }
+    case 'prism-sanctuary': {
+      const smin = (a: number, b: number, k: number) => {
+        const h = clamp(0.5 + (0.5 * (b - a)) / Math.max(k, 1e-4), 0, 1);
+        return b + (a - b) * h - k * h * (1 - h);
+      };
+      const smoothstep = (edge0: number, edge1: number, x: number) => {
+        const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+        return t * t * (3 - 2 * t);
+      };
+      const fract01 = (v: number) => v - Math.floor(v);
+
+      const span = clamp(params.scale, 0.76, 1.34);
+      const filigree = clamp(params.power, 2.2, 3.8);
+      const ax = Math.abs(p.x);
+      const ay = p.y;
+      const zBay = (((p.z + 1.6) % 3.2) + 3.2) % 3.2 - 1.6;
+
+      // Stepped obsidian sanctuary floor & side plinths with inlaid aisle seams
+      const plinthStep = smoothstep(1.36 * span, 1.44 * span, ax) * 0.24;
+      const dFloorBase = p.y + (1.6 - plinthStep);
+      const dAisleInner = Math.abs(ax - 0.66 * span);
+      const dAisleOuter = Math.abs(ax - 1.24 * span);
+      const dZSeam = Math.abs(zBay);
+      const floorSeamDist = Math.min(dAisleInner, dAisleOuter, dZSeam);
+      const floorGroove = smoothstep(0.032, 0.006, floorSeamDist) * 0.008;
+      const dFloor = (dFloorBase + floorGroove) * 0.85;
+
+      // Pointed faceted sanctuary arch volume
+      const dWall = 1.9 * span - ax;
+      const dSlope1 = 2.2 * span - (ax * 0.8 + Math.max(ay - 0.1, 0) * 0.6);
+      const dSlope2 = 2.02 * span - (ax * 0.56 + Math.max(ay - 0.55, 0) * 0.83);
+      const dArchAir = smin(dWall, smin(dSlope1, dSlope2, 0.13), 0.13);
+
+      // Interlocking 45-degree diamond lattice & 3-step KIFS beveled coffers
+      const sArc = ay + (1.9 * span - ax) * 0.92;
+      const uv45x = 0.70710678 * (zBay + sArc);
+      const uv45y = 0.70710678 * (zBay - sArc);
+      const latticeFreq = 0.68 * (filigree / 3.0);
+      const dCellX = Math.abs(fract01(uv45x * latticeFreq) - 0.5) / latticeFreq;
+      const dCellY = Math.abs(fract01(uv45y * latticeFreq) - 0.5) / latticeFreq;
+      const mullionDist = Math.min(dCellX, dCellY);
+      const mullionBar = smoothstep(0.056, 0.018, mullionDist);
+
+      let kqx = dCellX;
+      let kqy = dCellY;
+      let kScale = 1.0;
+      for (let k = 0; k < 3; k++) {
+        kqx = Math.abs(kqx - 0.16 / kScale);
+        kqy = Math.abs(kqy - 0.16 / kScale);
+        if (kqx < kqy) {
+          const tmp = kqx;
+          kqx = kqy;
+          kqy = tmp;
+        }
+        kScale *= 2.05;
+      }
+      const subMullion = smoothstep(0.022, 0.005, Math.min(kqx, kqy));
+      const cofferPocket = smoothstep(0.036, 0.145, mullionDist) * 0.115;
+      const kifsBevel = subMullion * 0.018;
+      const ribSuppress = 1.0 - smoothstep(0.24, 0.1, Math.abs(zBay));
+      const dBayVault =
+        (dArchAir + cofferPocket - mullionBar * 0.036 * ribSuppress - kifsBevel * ribSuppress) * 0.7;
+
+      // Champagne-gold structural transverse ribs
+      const ribQx = dArchAir - 0.19;
+      const ribQy = Math.abs(zBay) - 0.088;
+      const dRibRaw =
+        Math.hypot(Math.max(ribQx, 0), Math.max(ribQy, 0)) + Math.min(Math.max(ribQx, ribQy), 0) - 0.022;
+      const ribFlute = smoothstep(0.042, 0.01, Math.abs(dArchAir - 0.12)) * 0.014;
+      const dRib = dRibRaw + ribFlute;
+
+      // Faceted diamond keystone anchored at vault apex
+      const dKeystone =
+        (Math.abs(p.x) * 0.86 + Math.abs(p.y - 2.34 * span) * 0.52 + Math.abs(zBay) * 0.86 - 0.18) * 0.78;
+
+      let dArchStruct = smin(dBayVault, dRib, 0.032);
+      dArchStruct = smin(dArchStruct, dKeystone, 0.026);
+      return smin(dArchStruct, dFloor, 0.065);
+    }
   }
 }
 

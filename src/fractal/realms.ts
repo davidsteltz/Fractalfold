@@ -1,4 +1,10 @@
-export type RealmId = 'mandelbulb' | 'menger' | 'apollonian' | 'kleinian' | 'mycelial';
+export type RealmId =
+  | 'mandelbulb'
+  | 'menger'
+  | 'apollonian'
+  | 'kleinian'
+  | 'mycelial'
+  | 'prism-sanctuary';
 
 export interface Vec3 {
   x: number;
@@ -15,7 +21,7 @@ export interface FractalParams {
 
 export interface FractalRealm {
   id: RealmId;
-  plate: 'I' | 'II' | 'III' | 'IV' | 'V';
+  plate: 'I' | 'II' | 'III' | 'IV' | 'V' | 'VI';
   shaderIndex: number;
   name: string;
   subtitle: string;
@@ -181,6 +187,35 @@ export const FRACTAL_REALMS: readonly FractalRealm[] = [
       powerMax: 4.5,
       scale: 'Canopy Span',
       scaleMin: 0.72,
+      scaleMax: 1.32,
+    },
+  },
+  {
+    id: 'prism-sanctuary',
+    plate: 'VI',
+    shaderIndex: 5,
+    name: 'Prism Sanctuary',
+    subtitle: 'Vaulted smoked-glass arches and champagne-gold filigree in nacre mist',
+    formula: 'vault(z) + KIFS(diamond)',
+    accentHex: '#dfc296',
+    spawnPos: {x: 0.0, y: -0.18, z: 2.85},
+    spawnYaw: 0.0,
+    spawnPitch: 0.09,
+    orbitRadius: 0.82,
+    orbitHeight: -0.14,
+    orbitTarget: {x: 0.0, y: 0.16, z: 0.0},
+    defaults: {
+      power: 3.0,
+      scale: 1.0,
+      fog: 0.24,
+      speed: 0.95,
+    },
+    paramLabels: {
+      power: 'Filigree Fold',
+      powerMin: 2.2,
+      powerMax: 3.8,
+      scale: 'Vault Span',
+      scaleMin: 0.78,
       scaleMax: 1.32,
     },
   },

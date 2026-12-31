@@ -44,6 +44,8 @@ export function getDiveDurationSeconds(realmId: RealmId): number {
       return 12.5;
     case 'mycelial':
       return 11.0;
+    case 'prism-sanctuary':
+      return 11.5;
   }
 }
 
@@ -105,6 +107,9 @@ export function modulateContemplativeDivePhase(rawPhase: number, realmId: RealmI
     a2 = 0.06;
   } else if (realmId === 'mycelial') {
     a1 = -0.12;
+    a2 = 0.04;
+  } else if (realmId === 'prism-sanctuary') {
+    a1 = -0.14;
     a2 = 0.04;
   }
   const warped =
@@ -309,6 +314,33 @@ export function computeInfiniteDiveState(
       const yaw = (0.11 * Math.sin(theta) + 0.03 * Math.sin(2 * theta)) * rmScale;
       const pitch = 0.24 + (0.045 * (Math.cos(theta) - 1.0) * 0.5) * rmScale;
       const roll = (0.055 * Math.sin(theta) - 0.018 * Math.sin(2 * theta)) * rmScale;
+      return {
+        active: clampedMix > 0.001,
+        mix: clampedMix,
+        phase,
+        zoomScale: 1,
+        genOctaves: 7,
+        crossfade: 0,
+        nextPhase: phase - 1,
+        nextZoomScale: 1,
+        nextOctaves: 7,
+        anchor: {x: 0, y: 0, z: 0},
+        pose: {pos, yaw, pitch, roll},
+      };
+    }
+
+    case 'prism-sanctuary': {
+      // Glide smoothly down the sanctuary nave center over exact 3.2-unit arch bay wrap period
+      const swayX = (0.14 * Math.sin(theta) + 0.03 * Math.sin(2 * theta)) * rmScale;
+      const swayY = (0.08 * (Math.cos(theta) - 1.0) * 0.5 + 0.025 * Math.sin(2 * theta)) * rmScale;
+      const pos: Vec3 = {
+        x: swayX,
+        y: -0.16 + swayY,
+        z: 2.6,
+      };
+      const yaw = (0.075 * Math.sin(theta) + 0.02 * Math.sin(2 * theta)) * rmScale;
+      const pitch = 0.085 + (0.035 * (Math.cos(theta) - 1.0) * 0.5) * rmScale;
+      const roll = (0.042 * Math.sin(theta) - 0.014 * Math.sin(2 * theta)) * rmScale;
       return {
         active: clampedMix > 0.001,
         mix: clampedMix,

@@ -27,6 +27,8 @@ float gDiveOctaves = 8.0;
 float gPrimaryHitDist = 11.5;
 vec4 gMycMasks = vec4(0.0);
 float gMycFloorMask = 0.0;
+vec4 gPrismMasks = vec4(0.0);
+float gPrismFacet = 0.0;
 
 mat2 rot2(float a) {
   float c = cos(a);
@@ -423,7 +425,7 @@ float mapDistWithTrap(vec3 p, out float trap) {
   return kleinianEval(p, trap, true);
 }
 
-#else
+#elif REALM_ID == 4
 // --- Plate V: Mycelial Canopy (Carved Ivory Gill Vaults & KIFS Budding Caps) ---
 float mycHash21A(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
@@ -600,6 +602,119 @@ float mapDistFast(vec3 p) {
 
 float mapDistWithTrap(vec3 p, out float trap) {
   return mycelialEval(p, trap, true);
+}
+
+#else
+// --- Plate VI: Prism Sanctuary (Faceted Smoked-Glass & Champagne-Gold Vaulted Chamber) ---
+float prismSmin(float a, float b, float k) {
+  float h = clamp(0.5 + 0.5 * (b - a) / max(k, 1e-4), 0.0, 1.0);
+  return mix(b, a, h) - k * h * (1.0 - h);
+}
+
+float prismSanctuaryEval(vec3 p, out float outTrap, bool wantTrap) {
+  vec3 evalP = uDiveMix > 0.001 ? p - vec3(0.0, 0.0, 3.2 * fract(gDivePhase) * uDiveMix) : p;
+  float span = clamp(uScale, 0.76, 1.34);
+  float filigree = clamp(uPower, 2.2, 3.8);
+
+  float ax = abs(evalP.x);
+  float ay = evalP.y;
+  float zBay = mod(evalP.z + 1.6, 3.2) - 1.6;
+
+  // Stepped obsidian sanctuary floor & side plinths with inlaid champagne-gold aisle seams
+  float plinthStep = smoothstep(1.36 * span, 1.44 * span, ax) * 0.24;
+  float dFloorBase = evalP.y + (1.60 - plinthStep);
+  float dAisleInner = abs(ax - 0.66 * span);
+  float dAisleOuter = abs(ax - 1.24 * span);
+  float dZSeam = abs(zBay);
+  float floorSeamDist = min(min(dAisleInner, dAisleOuter), dZSeam);
+  float floorGroove = smoothstep(0.032, 0.006, floorSeamDist) * 0.008;
+  float dFloor = (dFloorBase + floorGroove) * 0.85;
+
+  // Pointed faceted sanctuary arch volume (positive in open nave air)
+  float dWall = 1.90 * span - ax;
+  float dSlope1 = 2.20 * span - (ax * 0.80 + max(ay - 0.10, 0.0) * 0.60);
+  float dSlope2 = 2.02 * span - (ax * 0.56 + max(ay - 0.55, 0.0) * 0.83);
+  float dArchAir = prismSmin(dWall, prismSmin(dSlope1, dSlope2, 0.13), 0.13);
+
+  // Interlocking diamond lattice bays & 3-step KIFS beveled smoked-glass coffers
+  float sArc = ay + (1.90 * span - ax) * 0.92;
+  vec2 uv45 = 0.70710678 * vec2(zBay + sArc, zBay - sArc);
+  float latticeFreq = 0.68 * (filigree / 3.0);
+  vec2 dCell = abs(fract(uv45 * latticeFreq) - 0.5) / latticeFreq;
+  float mullionDist = min(dCell.x, dCell.y);
+  float mullionBar = smoothstep(0.056, 0.018, mullionDist);
+
+  vec2 kq = dCell;
+  float kScale = 1.0;
+  for (int k = 0; k < 3; k++) {
+    kq = abs(kq - 0.16 / kScale);
+    if (kq.x < kq.y) kq = kq.yx;
+    kScale *= 2.05;
+  }
+  float subMullion = smoothstep(0.022, 0.005, min(kq.x, kq.y));
+  float cofferPocket = smoothstep(0.036, 0.145, mullionDist) * 0.115;
+  float kifsBevel = subMullion * 0.018;
+  float ribSuppress = 1.0 - smoothstep(0.24, 0.10, abs(zBay));
+  float dBayVault = (dArchAir + cofferPocket - mullionBar * 0.036 * ribSuppress - kifsBevel * ribSuppress) * 0.70;
+
+  // Champagne-gold structural transverse ribs framing each bay
+  vec2 ribQ = vec2(dArchAir - 0.19, abs(zBay) - 0.088);
+  float dRibRaw = length(max(ribQ, 0.0)) + min(max(ribQ.x, ribQ.y), 0.0) - 0.022;
+  float ribFlute = smoothstep(0.042, 0.010, abs(dArchAir - 0.12)) * 0.014;
+  float dRib = dRibRaw + ribFlute;
+
+  // Faceted diamond keystone anchored at vault apex
+  vec3 pKey = vec3(evalP.x, evalP.y - 2.34 * span, zBay);
+  float dKeystone = (abs(pKey.x) * 0.86 + abs(pKey.y) * 0.52 + abs(pKey.z) * 0.86 - 0.18) * 0.78;
+
+  float dArchStruct = prismSmin(dBayVault, dRib, 0.032);
+  dArchStruct = prismSmin(dArchStruct, dKeystone, 0.026);
+  float dTotal = prismSmin(dArchStruct, dFloor, 0.065);
+
+  if (wantTrap) {
+    float isRib = smoothstep(0.045, -0.01, dRib - dBayVault) * step(0.05, dFloor - dRib);
+    float isKey = smoothstep(0.04, -0.01, dKeystone - dBayVault);
+    float goldRibMask = clamp(max(isRib, isKey), 0.0, 1.0);
+    float isFloor = smoothstep(0.08, -0.02, dFloor - dArchStruct);
+    float latticeMask = clamp(
+      max(mullionBar, subMullion * 0.65) * ribSuppress * (1.0 - isFloor) * (1.0 - goldRibMask),
+      0.0,
+      1.0
+    );
+    float floorInlay = smoothstep(0.042, 0.008, floorSeamDist) * isFloor;
+    float bevelMask = clamp(
+      smoothstep(0.06, 0.012, abs(dCell.x - dCell.y)) * 0.45 +
+      smoothstep(0.038, 0.008, abs(mullionDist - 0.052)) +
+      smoothstep(0.032, 0.006, abs(dArchAir - 0.19)) * isRib,
+      0.0,
+      1.0
+    );
+    gPrismMasks = vec4(goldRibMask, latticeMask, floorInlay, bevelMask);
+    gPrismFacet = clamp(fract(dot(floor(uv45 * latticeFreq), vec2(0.37, 0.61))) * 0.7 + subMullion * 0.3, 0.0, 1.0);
+
+    float zoneTrap = mix(0.24, 0.88, goldRibMask);
+    zoneTrap = mix(zoneTrap, 0.74, latticeMask * (1.0 - goldRibMask));
+    zoneTrap = mix(zoneTrap, 0.82, floorInlay);
+    zoneTrap = mix(zoneTrap, 0.16, isFloor * (1.0 - floorInlay));
+    outTrap = clamp(zoneTrap, 0.0, 1.0);
+  } else {
+    outTrap = 0.45;
+  }
+
+  return dTotal;
+}
+
+float mapDist(vec3 p) {
+  float unusedTrap;
+  return prismSanctuaryEval(p, unusedTrap, false);
+}
+
+float mapDistFast(vec3 p) {
+  return mapDist(p);
+}
+
+float mapDistWithTrap(vec3 p, out float trap) {
+  return prismSanctuaryEval(p, trap, true);
 }
 #endif
 `;
@@ -943,9 +1058,12 @@ vec3 microNormalGrain(vec3 p, vec3 n, float t, float pixelCone) {
   #elif MATERIAL_ID == 3
   const float texScale = 13.0;
   const float bumpAmp = 0.082;
-  #else
+  #elif MATERIAL_ID == 4
   const float texScale = 16.5;
   const float bumpAmp = 0.072;
+  #else
+  const float texScale = 18.0;
+  const float bumpAmp = 0.042;
   #endif
 
   vec3 gp = p * texScale;
@@ -1172,7 +1290,7 @@ float sampleSurfaceHeight(vec3 p, vec3 n, out vec4 outAux, bool wantAux) {
     outAux = vec4(ledges, cracks, rockGrain, 0.0);
   }
   return 0.36 * ledges + 0.46 * (rockGrain * 0.65 + microPit) - 0.38 * veinGroove;
-  #else
+  #elif MATERIAL_ID == 4
   // Mycelial Ivory: longitudinal fibrous stipe striations + fine organic cap pores
   float fiber = sin(p.y * 4.2 + fbm3D(vec3(p.x * 16.0, p.y * 3.2, p.z * 16.0)) * 5.2);
   float pores = gyroid3D(p * 24.0);
@@ -1181,6 +1299,15 @@ float sampleSurfaceHeight(vec3 p, vec3 n, out vec4 outAux, bool wantAux) {
     outAux = vec4(fiber, pores, velvet, 0.0);
   }
   return 0.42 * fiber + 0.34 * pores + 0.24 * velvet;
+  #else
+  // Prism Nacre: honed smoked-glass micro-cleavage + fine brushed champagne-gold striations
+  float grain = fbm3D(p * 10.5);
+  float brushed = sin(p.z * 26.0 + p.x * 16.0 + grain * 2.2);
+  float facetWave = abs(gyroid3D(p * 14.5 + vec3(grain * 0.6)));
+  if (wantAux) {
+    outAux = vec4(grain, brushed, facetWave, 0.0);
+  }
+  return 0.38 * grain + 0.32 * brushed + 0.30 * (1.0 - facetWave);
   #endif
 }
 
@@ -1292,6 +1419,31 @@ SurfaceMaterialSample evaluateSurfaceMaterial(
     #elif REALM_ID == 4
     vec3 tpA = tp - vec3(0.0, 0.0, 8.8 * ph * realmTexScale);
     vec3 tpB = tp - vec3(0.0, 0.0, 8.8 * (ph - 1.0) * realmTexScale);
+    vec4 aux0;
+    vec4 aux1;
+    float hA = sampleSurfaceHeight(tpA, n, aux0, true);
+    float hB = sampleSurfaceHeight(tpB, n, aux1, true);
+    aux = mix(aux0, aux1, ph);
+    h0 = mix(hA, hB, ph);
+    float hx = mix(
+      sampleSurfaceHeight(tpA + vec3(bumpEps, 0.0, 0.0), n, unusedAux, false),
+      sampleSurfaceHeight(tpB + vec3(bumpEps, 0.0, 0.0), n, unusedAux, false),
+      ph
+    );
+    float hy = mix(
+      sampleSurfaceHeight(tpA + vec3(0.0, bumpEps, 0.0), n, unusedAux, false),
+      sampleSurfaceHeight(tpB + vec3(0.0, bumpEps, 0.0), n, unusedAux, false),
+      ph
+    );
+    float hz = mix(
+      sampleSurfaceHeight(tpA + vec3(0.0, 0.0, bumpEps), n, unusedAux, false),
+      sampleSurfaceHeight(tpB + vec3(0.0, 0.0, bumpEps), n, unusedAux, false),
+      ph
+    );
+    grad = vec3(hx - h0, hy - h0, hz - h0) / max(bumpEps, 1e-5);
+    #elif REALM_ID == 5
+    vec3 tpA = tp - vec3(0.0, 0.0, 3.2 * ph * realmTexScale);
+    vec3 tpB = tp - vec3(0.0, 0.0, 3.2 * (ph - 1.0) * realmTexScale);
     vec4 aux0;
     vec4 aux1;
     float hA = sampleSurfaceHeight(tpA, n, aux0, true);
@@ -1428,7 +1580,7 @@ SurfaceMaterialSample evaluateSurfaceMaterial(
   mat.sssStrength = 0.18;
   mat.sssTint = mix(oreCol, vec3(0.92, 0.52, 0.18), 0.5);
 
-  #else
+  #elif MATERIAL_ID == 4
   // --- Mycelial Ivory (Botanical Ivory Gill Vaults, Smoked Amber Caps & Fibrous Stipes) ---
   float fiber = 0.5 + 0.5 * aux.x;
   float pores = 0.5 + 0.5 * aux.y;
@@ -1462,6 +1614,39 @@ SurfaceMaterialSample evaluateSurfaceMaterial(
   mat.metallic = 0.02;
   mat.sssStrength = mix(0.14, 0.56, gillMask) * (1.0 - floorZone * 0.85);
   mat.sssTint = mix(vec3(0.95, 0.66, 0.28), pal.highlight, 0.38);
+
+  #else
+  // --- Prism Nacre (Smoked Indigo Quartz, Champagne Gold Ribs & Thin-Film Opal Bevels) ---
+  float grain = aux.x;
+  float brushed = 0.5 + 0.5 * aux.y;
+  float facetWave = aux.z;
+
+  #if REALM_ID == 5
+  float goldRib = clamp(gPrismMasks.x, 0.0, 1.0);
+  float latticeGold = clamp(gPrismMasks.y, 0.0, 1.0);
+  float floorInlay = clamp(gPrismMasks.z, 0.0, 1.0);
+  float goldMask = clamp(max(goldRib, max(latticeGold * 0.92, floorInlay * 0.95)), 0.0, 1.0);
+  float facetTone = gPrismFacet;
+  #else
+  float goldMask = smoothstep(0.62, 0.90, trap);
+  float facetTone = grain;
+  #endif
+
+  vec3 smokedObsidian = mix(pal.shadow, pal.mid * 0.68, 0.35 + 0.45 * facetTone);
+  vec3 champagneGold = mix(vec3(0.76, 0.60, 0.36), pal.highlight * 1.08, 0.48) * mix(0.86, 1.12, brushed);
+  vec3 zoneCol = mix(smokedObsidian * mix(0.84, 1.14, grain), champagneGold, goldMask);
+  zoneCol = mix(zoneCol, pal.highlight * 0.95, convexWear * 0.14);
+
+  mat.albedo = mix(baseAlbedo, zoneCol, texAmt);
+  mat.normal = normalize(n - tangentGrad * (mix(0.011, 0.007, goldMask) * texAmt));
+  mat.roughness = mix(
+    0.58,
+    clamp(mix(0.50, 0.30, goldMask) + (1.0 - facetWave) * 0.06 - ridgeSheen * 0.07, 0.26, 0.72),
+    texAmt
+  );
+  mat.metallic = mix(0.06, mix(0.08, 0.78, goldMask), texAmt);
+  mat.sssStrength = mix(0.18, 0.04, goldMask);
+  mat.sssTint = mix(vec3(0.46, 0.64, 0.78), pal.highlight, 0.45);
   #endif
 
   // Curvature-driven patina & edge burnish (always-on natural mineral aging + amplified when uPatina > 0)
@@ -1488,10 +1673,14 @@ SurfaceMaterialSample evaluateSurfaceMaterial(
   mat.albedo = mix(mat.albedo, rustCrust, basePatinaAmt * (0.32 + 0.50 * clamp(uPatina, 0.0, 1.0)));
   mat.roughness = mix(mat.roughness, 0.91, basePatinaAmt * 0.65);
   mat.metallic = mix(mat.metallic, 0.04, basePatinaAmt * 0.80);
-  #else
+  #elif MATERIAL_ID == 4
   vec3 forestLichen = mix(vec3(0.09, 0.18, 0.12), mix(pal.shadow, vec3(0.18, 0.32, 0.20), 0.55), creviceNoise);
   mat.albedo = mix(mat.albedo, forestLichen, basePatinaAmt * (0.28 + 0.48 * clamp(uPatina, 0.0, 1.0)));
   mat.roughness = mix(mat.roughness, 0.93, basePatinaAmt * 0.60);
+  #else
+  vec3 indigoDust = mix(vec3(0.05, 0.07, 0.12), mix(pal.shadow, vec3(0.18, 0.22, 0.32), 0.45), creviceNoise);
+  mat.albedo = mix(mat.albedo, indigoDust, basePatinaAmt * (0.24 + 0.42 * clamp(uPatina, 0.0, 1.0)));
+  mat.roughness = mix(mat.roughness, 0.76, basePatinaAmt * 0.50);
   #endif
 
   // Orbit-trap + curvature varied roughness + geometric specular AA + distance-faded micro-grain
@@ -1614,8 +1803,14 @@ vec3 sampleDustFlecks(vec3 ro, vec3 rd, float maxT, vec3 sunColor) {
         float mote = smoothstep(radius, radius * 0.16, dist);
         float twinkle = 0.62 + 0.38 * sin(tDrift * 0.65 + seed * 40.0);
         float depthWeight = mix(0.85, 0.42, fl * 0.5);
+        #if REALM_ID == 5
+        vec3 pearlTone = mix(vec3(0.76, 0.84, 0.92), vec3(0.86, 0.72, 0.78), fract(seed * 29.1));
+        vec3 fleckTint = mix(mix(sunColor, vec3(0.92, 0.82, 0.60), 0.52), pearlTone, smoothstep(0.55, 0.96, fract(seed * 13.7)) * 0.65);
+        dustAccum += fleckTint * mote * twinkle * depthWeight * 0.048;
+        #else
         vec3 fleckTint = mix(sunColor, vec3(0.95, 0.82, 0.62), 0.48);
         dustAccum += fleckTint * mote * twinkle * depthWeight * 0.052;
+        #endif
       }
     }
   }
@@ -1806,6 +2001,28 @@ vec3 renderSceneLayer(
     float rimEdgeMask = smoothstep(0.14, 0.78, 1.0 - NdotV);
     vec3 rimTint = mix(skyAmb * 0.90 + vec3(0.05, 0.08, 0.13), sunColor * 0.65 + pal.highlight * 0.25, 0.52);
     vec3 rimLight = rimTint * rimFresnel * rimDirBias * rimEdgeMask * (0.14 + 0.18 * (1.0 - surf.roughness * 0.45)) * (0.28 + 0.72 * ao);
+
+    #if MATERIAL_ID == 5
+    // Restrained thin-film mother-of-pearl / opal iridescence whispering across beveled edges & grazing facets
+    float nacrePhase = fract((1.0 - NdotV) * 1.45 + (1.0 - NdotL) * 0.28 + dot(p, vec3(0.19, 0.27, 0.14)));
+    vec3 nacreRose = vec3(0.76, 0.56, 0.62);
+    vec3 nacreIce = vec3(0.62, 0.76, 0.86);
+    vec3 nacreJade = vec3(0.52, 0.74, 0.68);
+    vec3 nacreGold = vec3(0.84, 0.72, 0.50);
+    vec3 nacreSpectrum = mix(
+      mix(nacreRose, nacreIce, smoothstep(0.0, 0.35, nacrePhase)),
+      mix(nacreJade, nacreGold, smoothstep(0.55, 0.95, nacrePhase)),
+      smoothstep(0.32, 0.68, nacrePhase)
+    );
+    #if REALM_ID == 5
+    float bevelEdge = clamp(max(smoothstep(0.06, 0.46, abs(curvature)), gPrismMasks.w), 0.0, 1.0);
+    #else
+    float bevelEdge = smoothstep(0.06, 0.46, abs(curvature));
+    #endif
+    float nacreMask = pow(1.0 - NdotV, 2.2) * (0.28 + 0.72 * bevelEdge) * (0.40 + 0.60 * clamp(1.0 - NdotL * 0.45, 0.2, 1.0)) * (0.35 + 0.65 * ao);
+    indirectSpec = mix(indirectSpec, indirectSpec * (0.72 + 0.58 * nacreSpectrum), clamp(nacreMask * 0.85, 0.0, 0.75));
+    rimLight = mix(rimLight, nacreSpectrum * (0.20 + 0.24 * clamp(uKeyIntensity * 0.6, 0.4, 1.2)), clamp(nacreMask * 0.58, 0.0, 0.62)) * (0.32 + 0.68 * ao);
+    #endif
 
     col = directLight + indirectDiffuse + indirectSpec + rimLight;
 

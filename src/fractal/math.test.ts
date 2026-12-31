@@ -14,6 +14,7 @@ import {
   smoothSurfaceDistance,
   stepFlightCamera,
 } from './math';
+import {computeInfiniteDiveState, getDiveDurationSeconds} from './dive';
 import {FRACTAL_REALMS, getRealmById} from './realms';
 
 test('all fractal realms have valid clear spawn positions outside solid geometry', () => {
@@ -234,4 +235,26 @@ test('landing telephoto FOV and weighted dolly frame right-of-center on wide des
   );
   assert.ok(driftDist > 0.01 && driftDist < 0.25, `Expected slow weighted dolly drift, got ${driftDist}`);
   assert.ok(desktop0.focalDist > 1.5 && desktop0.focalDist < 3.2);
+});
+
+test('Prism Sanctuary infinite dive glides inside clear nave air and wraps seamlessly across loop cycles', () => {
+  const realm = getRealmById('prism-sanctuary');
+  const duration = getDiveDurationSeconds('prism-sanctuary') / realm.defaults.speed;
+  const start = computeInfiniteDiveState('prism-sanctuary', 0, realm.defaults, 1.0);
+  const mid = computeInfiniteDiveState('prism-sanctuary', duration * 0.5, realm.defaults, 1.0);
+  const end = computeInfiniteDiveState('prism-sanctuary', duration, realm.defaults, 1.0);
+
+  assert.equal(start.active, true);
+  assert.ok(Math.abs(start.pose.pos.x - end.pose.pos.x) < 1e-4);
+  assert.ok(Math.abs(start.pose.pos.y - end.pose.pos.y) < 1e-4);
+  assert.ok(Math.abs(start.pose.yaw - end.pose.yaw) < 1e-4);
+  assert.ok(mid.phase > 0.4 && mid.phase < 0.6);
+
+  for (const pose of [start.pose, mid.pose, end.pose]) {
+    const clearance = estimateFractalDistance(pose.pos, 'prism-sanctuary', realm.defaults);
+    assert.ok(
+      Number.isFinite(clearance) && clearance > 0.5,
+      `Expected wide nave clearance during Prism Sanctuary dive, got ${clearance}`,
+    );
+  }
 });

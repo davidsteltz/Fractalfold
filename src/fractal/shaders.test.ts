@@ -277,6 +277,22 @@ describe('shader optimizations & algebraic math', () => {
     assert.match(depth, /#define REALM_ID 4/);
     assert.match(depth, /mycelialEval\(/);
   });
+
+  it('specializes Apeiron Plate VI (Prism Sanctuary) with REALM_ID 5, MATERIAL_ID 5, nacre iridescence, and depth prepass cleanly', () => {
+    const frag = createFragmentShaderSource(5, 5, {
+      isSoftwareGl: false,
+      useHdrFallback: false,
+    });
+    assert.match(frag, /#define REALM_ID 5/);
+    assert.match(frag, /#define MATERIAL_ID 5/);
+    assert.match(frag, /prismSanctuaryEval\(/);
+    assert.match(frag, /vec3\s+nacreSpectrum\s*=/);
+    assert.match(frag, /float\s+nacreMask\s*=/);
+
+    const depth = createDepthPrepassShaderSource(5);
+    assert.match(depth, /#define REALM_ID 5/);
+    assert.match(depth, /prismSanctuaryEval\(/);
+  });
 });
 
 
