@@ -69,6 +69,33 @@ export function averageBinRange(data: Uint8Array, start: number, end: number): n
   return sum / (count * 255);
 }
 
+/**
+ * Peak-aware band energy extraction for AnalyserNode byte spectrum.
+ * Blends full-band mean with local peak energy so wide high-frequency bands (hundreds of bins)
+ * retain crisp hi-hat, vocal, and harmonic presence even when upper spectrum rolls off.
+ */
+export function extractReactiveBandEnergy(data: Uint8Array, start: number, end: number): number {
+  const clampedEnd = Math.min(data.length, end);
+  const count = clampedEnd - start;
+  if (count <= 0 || data.length === 0) return 0;
+
+  let sum = 0;
+  let sumSq = 0;
+  let maxVal = 0;
+  for (let i = start; i < clampedEnd; i++) {
+    const norm = data[i] / 255;
+    sum += norm;
+    sumSq += norm * norm;
+    if (norm > maxVal) maxVal = norm;
+  }
+
+  const mean = sum / count;
+  const rms = Math.sqrt(sumSq / count);
+  const blended = mean * 0.44 + rms * 0.36 + maxVal * 0.20;
+  // Subtle noise-floor trim keeps room floor calm while boosting active signal cleanly
+  return Math.min(1.0, Math.max(0.0, (blended - 0.015) / 0.985));
+}
+
 // Apply separate attack and release exponential damping
 export function dampBand(
   current: number,
@@ -136,11 +163,53 @@ export function computeSilentDriftBands(timeSec: number, reducedMotion = false):
   );
 }
 
+export interface BeatDetectorState {
+  prevBass: number;
+  bassBaseline: number;
+  beatDecay: number;
+}
+
+/**
+ * Adaptive bass-onset beat detector combining short-term flux with excess above a slow
+ * moving bass baseline so smoothed AnalyserNode kicks fire reliably at real-world tempos.
+ */
+export function stepBeatDetector(
+  state: BeatDetectorState,
+  targetBass: number,
+  dt: number,
+  reducedMotion: boolean,
+): number {
+  const safeDt = Math.min(0.08, Math.max(0.001, dt));
+  const baseRise = 1 - Math.exp(-safeDt * 2.8);
+  const baseFall = 1 - Math.exp(-safeDt * 1.6);
+  state.bassBaseline = dampBand(state.bassBaseline, targetBass, baseRise, baseFall);
+
+  const bassFlux = Math.max(0, targetBass - state.prevBass);
+  const bassTransient = Math.max(0, targetBass - state.bassBaseline);
+  state.prevBass = targetBass;
+
+  const fluxThresh = reducedMotion ? 0.11 : 0.068;
+  const transientThresh = reducedMotion ? 0.09 : 0.052;
+
+  if (bassFlux > fluxThresh || bassTransient > transientThresh) {
+    const fluxScore = Math.max(0, bassFlux - fluxThresh) * 3.8;
+    const transScore = Math.max(0, bassTransient - transientThresh) * 3.2;
+    const onset = Math.min(1.0, Math.max(fluxScore, transScore) + (reducedMotion ? 0.28 : 0.42));
+    state.beatDecay = Math.max(state.beatDecay, onset);
+  } else {
+    const beatDecayRate = reducedMotion ? 4.4 : 3.4;
+    state.beatDecay = Math.max(0, state.beatDecay * Math.exp(-safeDt * beatDecayRate));
+  }
+
+  return state.beatDecay;
+}
+
 export class AudioReactiveEngine {
   private audioCtx: AudioContext | null = null;
   private analyser: AnalyserNode | null = null;
   private micStream: MediaStream | null = null;
   private tabStream: MediaStream | null = null;
+  private streamSource: MediaStreamAudioSourceNode | null = null;
   private audioElement: HTMLAudioElement | null = null;
   private mediaElementSource: MediaElementAudioSourceNode | null = null;
   private audioObjectUrl: string | null = null;
@@ -173,9 +242,12 @@ export class AudioReactiveEngine {
     rawRms: 0,
   };
 
-  private prevBassEnergy = 0;
+  private readonly beatState: BeatDetectorState = {
+    prevBass: 0,
+    bassBaseline: 0,
+    beatDecay: 0,
+  };
   private lastUpdateTime = 0;
-  private beatDecay = 0;
   private activeMode: AudioInputMode = 'silent';
   private config: AudioAnalyzerConfig = {...DEFAULT_ANALYZER_CONFIG};
   private statusListeners = new Set<(status: AudioInputStatus) => void>();
@@ -236,7 +308,9 @@ export class AudioReactiveEngine {
     if (!this.analyser) {
       this.analyser = this.audioCtx.createAnalyser();
       this.analyser.fftSize = 2048;
-      this.analyser.smoothingTimeConstant = 0.68;
+      this.analyser.smoothingTimeConstant = 0.48;
+      this.analyser.minDecibels = -90;
+      this.analyser.maxDecibels = -22;
       this.freqData = new Uint8Array(this.analyser.frequencyBinCount);
     }
     return this.audioCtx;
@@ -269,8 +343,11 @@ export class AudioReactiveEngine {
           },
         });
         this.micStream = stream;
-        const source = ctx.createMediaStreamSource(stream);
-        source.connect(this.analyser);
+        if (ctx.state === 'suspended') {
+          await ctx.resume().catch(() => {});
+        }
+        this.streamSource = ctx.createMediaStreamSource(stream);
+        this.streamSource.connect(this.analyser);
         const audioTracks = stream.getAudioTracks();
         if (audioTracks[0]) {
           audioTracks[0].addEventListener('ended', () => {
@@ -304,8 +381,11 @@ export class AudioReactiveEngine {
         }
 
         this.tabStream = stream;
-        const source = ctx.createMediaStreamSource(stream);
-        source.connect(this.analyser);
+        if (ctx.state === 'suspended') {
+          await ctx.resume().catch(() => {});
+        }
+        this.streamSource = ctx.createMediaStreamSource(stream);
+        this.streamSource.connect(this.analyser);
 
         audioTracks[0].addEventListener('ended', () => {
           this.setMode('silent');
@@ -321,11 +401,14 @@ export class AudioReactiveEngine {
         const url = URL.createObjectURL(file);
         this.audioObjectUrl = url;
         const audio = new Audio();
-        audio.src = url;
         audio.crossOrigin = 'anonymous';
+        audio.src = url;
         audio.loop = true;
         this.audioElement = audio;
 
+        if (ctx.state === 'suspended') {
+          await ctx.resume().catch(() => {});
+        }
         this.mediaElementSource = ctx.createMediaElementSource(audio);
         this.mediaElementSource.connect(this.analyser);
         this.analyser.connect(ctx.destination);
@@ -462,33 +545,33 @@ export class AudioReactiveEngine {
     }
     const idx = this.cachedIndices;
 
-    const rawBass = averageBinRange(this.freqData, idx.bassStart, idx.bassEnd);
-    const rawLowMid = averageBinRange(this.freqData, idx.lowMidStart, idx.lowMidEnd);
-    const rawHighMid = averageBinRange(this.freqData, idx.highMidStart, idx.highMidEnd);
-    const rawHigh = averageBinRange(this.freqData, idx.highStart, idx.highEnd);
+    const rawBass = extractReactiveBandEnergy(this.freqData, idx.bassStart, idx.bassEnd);
+    const rawLowMid = extractReactiveBandEnergy(this.freqData, idx.lowMidStart, idx.lowMidEnd);
+    const rawHighMid = extractReactiveBandEnergy(this.freqData, idx.highMidStart, idx.highMidEnd);
+    const rawHigh = extractReactiveBandEnergy(this.freqData, idx.highStart, idx.highEnd);
     const rawEnergy =
       rawBass * 0.36 + rawLowMid * 0.24 + rawHighMid * 0.22 + rawHigh * 0.18;
 
     const sens = this.config.sensitivity;
-    const targetBass = Math.min(1.0, rawBass * sens * 1.25);
-    const targetLowMid = Math.min(1.0, rawLowMid * sens * 1.18);
-    const targetHighMid = Math.min(1.0, rawHighMid * sens * 1.22);
-    const targetHigh = Math.min(1.0, rawHigh * sens * 1.38);
-    const targetEnergy = Math.min(1.0, rawEnergy * sens * 1.08);
+    const targetBass = Math.min(1.0, rawBass * sens * 1.28);
+    const targetLowMid = Math.min(1.0, rawLowMid * sens * 1.24);
+    const targetHighMid = Math.min(1.0, rawHighMid * sens * 1.32);
+    const targetHigh = Math.min(1.0, rawHigh * sens * 1.45);
+    const targetEnergy = Math.min(1.0, rawEnergy * sens * 1.15);
 
-    // Musical exponential attack/release envelopes: responsive rise, unhurried glide decay
+    // Musical exponential attack/release envelopes: responsive rise, fluid glide decay
     const reduced = this.config.reducedMotion;
-    const bassAttack = 1 - Math.exp(-dt * (reduced ? 7.5 : 13.0));
-    const bassRelease = 1 - Math.exp(-dt * (reduced ? 2.2 : 3.4));
+    const bassAttack = 1 - Math.exp(-dt * (reduced ? 8.5 : 16.0));
+    const bassRelease = 1 - Math.exp(-dt * (reduced ? 2.4 : 4.2));
 
-    const midAttack = 1 - Math.exp(-dt * (reduced ? 6.5 : 10.5));
-    const midRelease = 1 - Math.exp(-dt * (reduced ? 2.0 : 2.9));
+    const midAttack = 1 - Math.exp(-dt * (reduced ? 7.5 : 14.0));
+    const midRelease = 1 - Math.exp(-dt * (reduced ? 2.2 : 3.6));
 
-    const highAttack = 1 - Math.exp(-dt * (reduced ? 6.0 : 9.5));
-    const highRelease = 1 - Math.exp(-dt * (reduced ? 2.4 : 3.6));
+    const highAttack = 1 - Math.exp(-dt * (reduced ? 7.5 : 14.5));
+    const highRelease = 1 - Math.exp(-dt * (reduced ? 2.6 : 4.4));
 
-    const energyAttack = 1 - Math.exp(-dt * (reduced ? 4.0 : 6.2));
-    const energyRelease = 1 - Math.exp(-dt * (reduced ? 1.6 : 2.2));
+    const energyAttack = 1 - Math.exp(-dt * (reduced ? 5.0 : 8.5));
+    const energyRelease = 1 - Math.exp(-dt * (reduced ? 1.8 : 2.8));
 
     const smoothBass = dampBand(this.currentBands.bass, targetBass, bassAttack, bassRelease);
     const smoothLowMid = dampBand(this.currentBands.lowMid, targetLowMid, midAttack, midRelease);
@@ -501,18 +584,7 @@ export class AudioReactiveEngine {
       energyRelease,
     );
 
-    // Adaptive beat onset detection via smoothed bass flux
-    const bassFlux = Math.max(0, targetBass - this.prevBassEnergy);
-    this.prevBassEnergy = targetBass;
-
-    const beatThreshold = reduced ? 0.21 : 0.14;
-    if (bassFlux > beatThreshold) {
-      const onset = Math.min(1.0, (bassFlux - beatThreshold) * 2.8 + 0.34);
-      this.beatDecay = Math.max(this.beatDecay, onset);
-    } else {
-      const beatDecayRate = reduced ? 4.2 : 3.0;
-      this.beatDecay = Math.max(0, this.beatDecay * Math.exp(-dt * beatDecayRate));
-    }
+    const beat = stepBeatDetector(this.beatState, targetBass, dt, reduced);
 
     this.currentBands.bass = smoothBass;
     this.currentBands.lowMid = smoothLowMid;
@@ -520,13 +592,19 @@ export class AudioReactiveEngine {
     this.currentBands.mid = smoothLowMid * 0.55 + smoothHighMid * 0.45;
     this.currentBands.high = smoothHigh;
     this.currentBands.energy = smoothEnergy;
-    this.currentBands.beat = this.beatDecay;
+    this.currentBands.beat = beat;
     this.currentBands.rawRms = rawEnergy;
 
     return this.currentBands;
   }
 
   private teardownCurrentInput(): void {
+    if (this.streamSource) {
+      try {
+        this.streamSource.disconnect();
+      } catch {}
+      this.streamSource = null;
+    }
     if (this.micStream) {
       this.micStream.getTracks().forEach((track) => track.stop());
       this.micStream = null;
@@ -551,6 +629,14 @@ export class AudioReactiveEngine {
       } catch {}
       this.mediaElementSource = null;
     }
+    if (this.analyser) {
+      try {
+        this.analyser.disconnect();
+      } catch {}
+    }
+    this.beatState.prevBass = 0;
+    this.beatState.bassBaseline = 0;
+    this.beatState.beatDecay = 0;
   }
 
   public destroy(): void {

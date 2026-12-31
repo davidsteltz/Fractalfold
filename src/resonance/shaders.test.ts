@@ -72,6 +72,8 @@ test('Mandelbrot Infinite Dive uses Perturbation Theory uOrbitTex, crisp gold-le
   assert.match(src, /float celadonOuter =/);
   assert.match(src, /vec3 coolCeladon =/);
   assert.match(src, /float lampSweep =/);
+  assert.match(src, /uBeat/);
+  assert.match(src, /uEnergy/);
   assert.match(src, /float hairline = clamp\(max\(strokePeak, strokeCore \* 0\.92\), 0\.0, 1\.0\);/);
   assert.match(src, /fragColor = vec4\(col, edgeGuard\);/);
   assert.doesNotMatch(src, /dsAdd|dsMul|dsSqr/);

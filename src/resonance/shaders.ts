@@ -1971,14 +1971,14 @@ vec3 evalMandelbrotView(
   // Three-point relief lighting + Shared Motion Conductor conservatory lamp sweep
   float keyDiff = clamp((dot(normal, keyDir) + 0.24) / 1.24, 0.0, 1.0);
   float fillDiff = max(0.0, dot(normal, fillDir)) * 0.22;
-  float satinSpec = pow(max(0.0, dot(normal, halfVec)), 26.0) * (0.34 + 0.42 * uHigh);
+  float satinSpec = pow(max(0.0, dot(normal, halfVec)), 26.0) * (0.34 + 0.56 * uHigh + 0.28 * uHighMid);
   float fresnelRim = pow(1.0 - clamp(normal.z, 0.0, 1.0), 2.0);
 
   float lampYaw = uMotionRoll * 0.85 + 0.62;
   vec2 lampDir2D = normalize(mix(vec2(cos(lampYaw), sin(lampYaw)), keyDir.xy, 0.45));
   float lampSweep = smoothstep(-0.75, 0.90, dot(uv, lampDir2D));
   float rimResponse = clamp(dot(screenGrad, lampDir2D) * 0.5 + 0.5, 0.0, 1.0);
-  float lampReactive = 0.82 + 0.28 * uBass + 0.24 * uMid + 0.20 * uHigh;
+  float lampReactive = 0.78 + 0.36 * uBass + 0.28 * uMid + 0.24 * uHigh + 0.42 * uBeat;
 
   // Razor-sharp gleaming hairline antique-gold rim (~0.75-1.15 px) + tight brushed bronze shoulder
   float strokePeak = exp(-pow(max(dePx - 0.18 * pxScale, 0.0) / (0.48 * pxScale), 1.65));
@@ -1989,7 +1989,8 @@ vec3 evalMandelbrotView(
   // Subtle smooth cool-celadon contour halo radiating softly outward from filaments into the dark field
   float celadonOuter = exp(-max(dePx - 0.55 * pxScale, 0.0) * (0.28 / pxScale))
     * smoothstep(0.35 * pxScale, 1.85 * pxScale, dePx);
-  float contourMod = 0.68 + 0.32 * sin(logDe * 2.1 - smoothIter * 0.08);
+  float contourPhase = logDe * 2.1 - smoothIter * 0.08 - uMotionPhase * (0.65 + 0.85 * uEnergy);
+  float contourMod = 0.64 + 0.36 * sin(contourPhase);
   vec3 coolCeladon = mix(vec3(0.28, 0.50, 0.52), mix(uColorMid, uColorHighlight, 0.40), 0.38);
 
   filamentMask = clamp(hairline * 0.94 + bronzeEdge * 0.26, 0.0, 1.0);
@@ -1999,27 +2000,27 @@ vec3 evalMandelbrotView(
 
   vec3 col = slateBody * (0.38 + keyDiff * warmKeyTint * 0.62 + fillDiff * coolFillTint) * (0.55 + 0.45 * pocketAO);
 
-  // Outward radiating cool-celadon contour glow across shadow valleys
-  col += coolCeladon * (celadonOuter * contourMod * (0.22 + 0.14 * pocketAO) * (1.0 - 0.50 * crowdFactor));
+  // Outward radiating cool-celadon contour glow across shadow valleys (breathes with low-mid & energy)
+  col += coolCeladon * (celadonOuter * contourMod * (0.18 + 0.26 * uLowMid + 0.16 * uEnergy + 0.12 * pocketAO) * (1.0 - 0.50 * crowdFactor));
 
   // Gleaming brushed bronze edge & high-contrast antique-gold hairline rim
   vec3 antiqueGold = mix(uColorAccent, vec3(0.95, 0.78, 0.44), 0.34);
   vec3 champagneCrest = mix(uColorHighlight, vec3(1.0, 0.93, 0.76), 0.42);
   float rimGleam = pow(rimResponse, 1.45) * (0.55 + 0.45 * lampSweep) + fresnelRim * 0.45;
 
-  col += antiqueGold * (bronzeEdge * (0.16 + 0.26 * rimGleam) * lampReactive * mix(1.0, 0.62, crowdFactor));
+  col += antiqueGold * (bronzeEdge * (0.14 + 0.28 * rimGleam + 0.24 * uBeat) * lampReactive * mix(1.0, 0.62, crowdFactor));
   col += uColorHighlight * (satinSpec * (0.36 + 0.48 * hairline) * pocketAO);
 
   vec3 ridgeCol = mix(
     antiqueGold * (0.64 + 0.36 * keyDiff),
-    champagneCrest * 1.22,
-    clamp(rimGleam * 0.68 + satinSpec * 0.55, 0.0, 1.0)
+    champagneCrest * (1.18 + 0.24 * uBeat),
+    clamp(rimGleam * 0.68 + satinSpec * 0.55 + uBeat * 0.25, 0.0, 1.0)
   );
   col = mix(col, ridgeCol * lampReactive * laceVelvet, hairline * 0.94);
 
-  // Warm conservatory lamp rim gradient synchronized with motion roll, bass & mid across the fractal
+  // Warm conservatory lamp rim gradient synchronized with motion roll, bass, mid & beat across the fractal
   col += mix(antiqueGold, champagneCrest, 0.35)
-    * (lampSweep * (0.024 + 0.032 * uBass + 0.028 * uMid) * (0.35 + 0.65 * celadonOuter));
+    * (lampSweep * (0.020 + 0.048 * uBass + 0.036 * uMid + 0.055 * uBeat) * (0.35 + 0.65 * celadonOuter));
 
   return col;
 }
@@ -2189,40 +2190,40 @@ vec3 evalLayer3Ribbons(vec2 uv, float motion) {
   vec3 ribbons = vec3(0.0);
 
   float tFlow = uMotionPhase * 0.34 * motion;
-  float lowMod = 0.016 + 0.056 * uLowMid * motion + 0.024 * uBass * motion;
-  float highMod = 0.013 + 0.046 * uHighMid * motion + 0.018 * uHigh * motion;
+  float lowMod = 0.012 + 0.072 * uLowMid * motion + 0.034 * uBass * motion;
+  float highMod = 0.010 + 0.058 * uHighMid * motion + 0.026 * uHigh * motion;
   float bankWarp = clamp(uMotionRollVel * 0.04, -0.025, 0.025);
 
   // Arc 1: Inner fine brass harmonic filament
-  float r1 = 0.26 + 0.030 * uBass * motion
+  float r1 = 0.26 + 0.042 * uBass * motion + 0.018 * uBeat * motion
     + lowMod * sin(2.0 * theta + tFlow * 1.1)
     + highMod * 0.42 * cos(5.0 * theta - tFlow * 1.55)
     + bankWarp * sin(theta);
   float d1 = abs(r - r1);
   float arcFade1 = 0.38 + 0.62 * smoothstep(-0.35, 0.85, sin(theta - tFlow * 0.62));
-  float core1 = smoothstep(0.0040, 0.0006, d1);
-  float veil1 = exp(-d1 * 56.0) * (0.10 + 0.15 * uLowMid + 0.10 * uBeat);
-  ribbons += mix(uColorAccent, uColorHighlight, 0.35) * (core1 * 0.30 + veil1) * arcFade1;
+  float core1 = smoothstep(0.0042, 0.0006, d1);
+  float veil1 = exp(-d1 * 56.0) * (0.09 + 0.19 * uLowMid + 0.18 * uBeat);
+  ribbons += mix(uColorAccent, uColorHighlight, 0.35) * (core1 * (0.28 + 0.18 * uBeat) + veil1) * arcFade1;
 
   // Arc 2: Mid silk-vellum harmonic wave
-  float r2 = 0.37 + 0.026 * uMid * motion
+  float r2 = 0.37 + 0.036 * uMid * motion
     + highMod * sin(3.0 * theta - tFlow * 0.88 + 1.1)
     + lowMod * 0.46 * sin(6.0 * theta + tFlow * 1.28)
     - bankWarp * cos(theta);
   float d2 = abs(r - r2);
   float arcFade2 = 0.30 + 0.70 * smoothstep(-0.25, 0.90, cos(theta + tFlow * 0.46));
-  float core2 = smoothstep(0.0044, 0.0007, d2);
-  float veil2 = exp(-d2 * 44.0) * (0.08 + 0.14 * uHighMid + 0.08 * uEnergy);
-  ribbons += mix(uColorHighlight, uColorAccent, 0.45) * (core2 * 0.24 + veil2) * arcFade2;
+  float core2 = smoothstep(0.0046, 0.0007, d2);
+  float veil2 = exp(-d2 * 44.0) * (0.07 + 0.18 * uHighMid + 0.12 * uEnergy);
+  ribbons += mix(uColorHighlight, uColorAccent, 0.45) * (core2 * (0.22 + 0.16 * uEnergy) + veil2) * arcFade2;
 
   // Arc 3: Outer whisper glass-and-brass halo
-  float r3 = 0.48 + 0.022 * uEnergy * motion
+  float r3 = 0.48 + 0.030 * uEnergy * motion
     + (lowMod * 0.52 + highMod * 0.52) * cos(4.0 * theta + tFlow * 0.68 - 0.6);
   float d3 = abs(r - r3);
   float arcFade3 = 0.26 + 0.74 * smoothstep(-0.20, 0.85, sin(theta * 2.0 - tFlow * 0.50));
-  float core3 = smoothstep(0.0032, 0.0005, d3);
-  float veil3 = exp(-d3 * 58.0) * (0.06 + 0.12 * uHigh);
-  ribbons += uColorHighlight * (core3 * 0.18 + veil3) * arcFade3;
+  float core3 = smoothstep(0.0034, 0.0005, d3);
+  float veil3 = exp(-d3 * 58.0) * (0.05 + 0.16 * uHigh + 0.10 * uBeat);
+  ribbons += uColorHighlight * (core3 * (0.16 + 0.14 * uHigh) + veil3) * arcFade3;
 
   float radialMask = smoothstep(0.10, 0.20, r) * smoothstep(0.76, 0.44, r);
   return ribbons * radialMask;
@@ -2374,7 +2375,7 @@ void main() {
 
     // Sweeping raking key sheen across the viewport
     float keySweep = clamp(dot(uv, keyDir.xy) * 0.65 + 0.45, 0.0, 1.0);
-    float rakingWash = pow(keySweep, 2.2) * (0.042 + 0.048 * uHigh + 0.025 * uBass);
+    float rakingWash = pow(keySweep, 2.2) * (0.036 + 0.064 * uHigh + 0.042 * uBass + 0.048 * uBeat);
     col += mix(uColorHighlight, uColorAccent, 0.32)
       * (rakingWash * uLightingWeight * (0.45 + 0.55 * heroLuma + 0.35 * ridgePresence));
 
@@ -2382,10 +2383,10 @@ void main() {
     float edgeDist = length(uv - uMotionCurve * 0.12);
     float rimBand = smoothstep(0.32, 0.88, edgeDist) * smoothstep(1.36, 0.72, edgeDist);
     float rimDir = 0.45 + 0.55 * keySweep;
-    col += mix(uColorAccent, uColorHighlight, 0.50) * (rimBand * rimDir * (0.040 + 0.055 * uHigh + 0.045 * uBeat) * uLightingWeight);
+    col += mix(uColorAccent, uColorHighlight, 0.50) * (rimBand * rimDir * (0.034 + 0.068 * uHigh + 0.085 * uBeat) * uLightingWeight);
 
     // Gentle volumetric depth fog anchored at the active motion vanishing point
-    float vpGlow = exp(-length(uv - uMotionCurve * 0.28) * 2.3) * (0.035 + 0.045 * uBass + 0.035 * uEnergy);
+    float vpGlow = exp(-length(uv - uMotionCurve * 0.28) * 2.3) * (0.030 + 0.068 * uBass + 0.052 * uEnergy);
     col += mix(uColorMid, uColorHighlight, 0.38) * (vpGlow * uLightingWeight * exp(-heroLuma * 2.2));
 
     // Curve-coupled optical vignette framing the chamber

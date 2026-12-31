@@ -6,6 +6,8 @@ import {
   calculateFrequencyBandIndices,
   computeSilentDriftBands,
   dampBand,
+  extractReactiveBandEnergy,
+  stepBeatDetector,
 } from './audioAnalyzer';
 
 test('calculateFrequencyBandIndices produces ordered, non-empty 4-band frequency ranges', () => {
@@ -36,6 +38,31 @@ test('averageBinRange handles valid ranges and edge bounds', () => {
 
   const avgEmpty = averageBinRange(data, 5, 2);
   assert.equal(avgEmpty, 0.0);
+});
+
+test('extractReactiveBandEnergy preserves sparse high-frequency instrument presence and suppresses noise floor', () => {
+  const sparseHigh = new Uint8Array(600);
+  // 24 active hi-hat bins out of 560 bins (compressed audio above ~8 kHz is silent)
+  for (let i = 40; i < 64; i++) sparseHigh[i] = 210;
+  const linearMean = averageBinRange(sparseHigh, 0, 560);
+  const reactive = extractReactiveBandEnergy(sparseHigh, 0, 560);
+  assert.ok(linearMean < 0.05, `expected low linear mean, got ${linearMean}`);
+  assert.ok(reactive > 0.20, `expected peak-aware extraction to preserve presence, got ${reactive}`);
+
+  const quietFloor = new Uint8Array(100).fill(3);
+  assert.equal(extractReactiveBandEnergy(quietFloor, 0, 100), 0);
+});
+
+test('stepBeatDetector triggers cleanly on AnalyserNode-smoothed kick drums and decays smoothly', () => {
+  const state = {prevBass: 0.14, bassBaseline: 0.14, beatDecay: 0};
+  // Simulate smoothed AnalyserNode kick rising across 3 frames (~0.14 -> 0.26 -> 0.36 -> 0.42)
+  let peakBeat = 0;
+  for (const level of [0.22, 0.32, 0.39, 0.42, 0.30, 0.20, 0.15]) {
+    const b = stepBeatDetector(state, level, 1 / 60, false);
+    peakBeat = Math.max(peakBeat, b);
+  }
+  assert.ok(peakBeat >= 0.42, `expected beat onset to fire cleanly on smoothed kick, got ${peakBeat}`);
+  assert.ok(state.beatDecay < peakBeat, 'beat should decay smoothly after transient');
 });
 
 test('dampBand applies faster attack and smoother release damping', () => {

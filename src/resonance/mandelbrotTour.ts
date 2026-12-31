@@ -140,10 +140,11 @@ export function computeMandelbrotDiveRate(
   bass: number,
   energy: number,
   reducedMotion: boolean,
+  beat = 0,
 ): number {
   const baseLegsPerSec = reducedMotion ? 0.0052 : 0.0102;
-  const audioLift = reducedMotion ? 0.22 : 0.50;
-  return baseLegsPerSec * (1.0 + (bass * 0.65 + energy * 0.35) * audioLift);
+  const audioLift = reducedMotion ? 0.28 : 0.72;
+  return baseLegsPerSec * (1.0 + (bass * 0.55 + energy * 0.30 + beat * 0.45) * audioLift);
 }
 
 /**
@@ -167,8 +168,8 @@ export function writeMandelbrotTourState(
   const logZoomBase = lm.minLogZoom + span * localT;
 
   const edgeFade = Math.sin(Math.PI * localT);
-  const logZoom = logZoomBase + bassPulse * 0.08 * edgeFade;
-  const angle = lm.initialAngle + lm.spinRadians * localT + midDrift * 0.12 * edgeFade;
+  const logZoom = logZoomBase + bassPulse * 0.16 * edgeFade;
+  const angle = lm.initialAngle + lm.spinRadians * localT + midDrift * 0.22 * edgeFade;
 
   let mist = 0;
   if (localT >= 1.0 - MANDELBROT_MIST_HALF_SPAN) {

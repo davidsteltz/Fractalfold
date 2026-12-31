@@ -40,7 +40,7 @@ export interface MotionState {
   scale: number;
   /** Scalar forward/drift velocity driving parallax, dust stretch, and ribbon lag */
   velocity: number;
-  /** Second-order viscously damped audio envelopes shared across all 5 layers */
+  /** Second-order viscously damped camera/motion physics envelopes */
   bass: number;
   lowMid: number;
   highMid: number;
@@ -48,7 +48,15 @@ export interface MotionState {
   treble: number;
   energy: number;
   beat: number;
-  /** Internal stage-1 pre-filter buffers for second-order "ink drops in water" damping (zero allocations) */
+  /** Responsive musical envelopes sent to shader uniforms (zero 1-frame snap, high beat/transient fidelity) */
+  visBass: number;
+  visLowMid: number;
+  visHighMid: number;
+  visMid: number;
+  visTreble: number;
+  visEnergy: number;
+  visBeat: number;
+  /** Internal stage-1 pre-filter buffers for second-order damping (zero allocations) */
   bassPre: number;
   lowMidPre: number;
   highMidPre: number;
@@ -56,6 +64,13 @@ export interface MotionState {
   treblePre: number;
   energyPre: number;
   beatPre: number;
+  visBassPre: number;
+  visLowMidPre: number;
+  visHighMidPre: number;
+  visMidPre: number;
+  visTreblePre: number;
+  visEnergyPre: number;
+  visBeatPre: number;
   /** Sweeping Layer 5 directional key light vector (unit-length) */
   lightDirX: number;
   lightDirY: number;
@@ -278,6 +293,13 @@ export function createMotionState(shaderId: ResonanceShaderId): MotionState {
     treble: 0.14,
     energy: 0.18,
     beat: 0,
+    visBass: 0.2,
+    visLowMid: 0.18,
+    visHighMid: 0.15,
+    visMid: 0.18,
+    visTreble: 0.14,
+    visEnergy: 0.18,
+    visBeat: 0,
     bassPre: 0.2,
     lowMidPre: 0.18,
     highMidPre: 0.15,
@@ -285,6 +307,13 @@ export function createMotionState(shaderId: ResonanceShaderId): MotionState {
     treblePre: 0.14,
     energyPre: 0.18,
     beatPre: 0,
+    visBassPre: 0.2,
+    visLowMidPre: 0.18,
+    visHighMidPre: 0.15,
+    visMidPre: 0.18,
+    visTreblePre: 0.14,
+    visEnergyPre: 0.18,
+    visBeatPre: 0,
     lightDirX: 0.62,
     lightDirY: 0.48,
     lightDirZ: 0.62,
@@ -410,6 +439,69 @@ export function stepMotionConductor(
     clampedDt,
     riseRate * 1.35,
     settleRate * 1.25,
+  );
+
+  // Fast musical visual envelopes: preserve kick/snare/hi-hat transients with ultra-light corner smoothing
+  const visRise = reducedMotion ? 12.0 : 26.0;
+  const visSettle = reducedMotion ? 4.5 : 8.5;
+  const beatRise = reducedMotion ? 18.0 : 40.0;
+  const beatSettle = reducedMotion ? 5.5 : 10.5;
+
+  [state.visBass, state.visBassPre] = dampViscous2ndOrder(
+    state.visBass,
+    state.visBassPre,
+    targetBass,
+    clampedDt,
+    visRise,
+    visSettle,
+  );
+  [state.visLowMid, state.visLowMidPre] = dampViscous2ndOrder(
+    state.visLowMid,
+    state.visLowMidPre,
+    targetLowMid,
+    clampedDt,
+    visRise,
+    visSettle,
+  );
+  [state.visHighMid, state.visHighMidPre] = dampViscous2ndOrder(
+    state.visHighMid,
+    state.visHighMidPre,
+    targetHighMid,
+    clampedDt,
+    visRise * 1.05,
+    visSettle * 1.05,
+  );
+  [state.visMid, state.visMidPre] = dampViscous2ndOrder(
+    state.visMid,
+    state.visMidPre,
+    targetMid,
+    clampedDt,
+    visRise,
+    visSettle,
+  );
+  [state.visTreble, state.visTreblePre] = dampViscous2ndOrder(
+    state.visTreble,
+    state.visTreblePre,
+    targetTreble,
+    clampedDt,
+    visRise * 1.15,
+    visSettle * 1.1,
+  );
+  [state.visEnergy, state.visEnergyPre] = dampViscous2ndOrder(
+    state.visEnergy,
+    state.visEnergyPre,
+    targetEnergy,
+    clampedDt,
+    visRise * 0.85,
+    visSettle * 0.9,
+  );
+  [state.visBeat, state.visBeatPre] = dampViscous2ndOrder(
+    state.visBeat,
+    state.visBeatPre,
+    targetBeat,
+    clampedDt,
+    beatRise,
+    beatSettle,
   );
 
   // Unified forward/dive velocity (viscously smoothed so surges bloom and glide like fluid)

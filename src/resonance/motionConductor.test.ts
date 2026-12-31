@@ -172,3 +172,42 @@ test('stepMotionConductor applies 2nd-order viscous inertia without snapping and
   }
   assert.ok(peakLowMid > 0.7 && peakLowMid < 0.99);
 });
+
+test('stepMotionConductor vis* shader envelopes track 120 BPM musical transients without over-damping', () => {
+  const state = createMotionState('mandelbrot-dive');
+  for (let i = 0; i < 60; i++) {
+    stepMotionConductor(
+      state,
+      1 / 60,
+      {bass: 0.1, lowMid: 0.1, highMid: 0.1, mid: 0.1, high: 0.1, energy: 0.1, beat: 0, rawRms: 0.1},
+      'mandelbrot-dive',
+      DEFAULT_LAYER_VISIBILITY,
+      false,
+    );
+  }
+
+  // Apply a 100ms (6-frame) kick/beat impact
+  for (let i = 0; i < 6; i++) {
+    stepMotionConductor(
+      state,
+      1 / 60,
+      {bass: 0.9, lowMid: 0.7, highMid: 0.75, mid: 0.72, high: 0.85, energy: 0.8, beat: 0.95, rawRms: 0.8},
+      'mandelbrot-dive',
+      DEFAULT_LAYER_VISIBILITY,
+      false,
+    );
+  }
+
+  assert.ok(
+    state.visBeat > 0.65,
+    `expected responsive shader beat envelope > 0.65 after 100ms kick, got ${state.visBeat}`,
+  );
+  assert.ok(
+    state.visBass > 0.55,
+    `expected responsive shader bass envelope > 0.55 after 100ms kick, got ${state.visBass}`,
+  );
+  assert.ok(
+    state.visBeat > state.beat * 1.5,
+    'visual beat envelope should respond substantially faster than heavy camera inertia',
+  );
+});

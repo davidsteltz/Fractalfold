@@ -497,13 +497,13 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
 
         if (prog.locResolution) gl.uniform2f(prog.locResolution, w, h);
         if (prog.locTime) gl.uniform1f(prog.locTime, timeSec);
-        if (prog.locBass) gl.uniform1f(prog.locBass, motionState.bass);
-        if (prog.locLowMid) gl.uniform1f(prog.locLowMid, motionState.lowMid);
-        if (prog.locHighMid) gl.uniform1f(prog.locHighMid, motionState.highMid);
-        if (prog.locMid) gl.uniform1f(prog.locMid, motionState.mid);
-        if (prog.locHigh) gl.uniform1f(prog.locHigh, motionState.treble);
-        if (prog.locEnergy) gl.uniform1f(prog.locEnergy, motionState.energy);
-        if (prog.locBeat) gl.uniform1f(prog.locBeat, motionState.beat);
+        if (prog.locBass) gl.uniform1f(prog.locBass, motionState.visBass);
+        if (prog.locLowMid) gl.uniform1f(prog.locLowMid, motionState.visLowMid);
+        if (prog.locHighMid) gl.uniform1f(prog.locHighMid, motionState.visHighMid);
+        if (prog.locMid) gl.uniform1f(prog.locMid, motionState.visMid);
+        if (prog.locHigh) gl.uniform1f(prog.locHigh, motionState.visTreble);
+        if (prog.locEnergy) gl.uniform1f(prog.locEnergy, motionState.visEnergy);
+        if (prog.locBeat) gl.uniform1f(prog.locBeat, motionState.visBeat);
 
         if (prog.locColorGround) gl.uniform3fv(prog.locColorGround, pal.groundRgb);
         if (prog.locColorMid) gl.uniform3fv(prog.locColorMid, pal.midRgb);
@@ -580,13 +580,13 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
         if (comp.locCrossfadeMix) gl.uniform1f(comp.locCrossfadeMix, crossfadeMix);
         if (comp.locResolution) gl.uniform2f(comp.locResolution, w, h);
         if (comp.locTime) gl.uniform1f(comp.locTime, timeSec);
-        if (comp.locBass) gl.uniform1f(comp.locBass, motionState.bass);
-        if (comp.locLowMid) gl.uniform1f(comp.locLowMid, motionState.lowMid);
-        if (comp.locHighMid) gl.uniform1f(comp.locHighMid, motionState.highMid);
-        if (comp.locMid) gl.uniform1f(comp.locMid, motionState.mid);
-        if (comp.locHigh) gl.uniform1f(comp.locHigh, motionState.treble);
-        if (comp.locEnergy) gl.uniform1f(comp.locEnergy, motionState.energy);
-        if (comp.locBeat) gl.uniform1f(comp.locBeat, motionState.beat);
+        if (comp.locBass) gl.uniform1f(comp.locBass, motionState.visBass);
+        if (comp.locLowMid) gl.uniform1f(comp.locLowMid, motionState.visLowMid);
+        if (comp.locHighMid) gl.uniform1f(comp.locHighMid, motionState.visHighMid);
+        if (comp.locMid) gl.uniform1f(comp.locMid, motionState.visMid);
+        if (comp.locHigh) gl.uniform1f(comp.locHigh, motionState.visTreble);
+        if (comp.locEnergy) gl.uniform1f(comp.locEnergy, motionState.visEnergy);
+        if (comp.locBeat) gl.uniform1f(comp.locBeat, motionState.visBeat);
 
         if (comp.locColorGround) gl.uniform3fv(comp.locColorGround, pal.groundRgb);
         if (comp.locColorMid) gl.uniform3fv(comp.locColorMid, pal.midRgb);
@@ -788,12 +788,18 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
         // Advance continuous Mandelbrot Infinite Dive tour when active or crossfading
         if (currentShaderId === 'mandelbrot-dive' || prevShaderId === 'mandelbrot-dive') {
           mandelbrotProgress +=
-            dt * computeMandelbrotDiveRate(motionState.bass, motionState.energy, reduced);
+            dt *
+            computeMandelbrotDiveRate(
+              motionState.visBass,
+              motionState.visEnergy,
+              reduced,
+              motionState.visBeat,
+            );
           writeMandelbrotTourState(
             mandelbrotTour,
             mandelbrotProgress,
-            motionState.bass,
-            motionState.mid,
+            motionState.visBass,
+            motionState.visMid,
           );
         }
 
