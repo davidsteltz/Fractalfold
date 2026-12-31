@@ -14,6 +14,59 @@ export const DEFAULT_LAYER_VISIBILITY: Readonly<LayerVisibility> = {
   lighting: true,
 };
 
+/**
+ * Tunable drop detector & physics constants for the Shared Motion Conductor.
+ * Configured for commanding swell on attack and sovereign silky decay on release.
+ */
+export interface ConductorDropConfig {
+  /** Master multiplier for drop headroom expansion (default: 1.0) */
+  dropIntensity: number;
+  /** Attack rate for drop envelope rise (1/s, commanding swell ~55-85 ms) */
+  attackRate: number;
+  /** Release decay rate for drop envelope silk settle (1/s, ~700-1100 ms) */
+  releaseDecay: number;
+  /** Soft baseline-contrast ratio required to initiate drop expansion (0.0 to 1.0) */
+  dropThreshold: number;
+  /** Refractory cooldown period (seconds) preventing rapid hi-hat/snare re-triggers */
+  refractoryCooldown: number;
+  /** Rolling baseline adaptation speed (1/s, slow 2-3s musical average) */
+  baselineAdaptRate: number;
+  /** Maximum velocity cap on second-order spring acceleration */
+  maxSpringVelocity: number;
+}
+
+export const DEFAULT_DROP_CONFIG: Readonly<ConductorDropConfig> = {
+  dropIntensity: 1.0,
+  attackRate: 28.0,
+  releaseDecay: 2.1,
+  dropThreshold: 0.38,
+  refractoryCooldown: 0.48,
+  baselineAdaptRate: 0.55,
+  maxSpringVelocity: 4.8,
+};
+
+/**
+ * Non-linear dynamic expansion with soft-knee headroom:
+ * Keeps quiet ambient passages (input <= 0.36) calm, restrained, and architectural,
+ * while expanding genuine musical crests and drops with wider dynamic headroom (up to 1.45–1.65x).
+ */
+export function expandDynamicHeadroom(
+  normalizedVal: number,
+  dropSurge: number,
+  knee = 0.36,
+): number {
+  const v = Math.max(0, normalizedVal);
+  if (v <= knee) {
+    // Quiet ambient floor: linear-to-sublinear, calm and poised
+    return v * 0.94;
+  }
+  const over = v - knee;
+  const normalizedOver = over / Math.max(0.001, 1.0 - knee);
+  // Parabolic soft-knee widening with headroom unlocked by genuine drops
+  const headroomMultiplier = 1.0 + normalizedOver * (0.34 + 0.46 * dropSurge);
+  return knee * 0.94 + over * headroomMultiplier;
+}
+
 export interface MotionState {
   mode: MotionMode;
   /** Numeric GLSL mode selector: 0=tunnel, 1=dive, 2=spiral, 3=orbit, 4=plate, 5=canopy, 6=honmoon, 7=hearth, 8=vesperine, 9=mizan */
@@ -63,6 +116,14 @@ export interface MotionState {
   visTreble: number;
   visEnergy: number;
   visBeat: number;
+  /** Stage-2 viscous envelopes before soft-knee dynamic expansion */
+  rawVisBass: number;
+  rawVisLowMid: number;
+  rawVisHighMid: number;
+  rawVisMid: number;
+  rawVisTreble: number;
+  rawVisEnergy: number;
+  rawVisBeat: number;
   /** Internal stage-1 pre-filter buffers for second-order damping (zero allocations) */
   bassPre: number;
   lowMidPre: number;
@@ -92,6 +153,18 @@ export interface MotionState {
   parallaxField: number;
   parallaxRibbons: number;
   parallaxDust: number;
+  /** Rolling-baseline drop detector state (anti-spazz gate) */
+  dropShortEnergy: number;
+  dropShortEnergyPre: number;
+  dropLongBaseline: number;
+  dropCooldownTimer: number;
+  dropTarget: number;
+  /** Second-order ink-in-water drop surge envelope [0, 1+] */
+  dropSurge: number;
+  dropSurgePre: number;
+  dropSurgeVel: number;
+  /** Resolved dynamic headroom factor (1.0 to 1.65+) */
+  dropHeadroom: number;
 }
 
 export function getMotionModeId(mode: MotionMode): number {
@@ -378,6 +451,13 @@ export function createMotionState(shaderId: ResonanceShaderId): MotionState {
     visTreble: 0.14,
     visEnergy: 0.18,
     visBeat: 0,
+    rawVisBass: 0.2,
+    rawVisLowMid: 0.18,
+    rawVisHighMid: 0.15,
+    rawVisMid: 0.18,
+    rawVisTreble: 0.14,
+    rawVisEnergy: 0.18,
+    rawVisBeat: 0,
     bassPre: 0.2,
     lowMidPre: 0.18,
     highMidPre: 0.15,
@@ -403,6 +483,15 @@ export function createMotionState(shaderId: ResonanceShaderId): MotionState {
     parallaxField: profile.parallax.field,
     parallaxRibbons: profile.parallax.ribbons,
     parallaxDust: profile.parallax.dust,
+    dropShortEnergy: 0.18,
+    dropShortEnergyPre: 0.18,
+    dropLongBaseline: 0.20,
+    dropCooldownTimer: 0,
+    dropTarget: 0,
+    dropSurge: 0,
+    dropSurgePre: 0,
+    dropSurgeVel: 0,
+    dropHeadroom: 1.0,
   };
 }
 
@@ -440,16 +529,18 @@ function stepSpring2ndOrder(
   dt: number,
   omega: number,
   zeta: number,
+  maxVel = 6.0,
 ): [nextPos: number, nextVel: number] {
   const steps = dt > 0.025 ? 2 : 1;
   const h = dt / steps;
   const omegaSq = omega * omega;
   const damp = 2.0 * zeta * omega;
   let p = pos;
-  let v = vel;
+  let v = Math.max(-maxVel, Math.min(maxVel, vel));
   for (let i = 0; i < steps; i++) {
     const accel = (target - p) * omegaSq - damp * v;
     v += accel * h;
+    v = Math.max(-maxVel, Math.min(maxVel, v));
     p += v * h;
   }
   return [p, v];
@@ -458,7 +549,8 @@ function stepSpring2ndOrder(
 /**
  * Steps the Shared Motion Conductor in-place (zero allocations, zero React re-renders).
  * Drives all 5 visualizer layers from a single continuous physics state synchronized with
- * asymmetric "ink in water" audio envelopes, 2nd-order spring/inertia motion, and graceful idle drift.
+ * asymmetric "ink in water" audio envelopes, 2nd-order spring/inertia motion, rolling-baseline
+ * drop detection, and graceful idle drift.
  */
 export function stepMotionConductor(
   state: MotionState,
@@ -468,7 +560,12 @@ export function stepMotionConductor(
   visibility: LayerVisibility,
   reducedMotion: boolean,
   diveZoomOverride?: number,
+  config?: Partial<ConductorDropConfig>,
 ): MotionState {
+  const dropCfg: ConductorDropConfig = config
+    ? {...DEFAULT_DROP_CONFIG, ...config}
+    : DEFAULT_DROP_CONFIG;
+
   // Clamp dt tightly so tab switches / backgrounded frames never jump physics or springs
   const clampedDt = Math.min(0.05, Math.max(0.001, dt));
   const profile = getVisualizerMotionProfile(shaderId);
@@ -477,10 +574,6 @@ export function stepMotionConductor(
   state.mode = profile.mode;
   state.modeId = getMotionModeId(profile.mode);
 
-  // Second-order viscous damping ("ink drops in water") across every band so transients bloom softly
-  const riseRate = reducedMotion ? 2.6 : 4.4;
-  const settleRate = reducedMotion ? 1.1 : 1.75;
-
   const targetBass = Math.max(0, Math.min(1, bands.bass));
   const targetLowMid = Math.max(0, Math.min(1, bands.lowMid));
   const targetHighMid = Math.max(0, Math.min(1, bands.highMid));
@@ -488,6 +581,71 @@ export function stepMotionConductor(
   const targetTreble = Math.max(0, Math.min(1, bands.high));
   const targetEnergy = Math.max(0, Math.min(1, bands.energy));
   const targetBeat = Math.max(0, Math.min(1, bands.beat));
+
+  // 1. ROLLING-BASELINE DROP DETECTOR (ANTI-SPAZZ GATE)
+  // Compute short-term energy weighted heavily toward sub-bass & low-mid (20–160 Hz)
+  // to distinguish genuine drops from busy snare/hi-hat chatter
+  const instantBassEnergy = 0.75 * targetBass + 0.25 * targetLowMid;
+  const instantBroadEnergy = 0.58 * instantBassEnergy + 0.32 * targetEnergy + 0.10 * targetBeat;
+
+  const shortRise = 26.0 * (reducedMotion ? 0.6 : 1.0);
+  const shortDecay = 5.5 * (reducedMotion ? 0.7 : 1.0);
+  [state.dropShortEnergy, state.dropShortEnergyPre] = dampViscous2ndOrder(
+    state.dropShortEnergy,
+    state.dropShortEnergyPre,
+    instantBassEnergy,
+    clampedDt,
+    shortRise,
+    shortDecay,
+  );
+
+  // Slow rolling adaptation tracking ambient musical level over ~2.5–3.5s
+  const baseAdaptSpeed = dropCfg.baselineAdaptRate * (instantBroadEnergy < state.dropLongBaseline ? 0.45 : 1.15);
+  state.dropLongBaseline += (instantBroadEnergy - state.dropLongBaseline) * expAlpha(clampedDt, baseAdaptSpeed);
+  state.dropLongBaseline = Math.max(0.06, Math.min(0.85, state.dropLongBaseline));
+
+  // Refractory cooldown timer
+  state.dropCooldownTimer = Math.max(0, state.dropCooldownTimer - clampedDt);
+
+  // Contrast ratio: how much higher is short-term bass than rolling ambient baseline?
+  const baselineRef = Math.max(0.10, state.dropLongBaseline);
+  const energyContrast = Math.max(0, state.dropShortEnergy - baselineRef * 0.85) / baselineRef;
+
+  // Gate full drop expansion behind soft threshold + refractory cooldown so rapid hits never strobe
+  const isRisingOnset = instantBassEnergy > state.dropShortEnergy * 0.88;
+  if (energyContrast > dropCfg.dropThreshold && isRisingOnset) {
+    const excess = energyContrast - dropCfg.dropThreshold;
+    const normalizedExcess = Math.min(1.0, excess / (dropCfg.dropThreshold * 1.5 + 0.25));
+    // Soft-knee curve for smooth onset
+    const softSurge = normalizedExcess * normalizedExcess * (3.0 - 2.0 * normalizedExcess) * dropCfg.dropIntensity;
+    if (state.dropCooldownTimer <= 0 && softSurge > 0.05) {
+      if (softSurge > state.dropTarget) {
+        state.dropTarget = softSurge;
+        state.dropCooldownTimer = dropCfg.refractoryCooldown;
+      }
+    }
+  }
+
+  // Sovereign silk decay of drop target
+  state.dropTarget = Math.max(0, state.dropTarget - clampedDt * dropCfg.releaseDecay * 0.75);
+
+  // 3. ASYMMETRIC "INK IN WATER" DROP ENVELOPE (SECOND-ORDER INERTIA)
+  // Fast commanding swell on attack (~55-80ms) followed by long sovereign silk decay (~700-1100ms)
+  const dropAttack = dropCfg.attackRate * (reducedMotion ? 0.55 : 1.0);
+  const dropDecay = dropCfg.releaseDecay * (reducedMotion ? 0.70 : 1.0);
+  [state.dropSurge, state.dropSurgePre] = dampViscous2ndOrder(
+    state.dropSurge,
+    state.dropSurgePre,
+    state.dropTarget,
+    clampedDt,
+    dropAttack,
+    dropDecay,
+  );
+  state.dropHeadroom = 1.0 + state.dropSurge * 0.65;
+
+  // Second-order viscous damping ("ink drops in water") across every band for camera/motion physics
+  const riseRate = reducedMotion ? 2.6 : 4.4;
+  const settleRate = reducedMotion ? 1.1 : 1.75;
 
   [state.bass, state.bassPre] = dampViscous2ndOrder(
     state.bass,
@@ -546,7 +704,7 @@ export function stepMotionConductor(
     settleRate * 1.25,
   );
 
-  // Band-specific Asymmetric "Ink in Water" visual envelopes:
+  // Band-specific Asymmetric "Ink in Water" visual envelopes with dynamic headroom expansion:
   // Bass: ~65-90 ms warm bloom / ~450-650 ms silk fade
   // Mid:  ~55-80 ms warm bloom / ~350-520 ms silk fade
   // Treble: ~40-65 ms crisp bloom / ~220-360 ms silk fade
@@ -564,56 +722,56 @@ export function stepMotionConductor(
   const beatRise = 54.0 * attackScale;
   const beatSettle = 5.2 * releaseScale;
 
-  [state.visBass, state.visBassPre] = dampViscous2ndOrder(
-    state.visBass,
+  [state.rawVisBass, state.visBassPre] = dampViscous2ndOrder(
+    state.rawVisBass,
     state.visBassPre,
     targetBass,
     clampedDt,
     bassRise,
     bassSettle,
   );
-  [state.visLowMid, state.visLowMidPre] = dampViscous2ndOrder(
-    state.visLowMid,
+  [state.rawVisLowMid, state.visLowMidPre] = dampViscous2ndOrder(
+    state.rawVisLowMid,
     state.visLowMidPre,
     targetLowMid,
     clampedDt,
     midRise,
     midSettle,
   );
-  [state.visHighMid, state.visHighMidPre] = dampViscous2ndOrder(
-    state.visHighMid,
+  [state.rawVisHighMid, state.visHighMidPre] = dampViscous2ndOrder(
+    state.rawVisHighMid,
     state.visHighMidPre,
     targetHighMid,
     clampedDt,
     midRise * 1.05,
     midSettle * 1.08,
   );
-  [state.visMid, state.visMidPre] = dampViscous2ndOrder(
-    state.visMid,
+  [state.rawVisMid, state.visMidPre] = dampViscous2ndOrder(
+    state.rawVisMid,
     state.visMidPre,
     targetMid,
     clampedDt,
     midRise,
     midSettle,
   );
-  [state.visTreble, state.visTreblePre] = dampViscous2ndOrder(
-    state.visTreble,
+  [state.rawVisTreble, state.visTreblePre] = dampViscous2ndOrder(
+    state.rawVisTreble,
     state.visTreblePre,
     targetTreble,
     clampedDt,
     trebleRise,
     trebleSettle,
   );
-  [state.visEnergy, state.visEnergyPre] = dampViscous2ndOrder(
-    state.visEnergy,
+  [state.rawVisEnergy, state.visEnergyPre] = dampViscous2ndOrder(
+    state.rawVisEnergy,
     state.visEnergyPre,
     targetEnergy,
     clampedDt,
     energyRise,
     energySettle,
   );
-  [state.visBeat, state.visBeatPre] = dampViscous2ndOrder(
-    state.visBeat,
+  [state.rawVisBeat, state.visBeatPre] = dampViscous2ndOrder(
+    state.rawVisBeat,
     state.visBeatPre,
     targetBeat,
     clampedDt,
@@ -621,11 +779,22 @@ export function stepMotionConductor(
     beatSettle,
   );
 
-  // Second-order spring/inertia on forward velocity so surges accelerate with physical weight and coast smoothly
+  // 2. NONLINEAR DYNAMIC EXPANSION ON VISUAL ENVELOPES
+  state.visBass = expandDynamicHeadroom(state.rawVisBass, state.dropSurge);
+  state.visLowMid = expandDynamicHeadroom(state.rawVisLowMid, state.dropSurge * 0.8);
+  state.visHighMid = expandDynamicHeadroom(state.rawVisHighMid, state.dropSurge * 0.5);
+  state.visMid = expandDynamicHeadroom(state.rawVisMid, state.dropSurge * 0.7);
+  state.visTreble = expandDynamicHeadroom(state.rawVisTreble, state.dropSurge * 0.4);
+  state.visEnergy = expandDynamicHeadroom(state.rawVisEnergy, state.dropSurge * 0.85);
+  state.visBeat = expandDynamicHeadroom(state.rawVisBeat, state.dropSurge * 0.9);
+
+  // 4. LAYER-BY-LAYER DROP CHOREOGRAPHY (PRESERVING 5-LAYER STACK)
+  // Forward velocity: surges with physical weight on drops and coasts smoothly
+  const dropVelSurge = 1.0 + state.dropSurge * 0.45;
   const targetVel =
     profile.baseSpeed *
     motionScale *
-    (1.0 + state.visBass * 0.28 + state.visEnergy * 0.16 + state.visBeat * 0.12);
+    (1.0 + (state.visBass * 0.28 + state.visEnergy * 0.16 + state.visBeat * 0.12) * dropVelSurge);
   [state.velocity, state.velocityVel] = stepSpring2ndOrder(
     state.velocity,
     state.velocityVel,
@@ -633,16 +802,18 @@ export function stepMotionConductor(
     clampedDt,
     reducedMotion ? 2.6 : 3.8,
     0.94,
+    dropCfg.maxSpringVelocity,
   );
 
   state.travel += state.velocity * clampedDt;
   state.phase += (0.40 + state.velocity * 0.44) * clampedDt;
 
-  // Cohesive lateral/vertical curve offset guided by a 2nd-order damped spring so curves carry momentum
+  // Cohesive lateral/vertical curve offset guided by 2nd-order damped spring with drop tidal swell
   const [ampX, ampY] = profile.curveAmp;
   const [freqX, freqY] = profile.curveFreq;
-  const targetCurveX = ampX * Math.sin(state.travel * freqX);
-  const targetCurveY = ampY * Math.cos(state.travel * freqY);
+  const dropCurveSwell = 1.0 + state.dropSurge * 0.32;
+  const targetCurveX = ampX * Math.sin(state.travel * freqX) * dropCurveSwell;
+  const targetCurveY = ampY * Math.cos(state.travel * freqY) * dropCurveSwell;
   const curveOmega = reducedMotion ? 2.2 : 3.1;
   [state.curveOffsetX, state.curveVelX] = stepSpring2ndOrder(
     state.curveOffsetX,
@@ -651,6 +822,7 @@ export function stepMotionConductor(
     clampedDt,
     curveOmega,
     0.92,
+    dropCfg.maxSpringVelocity,
   );
   [state.curveOffsetY, state.curveVelY] = stepSpring2ndOrder(
     state.curveOffsetY,
@@ -659,12 +831,14 @@ export function stepMotionConductor(
     clampedDt,
     curveOmega,
     0.92,
+    dropCfg.maxSpringVelocity,
   );
 
-  // Second-order spring banking on roll: leans smoothly into tunnel turns & mid harmonic lifts and settles naturally
-  const curveSlopeX = ampX * freqX * Math.cos(state.travel * freqX);
+  // Second-order spring banking on roll: graceful torsion leaning into turns & mid harmonic lifts with drop boost
+  const dropBankBoost = 1.0 + state.dropSurge * 0.30;
+  const curveSlopeX = ampX * freqX * Math.cos(state.travel * freqX) * dropCurveSwell;
   const midBankBias = (state.visMid - 0.18) * 0.14 * profile.bankStrength * Math.sign(profile.rollSpeed || 1);
-  const bankTarget = -curveSlopeX * profile.bankStrength * 2.0 + midBankBias;
+  const bankTarget = (-curveSlopeX * profile.bankStrength * 2.0 + midBankBias) * dropBankBoost;
   const baseRollRate =
     (profile.rollSpeed + (state.visMid - 0.2) * 0.045 * Math.sign(profile.rollSpeed || 1)) *
     motionScale;
@@ -676,6 +850,7 @@ export function stepMotionConductor(
     clampedDt,
     reducedMotion ? 2.3 : 3.2,
     0.90,
+    dropCfg.maxSpringVelocity,
   );
   state.roll = state.rollAccum + state.rollBank;
   state.rollVel = baseRollRate + state.rollBankVel;
@@ -686,14 +861,14 @@ export function stepMotionConductor(
   state.ribbonLagY += (state.curveOffsetY - state.ribbonLagY) * lagAlpha;
   state.ribbonRoll += (state.roll - state.ribbonRoll) * expAlpha(clampedDt, profile.ribbonLag * 0.72);
 
-  // Bounded zoom / scale (strictly inside highp float32 envelope for 2D dives)
+  // Bounded zoom / scale with subtle monumental scale pulse on drops
   if (profile.mode === 'dive' && typeof diveZoomOverride === 'number' && isFinite(diveZoomOverride)) {
     const safeZoom = Math.max(0.25, Math.min(MANDELBROT_MAX_SAFE_ZOOM, diveZoomOverride));
     state.zoom = safeZoom;
     state.scale = 1.0 / safeZoom;
   } else {
-    const targetZoom = 1.0 + state.visBass * 0.08 + state.visBeat * 0.035;
-    state.zoom += (targetZoom - state.zoom) * expAlpha(clampedDt, 3.6);
+    const targetZoom = 1.0 + state.visBass * 0.10 + state.visBeat * 0.04 + state.dropSurge * 0.06;
+    state.zoom += (targetZoom - state.zoom) * expAlpha(clampedDt, 3.4);
     state.scale = 1.0 / Math.max(0.25, state.zoom);
   }
 

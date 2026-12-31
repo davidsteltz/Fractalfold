@@ -3,7 +3,9 @@ import test from 'node:test';
 import {MANDELBROT_MAX_SAFE_ZOOM} from './mandelbrotTour';
 import {
   createMotionState,
+  DEFAULT_DROP_CONFIG,
   DEFAULT_LAYER_VISIBILITY,
+  expandDynamicHeadroom,
   getMotionModeId,
   getVisualizerMotionProfile,
   stepMotionConductor,
@@ -362,4 +364,107 @@ test('Mīzān binds to mizan motion mode 9 with Abbasid dome 5-layer parallax an
   assert.equal(state.modeId, 9);
   assert.ok(state.travel > 0.10, 'mizan travel should advance reverently');
 });
+
+test('expandDynamicHeadroom preserves calm stillness on ambient signals and expands headroom on drops', () => {
+  // Ambient stillness: quiet signals below knee (0.36) are strictly sublinear or equal to input
+  assert.ok(expandDynamicHeadroom(0.15, 0.0) <= 0.15);
+  assert.ok(expandDynamicHeadroom(0.30, 0.0) <= 0.30);
+  assert.equal(expandDynamicHeadroom(0.0, 0.0), 0.0);
+
+  // Smoothness across the knee
+  const justBelow = expandDynamicHeadroom(0.359, 0.0);
+  const justAbove = expandDynamicHeadroom(0.361, 0.0);
+  assert.ok(Math.abs(justAbove - justBelow) < 0.01);
+
+  // Large drop headroom expansion: when dropSurge is high (1.0) and band is saturated (1.0),
+  // dynamic headroom expands cleanly beyond 1.45x (typically ~1.65x)
+  const fullDropHeadroom = expandDynamicHeadroom(1.0, 1.0);
+  assert.ok(fullDropHeadroom >= 1.45 && fullDropHeadroom <= 1.70, `expected 1.45-1.70, got ${fullDropHeadroom}`);
+
+  // Without drop surge, standard peak headroom is poised (~1.12x)
+  const idlePeak = expandDynamicHeadroom(1.0, 0.0);
+  assert.ok(idlePeak >= 1.05 && idlePeak <= 1.20, `expected 1.05-1.20, got ${idlePeak}`);
+
+  // Monotonicity: strictly increasing with audio band strength
+  assert.ok(expandDynamicHeadroom(0.2, 0.5) < expandDynamicHeadroom(0.5, 0.5));
+  assert.ok(expandDynamicHeadroom(0.5, 0.5) < expandDynamicHeadroom(0.8, 0.5));
+  assert.ok(expandDynamicHeadroom(0.8, 0.5) < expandDynamicHeadroom(1.0, 0.5));
+});
+
+test('rolling-baseline drop detector gates drops behind energy contrast and refractory cooldown', () => {
+  const state = createMotionState('gyroid-tunnel');
+
+  const quietBands: AudioBands = {
+    bass: 0.12,
+    lowMid: 0.10,
+    highMid: 0.10,
+    mid: 0.10,
+    high: 0.08,
+    energy: 0.11,
+    beat: 0.0,
+    rawRms: 0.10,
+  };
+
+  // Seed 2.5s of quiet baseline (150 frames @ 60Hz)
+  for (let i = 0; i < 150; i++) {
+    stepMotionConductor(state, 1 / 60, quietBands, 'gyroid-tunnel', DEFAULT_LAYER_VISIBILITY, false);
+  }
+
+  assert.ok(state.dropLongBaseline < 0.20, `expected adapted baseline < 0.20, got ${state.dropLongBaseline}`);
+  assert.equal(state.dropSurge, 0.0, 'dropSurge should remain 0 during quiet baseline');
+
+  // 1. Snare/hi-hat chatter without sub-bass/low-mid should NOT trigger drop detector
+  const highChatterBands: AudioBands = {
+    bass: 0.12,
+    lowMid: 0.10,
+    highMid: 0.90,
+    mid: 0.40,
+    high: 0.95,
+    energy: 0.35,
+    beat: 0.0,
+    rawRms: 0.30,
+  };
+  stepMotionConductor(state, 1 / 60, highChatterBands, 'gyroid-tunnel', DEFAULT_LAYER_VISIBILITY, false);
+  stepMotionConductor(state, 1 / 60, highChatterBands, 'gyroid-tunnel', DEFAULT_LAYER_VISIBILITY, false);
+  assert.ok(state.dropTarget < 0.10, 'treble/snare chatter should not trigger drop detector');
+  assert.ok(state.dropSurge < 0.10, 'dropSurge should remain calm on treble chatter');
+
+  // 2. Genuine sub-bass & low-mid drop spike
+  const dropBands: AudioBands = {
+    bass: 0.98,
+    lowMid: 0.88,
+    highMid: 0.50,
+    mid: 0.60,
+    high: 0.40,
+    energy: 0.92,
+    beat: 1.0,
+    rawRms: 0.90,
+  };
+  for (let i = 0; i < 5; i++) {
+    stepMotionConductor(state, 1 / 60, dropBands, 'gyroid-tunnel', DEFAULT_LAYER_VISIBILITY, false);
+  }
+  assert.ok(state.dropSurge > 0.30, `dropSurge should commandingly swell within 83ms, got ${state.dropSurge}`);
+  assert.ok(state.dropCooldownTimer > 0.30, `refractory cooldown should engage, got ${state.dropCooldownTimer}`);
+
+  for (let i = 0; i < 5; i++) {
+    stepMotionConductor(state, 1 / 60, dropBands, 'gyroid-tunnel', DEFAULT_LAYER_VISIBILITY, false);
+  }
+  assert.ok(state.dropSurge > 0.50, `dropSurge should reach commanding crest by 167ms, got ${state.dropSurge}`);
+  assert.ok(state.dropHeadroom > 1.30, `dropHeadroom should expand, got ${state.dropHeadroom}`);
+  assert.ok(state.visBass > 1.20, `visBass should have expanded dynamic headroom on drop, got ${state.visBass}`);
+
+  // 3. Rapid staccato hit during refractory period should NOT re-trigger fresh drop surge
+  const cooldownBefore = state.dropCooldownTimer;
+  stepMotionConductor(state, 1 / 60, dropBands, 'gyroid-tunnel', DEFAULT_LAYER_VISIBILITY, false);
+  assert.ok(state.dropCooldownTimer < cooldownBefore, 'cooldown timer should tick down');
+
+  // 4. Ink-in-water silky decay: after drop ends, decay settles without negative bounce or snapping
+  for (let i = 0; i < 90; i++) {
+    stepMotionConductor(state, 1 / 60, quietBands, 'gyroid-tunnel', DEFAULT_LAYER_VISIBILITY, false);
+  }
+  assert.ok(state.dropSurge < 0.20, `dropSurge should silkily decay, got ${state.dropSurge}`);
+  assert.ok(state.dropSurge >= 0.0, 'dropSurge must never bounce below zero');
+  assert.equal(state.dropCooldownTimer, 0.0, 'cooldown timer should expire cleanly after 1s');
+});
+
 

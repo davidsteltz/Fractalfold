@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  applyFlightTopologyWrapping,
   blendCameraTowards,
   computeLandingDollyCamera,
   computeOrbitCamera,
@@ -11,6 +12,8 @@ import {
   formatCoord,
   getCameraBasis,
   LANDING_TELEPHOTO_FOV,
+  mirroredFold,
+  modularWrap,
   smoothSurfaceDistance,
   stepFlightCamera,
 } from './math';
@@ -306,3 +309,191 @@ test('Mīzān infinite dive glides beneath Abbasid vaults and wraps cleanly acro
     }
   }
 });
+
+test('modularWrap maps any real value into [-0.5*P, 0.5*P) with exact periodic symmetry', () => {
+  const P = 3.2;
+  const half = 1.6;
+
+  // Origin and within-bounds identity
+  assert.equal(modularWrap(0, P), 0);
+  assert.ok(Math.abs(modularWrap(1.0, P) - 1.0) < 1e-6);
+  assert.ok(Math.abs(modularWrap(-1.0, P) - (-1.0)) < 1e-6);
+
+  // Exact period boundary wraps cleanly
+  assert.ok(Math.abs(modularWrap(P, P)) < 1e-6);
+  assert.ok(Math.abs(modularWrap(-P, P)) < 1e-6);
+
+  // Multiple period shifts preserve exact fractional offsets
+  const shiftedPos = modularWrap(P * 25 + 0.42, P);
+  assert.ok(Math.abs(shiftedPos - 0.42) < 1e-6, `Expected ~0.42, got ${shiftedPos}`);
+
+  const shiftedNeg = modularWrap(-P * 18 - 0.75, P);
+  assert.ok(Math.abs(shiftedNeg - (-0.75)) < 1e-6, `Expected ~-0.75, got ${shiftedNeg}`);
+
+  // Range invariant: result is always strictly within [-half, half]
+  for (let v = -20; v <= 20; v += 0.37) {
+    const wrapped = modularWrap(v, P);
+    assert.ok(wrapped >= -half - 1e-7 && wrapped <= half + 1e-7, `Out of bounds: ${wrapped}`);
+  }
+});
+
+test('mirroredFold reflects coordinates continuously across [-limit, +limit]', () => {
+  const limit = 1.2;
+
+  // Center and within-bounds identity
+  assert.equal(mirroredFold(0, limit), 0);
+  assert.ok(Math.abs(mirroredFold(0.6, limit) - 0.6) < 1e-6);
+  assert.ok(Math.abs(mirroredFold(-0.6, limit) - (-0.6)) < 1e-6);
+
+  // Boundary points
+  assert.ok(Math.abs(mirroredFold(limit, limit) - limit) < 1e-6);
+  assert.ok(Math.abs(mirroredFold(-limit, limit) - (-limit)) < 1e-6);
+
+  // Mirrored reflection past boundary
+  const foldedPast = mirroredFold(limit + 0.2, limit);
+  assert.ok(Math.abs(foldedPast - (limit - 0.2)) < 1e-6, `Expected ${limit - 0.2}, got ${foldedPast}`);
+
+  // Bounded invariant across wide domain
+  for (let v = -15; v <= 15; v += 0.43) {
+    const folded = mirroredFold(v, limit);
+    assert.ok(folded >= -limit - 1e-7 && folded <= limit + 1e-7, `Out of fold bounds: ${folded}`);
+  }
+});
+
+test('Strategy A eliminates walls in periodic nave realms (Prism Sanctuary, Vesperine, Mīzān)', () => {
+  // 1. Prism Sanctuary: Z-period 3.2
+  const prismRealm = getRealmById('prism-sanctuary');
+  const prismFlight = applyFlightTopologyWrapping(
+    {x: 0, y: -0.18, z: 3.2 * 12 + 0.5},
+    {x: 0, y: 0, z: -1.2},
+    'prism-sanctuary',
+    prismRealm.defaults,
+  );
+  assert.ok(Math.abs(prismFlight.pos.z - 0.5) < 1e-5, `Expected wrapped Z ~0.5, got ${prismFlight.pos.z}`);
+  assert.equal(prismFlight.vel.z, -1.2, 'Velocity should remain unbroken');
+
+  // 2. Vesperine: Z-period 4.2
+  const vespRealm = getRealmById('vesperine');
+  const vespFlight = applyFlightTopologyWrapping(
+    {x: 0, y: -0.18, z: 4.2 * 8 - 0.7},
+    {x: 0, y: 0, z: -0.9},
+    'vesperine',
+    vespRealm.defaults,
+  );
+  assert.ok(Math.abs(vespFlight.pos.z - (-0.7)) < 1e-5, `Expected wrapped Z ~-0.7, got ${vespFlight.pos.z}`);
+  assert.equal(vespFlight.vel.z, -0.9, 'Velocity should remain unbroken');
+
+  // 3. Mīzān: Z-period 4.6
+  const mizanRealm = getRealmById('mizan');
+  const mizanFlight = applyFlightTopologyWrapping(
+    {x: 0, y: -0.46, z: 4.6 * 15 + 1.1},
+    {x: 0, y: 0, z: -1.0},
+    'mizan',
+    mizanRealm.defaults,
+  );
+  assert.ok(Math.abs(mizanFlight.pos.z - 1.1) < 1e-5, `Expected wrapped Z ~1.1, got ${mizanFlight.pos.z}`);
+  assert.equal(mizanFlight.vel.z, -1.0, 'Velocity should remain unbroken');
+});
+
+test('Strategy A eliminates walls in 2D periodic realms (Mycelial Canopy and Apollonian Spires)', () => {
+  // Mycelial: 8.8-unit period along both X and Z
+  const mycRealm = getRealmById('mycelial');
+  const mycFlight = applyFlightTopologyWrapping(
+    {x: 8.8 * 6 + 1.2, y: 0.5, z: 8.8 * 9 - 2.1},
+    {x: 0.8, y: 0, z: -0.8},
+    'mycelial',
+    mycRealm.defaults,
+  );
+  assert.ok(Math.abs(mycFlight.pos.x - 1.2) < 1e-5, `Expected wrapped X ~1.2, got ${mycFlight.pos.x}`);
+  assert.ok(Math.abs(mycFlight.pos.z - (-2.1)) < 1e-5, `Expected wrapped Z ~-2.1, got ${mycFlight.pos.z}`);
+  assert.equal(mycFlight.vel.x, 0.8);
+  assert.equal(mycFlight.vel.z, -0.8);
+
+  // Apollonian: 2.0-unit period along both X and Z
+  const apoRealm = getRealmById('apollonian');
+  const apoFlight = applyFlightTopologyWrapping(
+    {x: 2.0 * 20 + 0.35, y: 0.1, z: 2.0 * 35 - 0.45},
+    {x: 0.5, y: 0, z: 0.5},
+    'apollonian',
+    apoRealm.defaults,
+  );
+  assert.ok(Math.abs(apoFlight.pos.x - 0.35) < 1e-5, `Expected wrapped X ~0.35, got ${apoFlight.pos.x}`);
+  assert.ok(Math.abs(apoFlight.pos.z - (-0.45)) < 1e-5, `Expected wrapped Z ~-0.45, got ${apoFlight.pos.z}`);
+  assert.equal(apoFlight.vel.x, 0.5);
+  assert.equal(apoFlight.vel.z, 0.5);
+});
+
+test('Strategy B provides smooth geodesic deflection and distance-fog corridor wrap for Mandelbulb & Menger', () => {
+  const mbRealm = getRealmById('mandelbulb');
+
+  // 1. Geodesic curvature zone: 4.8 < r <= 6.2 deflects outward velocity smoothly onto a sphere
+  const midFlight = applyFlightTopologyWrapping(
+    {x: 0, y: 0, z: 5.5},
+    {x: 0, y: 0, z: 1.0}, // flying outward along +Z
+    'mandelbulb',
+    mbRealm.defaults,
+  );
+  // Velocity is gently deflected inward without snapping (radial component reduced)
+  assert.ok(midFlight.vel.z < 1.0 && midFlight.vel.z > 0.4, `Expected deflected vel, got ${midFlight.vel.z}`);
+  assert.equal(midFlight.pos.z, 5.5);
+
+  // 2. Fog corridor wrap: past R_max (6.2) in dense fog, wraps seamlessly to approach corridor
+  const farFlight = applyFlightTopologyWrapping(
+    {x: 0, y: 0.25, z: 6.8},
+    {x: 0, y: 0, z: 1.0}, // outward along +Z
+    'mandelbulb',
+    mbRealm.defaults,
+  );
+  // Position is wrapped to the opposite side facing the fractal
+  assert.ok(farFlight.pos.z < 0 && farFlight.pos.z > -3.2, `Expected wrapped Z, got ${farFlight.pos.z}`);
+  // Velocity is completely preserved: pointing towards the fractal from the new approach position!
+  assert.equal(farFlight.vel.z, 1.0, 'Forward velocity must remain unbroken');
+});
+
+test('sustained forward flight in stepFlightCamera never hits an invisible wall', () => {
+  // Test Prism Sanctuary sustained flight for 180 frames (~3 seconds of sustained forward boost)
+  const prismRealm = getRealmById('prism-sanctuary');
+  let cam = createCameraState(prismRealm.spawnPos, 0, 0);
+
+  let initialZ = cam.pos.z;
+  let totalAdvance = 0;
+
+  for (let frame = 0; frame < 180; frame++) {
+    const prevZ = cam.pos.z;
+    const res = stepFlightCamera(
+      cam,
+      {
+        forward: 1,
+        right: 0,
+        up: 0,
+        yawRate: 0,
+        pitchRate: 0,
+        pointerYaw: 0,
+        pointerPitch: 0,
+        dollyImpulse: 0,
+        boost: 1,
+        smoothness: 0.5,
+      },
+      'prism-sanctuary',
+      prismRealm.defaults,
+      1 / 60,
+    );
+    cam = res.camera;
+
+    // Track total forward progress taking modular wrap into account
+    let dz = prevZ - cam.pos.z;
+    if (dz < -1.6) dz += 3.2; // unwrapped step
+    totalAdvance += dz;
+
+    // Velocity must remain positive and strong once accelerated (never stopped by any wall)
+    if (frame >= 5) {
+      assert.ok(cam.vel.z < -0.5, `Frame ${frame}: velocity dropped to ${cam.vel.z}`);
+    }
+    // Position must remain float32-bounded near origin
+    assert.ok(Math.abs(cam.pos.z) <= 1.6 + 1e-4, `Frame ${frame}: pos.z escaped bounds: ${cam.pos.z}`);
+  }
+
+  // Camera successfully flew forward through multiple nave bays without ever stopping
+  assert.ok(totalAdvance > 7.0, `Expected total advance > 7.0, got ${totalAdvance}`);
+});
+

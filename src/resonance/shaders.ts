@@ -3386,7 +3386,9 @@ vec2 compRot(vec2 p, float a) {
 
 // Layer 1 — Field (0.2x–0.3x parallax, heavy & damped): atmospheric gradient, subtle volumetric haze & distant starfield
 void evalLayer1Field(vec2 uv, float motion, out vec3 fieldHaze, out vec3 distantStars) {
-  vec2 fieldUv = compRot(uv - uMotionCurve * (uParallax.x * 0.45), uMotionRoll * 0.22);
+  // Deep tidal camera/horizon swell on bass/energy drops (0.2x–0.3x parallax)
+  float tidalSwell = 1.0 + (0.16 * uBass + 0.10 * uEnergy) * motion;
+  vec2 fieldUv = compRot(uv * tidalSwell - uMotionCurve * (uParallax.x * 0.45), uMotionRoll * 0.22);
   float r = length(fieldUv);
 
   // Deep atmospheric gradient + gentle undulating volumetric haze + mid harmonic inner-field warmth
@@ -3673,9 +3675,11 @@ vec3 evalLayer3Ribbons(vec2 uv, float motion) {
   float bankWarp = clamp(uMotionRollVel * 0.04 + midLean * 0.12, -0.028, 0.028);
   // Broad smooth phase ripple propagated from bass swell across the ribbon chamber
   float bassRipple = sin(r * 9.0 - uMotionPhase * 1.15) * (0.014 * uBass + 0.008 * uBeat) * motion;
+  float crestGlow = 1.0 + 0.58 * clamp(uEnergy * 0.85 + uBass * 0.65 - 0.40, 0.0, 1.0);
+  float dropArcExpansion = 0.036 * uBass * motion;
 
   // Arc 1: Inner fine brass harmonic filament
-  float r1 = 0.26 + 0.042 * uBass * motion + 0.018 * uBeat * motion + bassRipple
+  float r1 = 0.26 + dropArcExpansion + 0.042 * uBass * motion + 0.018 * uBeat * motion + bassRipple
     + lowMod * sin(2.0 * theta + tFlow * 1.1)
     + highMod * 0.42 * cos(5.0 * theta - tFlow * 1.55)
     + bankWarp * sin(theta);
@@ -3683,10 +3687,10 @@ vec3 evalLayer3Ribbons(vec2 uv, float motion) {
   float arcFade1 = 0.38 + 0.62 * smoothstep(-0.35, 0.85, sin(theta - tFlow * 0.62));
   float core1 = smoothstep(0.0042, 0.0006, d1);
   float veil1 = exp(-d1 * 56.0) * (0.09 + 0.19 * uLowMid + 0.18 * uBeat);
-  ribbons += mix(uColorAccent, uColorHighlight, 0.35) * (core1 * (0.28 + 0.18 * uBeat) + veil1) * arcFade1;
+  ribbons += mix(uColorAccent, uColorHighlight, 0.35) * (core1 * (0.28 + 0.18 * uBeat) + veil1 * crestGlow) * arcFade1;
 
   // Arc 2: Mid silk-vellum harmonic wave
-  float r2 = 0.37 + 0.042 * uMid * motion + bassRipple * 0.85
+  float r2 = 0.37 + dropArcExpansion * 0.85 + 0.042 * uMid * motion + bassRipple * 0.85
     + highMod * sin(3.0 * theta - tFlow * 0.88 + 1.1)
     + lowMod * 0.46 * sin(6.0 * theta + tFlow * 1.28)
     - bankWarp * cos(theta);
@@ -3694,16 +3698,16 @@ vec3 evalLayer3Ribbons(vec2 uv, float motion) {
   float arcFade2 = 0.30 + 0.70 * smoothstep(-0.25, 0.90, cos(theta + tFlow * 0.46));
   float core2 = smoothstep(0.0046, 0.0007, d2);
   float veil2 = exp(-d2 * 44.0) * (0.07 + 0.18 * uHighMid + 0.12 * uEnergy);
-  ribbons += mix(uColorHighlight, uColorAccent, 0.45) * (core2 * (0.22 + 0.16 * uEnergy) + veil2) * arcFade2;
+  ribbons += mix(uColorHighlight, uColorAccent, 0.45) * (core2 * (0.22 + 0.16 * uEnergy) + veil2 * crestGlow) * arcFade2;
 
   // Arc 3: Outer whisper glass-and-brass halo
-  float r3 = 0.48 + 0.030 * uEnergy * motion + bassRipple * 0.65
+  float r3 = 0.48 + dropArcExpansion * 0.65 + 0.030 * uEnergy * motion + bassRipple * 0.65
     + (lowMod * 0.56 + highMod * 0.56) * cos(4.0 * theta + tFlow * 0.68 - 0.6);
   float d3 = abs(r - r3);
   float arcFade3 = 0.26 + 0.74 * smoothstep(-0.20, 0.85, sin(theta * 2.0 - tFlow * 0.50));
   float core3 = smoothstep(0.0034, 0.0005, d3);
   float veil3 = exp(-d3 * 58.0) * (0.05 + 0.16 * uHigh + 0.10 * uBeat);
-  ribbons += uColorHighlight * (core3 * (0.16 + 0.14 * uHigh) + veil3) * arcFade3;
+  ribbons += uColorHighlight * (core3 * (0.16 + 0.14 * uHigh) + veil3 * crestGlow) * arcFade3;
 
   float radialMask = smoothstep(0.10, 0.20, r) * smoothstep(0.76, 0.44, r);
   return ribbons * radialMask;
@@ -3716,6 +3720,10 @@ vec3 evalLayer4Dust(vec2 uv, float motion) {
   vec2 trebleDrift = vec2(cos(uMotionPhase * 0.9), sin(uMotionPhase * 0.7)) * (0.012 * uHigh * motion * trebleScale);
   vec2 shiftedUv = compRot(uv - uMotionCurve * (uParallax.z * 0.30) + trebleDrift, uMotionRoll * 0.45);
   float rShift = max(length(shiftedUv), 0.001);
+
+  // Outward radial bloom / shockwave drift on big bass/energy drops (1.35x–1.6x parallax)
+  float shockwave = (uBass * 0.065 + uBeat * 0.035) * smoothstep(0.08, 0.75, rShift) * motion;
+  vec2 shockUv = shiftedUv * (1.0 - shockwave);
 
   // Local kinetic flow unit vector matching the active motion mode's true screen-space travel
   vec2 flowDir;
@@ -3737,7 +3745,7 @@ vec3 evalLayer4Dust(vec2 uv, float motion) {
   // Subtle exposure-blur tail length extended softly by bass swell (kept especially restrained & clean on Chladni Plate mode 4)
   float tailFactor = uMotionMode == 4
     ? (1.75 + 0.22 * uBass * motion)
-    : (2.75 + (clamp(uMotionVelocity * 1.85, 0.0, 2.25) + 0.65 * uBass) * motion);
+    : (2.75 + (clamp(uMotionVelocity * 1.95, 0.0, 2.50) + 0.85 * uBass) * motion);
 
   for (int layer = 0; layer < DUST_LAYERS; layer++) {
     float fl = float(layer);
@@ -3750,10 +3758,10 @@ vec3 evalLayer4Dust(vec2 uv, float motion) {
       float zCycle = fract(uMotionTravel * (0.20 + fl * 0.06) * (uParallax.z * 0.65) + fl * 0.337);
       float zScale = mix(5.8, 1.35, zCycle);
       alpha = smoothstep(0.0, 0.24, zCycle) * smoothstep(1.0, 0.72, zCycle);
-      p = shiftedUv * zScale + vec2(fl * 4.13, -fl * 3.71);
+      p = shockUv * zScale + vec2(fl * 4.13, -fl * 3.71);
     } else if (uMotionMode == 2) {
       // Spiral: rotating multi-depth vortex dust
-      vec2 sp = compRot(shiftedUv, uMotionPhase * (0.11 + fl * 0.03) * motion);
+      vec2 sp = compRot(shockUv, uMotionPhase * (0.11 + fl * 0.03) * motion);
       p = sp * (4.4 + fl * 3.2) + vec2(fl * 3.17, fl * 5.29);
     } else if (uMotionMode == 5 || uMotionMode == 6 || uMotionMode == 7 || uMotionMode == 8 || uMotionMode == 9) {
       // Canopy / Honmoon / Hearth / Vesperine / Mīzān: floating spores, dust, embers, or sunbeam flecks
@@ -3763,7 +3771,7 @@ vec3 evalLayer4Dust(vec2 uv, float motion) {
         0.16 * sin(uMotionPhase * 0.34 + fl * 2.1) + fl * 1.73,
         -uMotionTravel * (riseRate * uParallax.z / depth) - fl * 2.41
       );
-      p = shiftedUv * gridScale * (1.0 - 0.03 * uBass * motion / depth) + drift;
+      p = shockUv * gridScale * (1.0 - 0.03 * uBass * motion / depth) + drift;
     } else {
       // Orbit / Plate: brisk lateral foreground drift coupled to motion travel
       float gridScale = 4.6 + fl * 3.4;
@@ -3771,7 +3779,7 @@ vec3 evalLayer4Dust(vec2 uv, float motion) {
         uMotionTravel * (0.12 * uParallax.z / depth) + fl * 1.37,
         -uMotionTravel * (0.07 * uParallax.z / depth) - fl * 2.13
       );
-      p = shiftedUv * gridScale * (1.0 - 0.04 * uBass * motion / depth) + drift;
+      p = shockUv * gridScale * (1.0 - 0.04 * uBass * motion / depth) + drift;
     }
 
     vec2 id = floor(p);
@@ -3901,13 +3909,14 @@ void main() {
       : normalize(vec3(0.62, 0.48, 0.52));
 
     // Sweeping raking key sheen across the viewport + bass warm nudge onto fractal ridges
+    float dropBloomSurge = 1.0 + 0.65 * smoothstep(0.35, 1.05, uBass + uEnergy * 0.5);
     float keySweep = clamp(dot(uv, keyDir.xy) * 0.65 + 0.45, 0.0, 1.0);
     float crowdHighlightDamp = 1.0 - smoothstep(0.55, 1.05, heroLuma) * 0.62;
     float rakingWash = pow(keySweep, 2.2) * (0.034 + 0.052 * uHigh + 0.044 * uBass + 0.044 * uBeat)
       * (1.0 - smoothstep(0.68, 1.15, heroLuma) * 0.42);
     vec3 warmBassTint = mix(uColorHighlight, uColorAccent, clamp(0.32 + 0.38 * uBass, 0.0, 0.72));
     col += warmBassTint
-      * (rakingWash * uLightingWeight * (0.45 + 0.55 * heroLuma + 0.42 * ridgePresence));
+      * (rakingWash * uLightingWeight * dropBloomSurge * (0.45 + 0.55 * heroLuma + 0.42 * ridgePresence));
 
     // Restrained treble specular edge glint kissing illuminated fractal ridges (damped on bright clusters)
     float trebleGlint = pow(keySweep, 3.6) * (0.038 * uHigh * motion)
@@ -3918,11 +3927,11 @@ void main() {
     float edgeDist = length(uv - uMotionCurve * 0.12);
     float rimBand = smoothstep(0.32, 0.88, edgeDist) * smoothstep(1.36, 0.72, edgeDist);
     float rimDir = 0.45 + 0.55 * keySweep;
-    col += mix(uColorAccent, uColorHighlight, 0.45 - 0.18 * uBass) * (rimBand * rimDir * (0.032 + 0.058 * uHigh + 0.075 * uBeat) * uLightingWeight);
+    col += mix(uColorAccent, uColorHighlight, 0.45 - 0.18 * uBass) * (rimBand * rimDir * (0.032 + 0.058 * uHigh + 0.075 * uBeat) * uLightingWeight * dropBloomSurge);
 
     // Gentle volumetric depth fog anchored at the active motion vanishing point
     float vpGlow = exp(-length(uv - uMotionCurve * 0.28) * 2.3) * (0.030 + 0.068 * uBass + 0.052 * uEnergy);
-    col += mix(uColorMid, uColorHighlight, 0.38) * (vpGlow * uLightingWeight * exp(-heroLuma * 2.2));
+    col += mix(uColorMid, uColorHighlight, 0.38) * (vpGlow * uLightingWeight * dropBloomSurge * exp(-heroLuma * 2.2));
 
     if (uMotionMode == 6) {
       // Sweeping arena rim beams & pearlescent prism sheen kept crisp via shadow-pocket damping

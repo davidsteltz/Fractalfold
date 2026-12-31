@@ -564,6 +564,210 @@ export function checkPrefersReducedMotion(): boolean {
   }
 }
 
+/**
+ * Exact modular coordinate wrapping helper:
+ * Maps any real coordinate into [-0.5 * P, +0.5 * P) while preserving
+ * exact modular symmetry matching periodic SDF intervals.
+ */
+export function modularWrap(val: number, period: number): number {
+  const half = 0.5 * period;
+  const m = (((val + half) % period) + period) % period;
+  const res = m - half;
+  return Math.abs(res) < 1e-14 ? 0 : res;
+}
+
+/**
+ * Mirrored triangle-wave fold helper:
+ * Folds coordinates across [-limit, +limit] with alternating symmetry,
+ * matching Mandelbox / Kleinian box-fold geometry.
+ */
+export function mirroredFold(val: number, limit: number): number {
+  const span = 2 * limit;
+  const period = 4 * limit;
+  const m = (((val + limit) % period) + period) % period;
+  const res = m < span ? m - limit : 3 * limit - m;
+  return Math.abs(res) < 1e-14 ? 0 : res;
+}
+
+/**
+ * Eliminates the invisible bounding-box wall during flight across all Fractalfold realms:
+ *
+ * 1. Strategy A — Periodic / Tiled Fractals (Prism Sanctuary, Vesperine, Mīzān, Mycelial, Apollonian, Kleinian)
+ *    - Applies exact CPU-side modular camera wrapping matching the SDF's repeat period P
+ *      (e.g., P=3.2 for Prism Sanctuary nave, P=4.2 for Vesperine grove, P=4.6 for Mīzān dome,
+ *       P=8.8 for Mycelial canopy floor/stems, P=2.0 for Apollonian lattice, mirrored fold for Kleinian terraces).
+ *    - Keeps float32 camera coordinates small near the origin for crisp raymarching precision.
+ *
+ * 2. Strategy B — Bounded Monumental Hero SDFs (Mandelbulb, Menger)
+ *    - Smoothly transitions radial flight past R_geodesic (~4.8) into a gentle globe/geodesic loop
+ *      deflecting outward velocity into a spherical arc around the fractal.
+ *    - When flying outward into thick background fog past R_max (~6.2), wraps position back to the
+ *      approach corridor (~2.55-2.75) facing the fractal, with 100% unbroken forward velocity.
+ */
+export function applyFlightTopologyWrapping(
+  pos: Vec3,
+  vel: Vec3,
+  realmId: RealmId,
+  params: FractalParams,
+): {pos: Vec3; vel: Vec3} {
+  let nextPos = {...pos};
+  const nextVel = {...vel};
+
+  switch (realmId) {
+    // Strategy A: 1D Nave / Corridor Periodic Realms
+    case 'prism-sanctuary': {
+      // Nave repeats along Z with period 3.2
+      nextPos.z = modularWrap(nextPos.z, 3.2);
+
+      // Lateral keep-in: if straying far outside pointed nave arch walls (|x| > 1.9 * span, y > 2.5 * span)
+      const span = clamp(params.scale, 0.76, 1.34);
+      const latDist = Math.hypot(nextPos.x, Math.max(0, nextPos.y - 0.4));
+      const maxLat = 3.6 * span;
+      if (latDist > maxLat) {
+        const k = maxLat / latDist;
+        nextPos.x *= k;
+        nextPos.y = 0.4 + (nextPos.y - 0.4) * k;
+        if (nextVel.x * nextPos.x > 0) nextVel.x *= 0.5;
+      }
+      break;
+    }
+
+    case 'vesperine': {
+      // Portal grove repeats along Z with period 4.2
+      nextPos.z = modularWrap(nextPos.z, 4.2);
+
+      // Lateral keep-in: if straying outside the canopy grove corridor
+      const span = clamp(params.scale, 0.78, 1.32);
+      const latDist = Math.hypot(nextPos.x, Math.max(0, nextPos.y - 0.2));
+      const maxLat = 3.8 * span;
+      if (latDist > maxLat) {
+        const k = maxLat / latDist;
+        nextPos.x *= k;
+        nextPos.y = 0.2 + (nextPos.y - 0.2) * k;
+        if (nextVel.x * nextPos.x > 0) nextVel.x *= 0.5;
+      }
+      break;
+    }
+
+    case 'mizan': {
+      // Abbasid dome sanctuary corridor repeats along Z with period 4.6
+      nextPos.z = modularWrap(nextPos.z, 4.6);
+
+      // Lateral keep-in: if straying outside colonnade screen perimeter
+      const span = clamp(params.scale, 0.82, 1.28);
+      const latDist = Math.hypot(nextPos.x, Math.max(0, nextPos.y - 0.1));
+      const maxLat = 4.2 * span;
+      if (latDist > maxLat) {
+        const k = maxLat / latDist;
+        nextPos.x *= k;
+        nextPos.y = 0.1 + (nextPos.y - 0.1) * k;
+        if (nextVel.x * nextPos.x > 0) nextVel.x *= 0.5;
+      }
+      break;
+    }
+
+    // Strategy A: 2D Horizontal Periodic Plane Realms
+    case 'mycelial': {
+      // Canopy & undulating floor repeat with exact period 8.8 along both X and Z
+      nextPos.x = modularWrap(nextPos.x, 8.8);
+      nextPos.z = modularWrap(nextPos.z, 8.8);
+
+      // Vertical flight keep-in: retain camera between subterranean hyphal floor (-1.35) and outer canopy ceiling (3.4)
+      if (nextPos.y > 3.4) {
+        nextPos.y = 3.4;
+        if (nextVel.y > 0) nextVel.y = 0;
+      } else if (nextPos.y < -1.35) {
+        nextPos.y = -1.35;
+        if (nextVel.y < 0) nextVel.y = 0;
+      }
+      break;
+    }
+
+    case 'apollonian': {
+      // Crystalline sphere inversion lattice repeats every 2.0 units on X and Z
+      nextPos.x = modularWrap(nextPos.x, 2.0);
+      nextPos.z = modularWrap(nextPos.z, 2.0);
+
+      // Vertical keep-in: retain camera in the rich crystal zone around the mid-plane
+      if (Math.abs(nextPos.y) > 2.6) {
+        const sign = Math.sign(nextPos.y) || 1;
+        nextPos.y = sign * 2.6;
+        if (nextVel.y * sign > 0) nextVel.y = 0;
+      }
+      break;
+    }
+
+    case 'kleinian': {
+      // Mandelbox basalt terraces fold with mirrored symmetry
+      const foldLimit = clamp(params.scale, 0.6, 1.5);
+      const terraceSpan = foldLimit * 2.8;
+      nextPos.x = mirroredFold(nextPos.x, terraceSpan);
+      nextPos.z = mirroredFold(nextPos.z, terraceSpan);
+
+      // Radial fog wrap if flying out into open sky beyond the basalt canyon
+      const radius = vecLength(nextPos);
+      if (radius > 6.4) {
+        const nx = nextPos.x / radius;
+        const ny = nextPos.y / radius;
+        const nz = nextPos.z / radius;
+        const outward = nextVel.x * nx + nextVel.y * ny + nextVel.z * nz;
+        if (outward > 0) {
+          const scale = 5.2 / radius;
+          nextPos = {
+            x: -nextPos.x * scale,
+            y: -nextPos.y * scale * 0.7 + 0.5,
+            z: -nextPos.z * scale,
+          };
+        }
+      }
+      break;
+    }
+
+    // Strategy B: Bounded Monumental Hero SDFs
+    case 'mandelbulb':
+    case 'menger': {
+      const radius = vecLength(nextPos);
+      const R_geodesic = 4.8;
+      const R_max = 6.2;
+      const R_approach = realmId === 'mandelbulb' ? 2.75 : 2.55;
+
+      if (radius > 1e-4) {
+        const nx = nextPos.x / radius;
+        const ny = nextPos.y / radius;
+        const nz = nextPos.z / radius;
+        const outward = nextVel.x * nx + nextVel.y * ny + nextVel.z * nz;
+
+        if (outward > 0) {
+          // 1. Gentle globe / geodesic loop transition past R_geodesic
+          if (radius > R_geodesic && radius <= R_max) {
+            const tGeo = (radius - R_geodesic) / (R_max - R_geodesic);
+            const curveWeight = tGeo * tGeo * (3 - 2 * tGeo);
+            const deflect = outward * curveWeight * 0.72;
+            nextVel.x -= nx * deflect;
+            nextVel.y -= ny * deflect;
+            nextVel.z -= nz * deflect;
+          }
+
+          // 2. Smooth distance-fog-masked wrap back into the approach corridor
+          if (radius > R_max) {
+            const scale = R_approach / radius;
+            const yOffset = realmId === 'mandelbulb' ? 0.25 : 0.08;
+            nextPos = {
+              x: -nextPos.x * scale,
+              y: -nextPos.y * scale * 0.65 + yOffset,
+              z: -nextPos.z * scale,
+            };
+            // Forward velocity vector is preserved: pointing towards the fractal center from the new approach position!
+          }
+        }
+      }
+      break;
+    }
+  }
+
+  return {pos: nextPos, vel: nextVel};
+}
+
 export function stepFlightCamera(
   cam: CameraState,
   input: FlightInput,
@@ -653,21 +857,13 @@ export function stepFlightCamera(
     z: cam.pos.z + vel.z * dt,
   };
 
-  // Soft elastic bounding sphere keep-in so the camera stays within the scenic fractal zone
-  const radius = vecLength(nextPos);
-  if (radius > 7.5) {
-    const k = 7.5 / radius;
-    nextPos = {x: nextPos.x * k, y: nextPos.y * k, z: nextPos.z * k};
-    const nx = nextPos.x / 7.5;
-    const ny = nextPos.y / 7.5;
-    const nz = nextPos.z / 7.5;
-    const outward = vel.x * nx + vel.y * ny + vel.z * nz;
-    if (outward > 0) {
-      vel.x -= nx * outward;
-      vel.y -= ny * outward;
-      vel.z -= nz * outward;
-    }
-  }
+  // Apply modular coordinate wrapping (Strategy A) or geodesic loop & fog wrap (Strategy B)
+  // to eliminate the invisible bounding-box wall and sustain endless dives using strictly fractal math
+  const wrapped = applyFlightTopologyWrapping(nextPos, vel, realmId, params);
+  nextPos = wrapped.pos;
+  vel.x = wrapped.vel.x;
+  vel.y = wrapped.vel.y;
+  vel.z = wrapped.vel.z;
 
   // Soft distance cushion & silky tangent sliding near fractal surface
   let nextDist = estimateFractalDistance(nextPos, realmId, params);
