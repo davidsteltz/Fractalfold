@@ -31,7 +31,7 @@ export function isEmbeddedPreviewContext(): boolean {
 export interface PreviewSafetyProfile {
   /** Whether the document is running inside an embedded iframe or ?safe=1 mode */
   isEmbedded: boolean;
-  /** DPR cap: 1.0 inside embedded iframes to prevent GPU memory contention, 1.35x in standalone tabs */
+  /** DPR cap: 1.0 inside embedded iframes to prevent GPU memory contention, 1.25x in standalone tabs */
   dprCap: number;
   /** Whether to prefer RGBA8 / Reinhard tone mapping to avoid heavy float FBO memory hangs */
   skipFloatHdr: boolean;
@@ -47,7 +47,7 @@ export function getPreviewSafetyProfile(): PreviewSafetyProfile {
   const isEmbedded = isEmbeddedPreviewContext();
   return {
     isEmbedded,
-    dprCap: isEmbedded ? 1.0 : 1.35,
+    dprCap: isEmbedded ? 1.0 : 1.25,
     skipFloatHdr: isEmbedded,
     baseRaymarchSteps: isEmbedded ? 52 : 96,
     depthPrepassSteps: isEmbedded ? 36 : 56,

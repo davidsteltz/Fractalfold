@@ -163,4 +163,39 @@ describe('shader optimizations & algebraic math', () => {
     assert.match(DEPTH_DILATE_FRAGMENT_SHADER_SOURCE, /uniform sampler2D uRawDepthTex;/);
     assert.match(DEPTH_DILATE_FRAGMENT_SHADER_SOURCE, /uniform vec2 uRawUvMax;/);
   });
+
+  it('strips trig power loops in pow8FastOnly mode and avoids D3D11 continue/duplicate-PBR hazards', () => {
+    const fastPlate1 = createFragmentShaderSource(0, 0, {
+      isSoftwareGl: false,
+      useHdrFallback: false,
+      pow8FastOnly: true,
+    });
+    assert.match(fastPlate1, /#define POW8_FAST_ONLY 1/);
+    assert.match(fastPlate1, /uniform\s+int\s+uBootLight;/);
+    assert.match(fastPlate1, /mapDistFast\(/);
+    assert.match(fastPlate1, /renderDiveCrossfadeLayer\(/);
+    assert.match(fastPlate1, /zero continue statements for D3D11/);
+
+    const fastDepth1 = createDepthPrepassShaderSource(0, true);
+    assert.match(fastDepth1, /#define POW8_FAST_ONLY 1/);
+
+    // Verify no continue; inside renderSceneLayer primary raymarch loop
+    const raymarchStart = fastPlate1.indexOf('vec3 renderSceneLayer(');
+    const raymarchEnd = fastPlate1.indexOf('if (!hit)', raymarchStart);
+    assert.ok(raymarchStart > 0 && raymarchEnd > raymarchStart);
+    const raymarchSlice = fastPlate1.slice(raymarchStart, raymarchEnd);
+    assert.doesNotMatch(raymarchSlice, /\bcontinue\s*;/);
+
+    // Verify only one full renderSceneLayer call in main() even when pow8FastOnly is false
+    const generalPlate1 = createFragmentShaderSource(0, 0, {
+      isSoftwareGl: false,
+      useHdrFallback: false,
+      pow8FastOnly: false,
+    });
+    const mainStart = generalPlate1.indexOf('void main()');
+    assert.ok(mainStart > 0);
+    const mainBody = generalPlate1.slice(mainStart);
+    const sceneLayerCalls = mainBody.match(/\brenderSceneLayer\(/g) ?? [];
+    assert.equal(sceneLayerCalls.length, 1);
+  });
 });

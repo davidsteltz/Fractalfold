@@ -76,8 +76,10 @@ import {
   createWebGL2Context,
   destroyRenderTarget,
   detectSoftwareGl,
-  linkProgram,
+  getParallelShaderCompileExtension,
   observeCanvasResize,
+  startAsyncProgramCompile,
+  type AsyncProgramHandle,
   type RenderTarget,
 } from '../fractal/webgl';
 
@@ -199,6 +201,7 @@ interface CompiledMainProgram {
   locFog: WebGLUniformLocation | null;
   locFov: WebGLUniformLocation | null;
   locMaxSteps: WebGLUniformLocation | null;
+  locBootLight: WebGLUniformLocation | null;
   locSurfaceDist: WebGLUniformLocation | null;
   locSunDir: WebGLUniformLocation | null;
   locKeyIntensity: WebGLUniformLocation | null;
@@ -244,13 +247,15 @@ interface CompiledPresentProgram {
   locExposure: WebGLUniformLocation | null;
 }
 
-function buildDepthProgram(
+interface AsyncProgramEntry<T> {
+  handle: AsyncProgramHandle;
+  compiled: T | null;
+}
+
+function extractDepthUniforms(
   gl: WebGL2RenderingContext,
-  vertexShader: WebGLShader,
-  realmIndex: number,
-): CompiledDepthProgram | null {
-  const program = linkProgram(gl, vertexShader, createDepthPrepassShaderSource(realmIndex));
-  if (!program) return null;
+  program: WebGLProgram,
+): CompiledDepthProgram {
   return {
     program,
     locResolution: gl.getUniformLocation(program, 'uResolution'),
@@ -271,12 +276,10 @@ function buildDepthProgram(
   };
 }
 
-function buildDepthDilateProgram(
+function extractDepthDilateUniforms(
   gl: WebGL2RenderingContext,
-  vertexShader: WebGLShader,
-): CompiledDepthDilateProgram | null {
-  const program = linkProgram(gl, vertexShader, DEPTH_DILATE_FRAGMENT_SHADER_SOURCE);
-  if (!program) return null;
+  program: WebGLProgram,
+): CompiledDepthDilateProgram {
   return {
     program,
     locRawDepthTex: gl.getUniformLocation(program, 'uRawDepthTex'),
@@ -286,20 +289,10 @@ function buildDepthDilateProgram(
   };
 }
 
-function buildMainProgram(
+function extractMainUniforms(
   gl: WebGL2RenderingContext,
-  vertexShader: WebGLShader,
-  realmIndex: number,
-  materialIndex: number,
-  isSoftwareGl: boolean,
-  useHdrFallback: boolean,
-): CompiledMainProgram | null {
-  const program = linkProgram(
-    gl,
-    vertexShader,
-    createFragmentShaderSource(realmIndex, materialIndex, {isSoftwareGl, useHdrFallback}),
-  );
-  if (!program) return null;
+  program: WebGLProgram,
+): CompiledMainProgram {
   return {
     program,
     locResolution: gl.getUniformLocation(program, 'uResolution'),
@@ -313,6 +306,7 @@ function buildMainProgram(
     locFog: gl.getUniformLocation(program, 'uFog'),
     locFov: gl.getUniformLocation(program, 'uFov'),
     locMaxSteps: gl.getUniformLocation(program, 'uMaxSteps'),
+    locBootLight: gl.getUniformLocation(program, 'uBootLight'),
     locSurfaceDist: gl.getUniformLocation(program, 'uSurfaceDist'),
     locSunDir: gl.getUniformLocation(program, 'uSunDir'),
     locKeyIntensity: gl.getUniformLocation(program, 'uKeyIntensity'),
@@ -350,13 +344,10 @@ function buildMainProgram(
   };
 }
 
-function buildPresentProgram(
+function extractPresentUniforms(
   gl: WebGL2RenderingContext,
-  vertexShader: WebGLShader,
-  useHdrFallback: boolean,
-): CompiledPresentProgram | null {
-  const program = linkProgram(gl, vertexShader, createPresentShaderSource(useHdrFallback));
-  if (!program) return null;
+  program: WebGLProgram,
+): CompiledPresentProgram {
   return {
     program,
     locAccumTex: gl.getUniformLocation(program, 'uAccumTex'),
@@ -365,6 +356,20 @@ function buildPresentProgram(
     locAccumUvMax: gl.getUniformLocation(program, 'uAccumUvMax'),
     locExposure: gl.getUniformLocation(program, 'uExposure'),
   };
+}
+
+function wantsPow8FastOnly(
+  realmIndex: number,
+  power: number,
+  scale: number,
+  diveMix: number,
+): boolean {
+  return (
+    realmIndex === 0 &&
+    diveMix <= 0.001 &&
+    Math.abs(power - 8.0) < 0.002 &&
+    Math.abs(scale - 1.0) < 0.002
+  );
 }
 
 function readBrowserGamepads(): readonly (GamepadLike | null)[] {
@@ -406,7 +411,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
     ref,
   ) {
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
-    const [webglUnavailable, setWebglUnavailable] = useState(false);
+    const [webglError, setWebglError] = useState<string | null>(null);
 
     // Keep live props in refs so WebGLRenderer lifecycle mounts once and never tears down
     const propsRef = useRef({
@@ -586,223 +591,388 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       const canvas = canvasRef.current;
       if (!canvas) return;
 
-      const gl = createWebGL2Context(canvas);
+      let disposed = false;
+      let bootRafId = 0;
+      let bootTimerId = 0;
+      let cleanupWebGL: (() => void) | null = null;
 
-      if (!gl) {
-        setWebglUnavailable(true);
-        return;
-      }
+      const initWebGL = (): (() => void) | null => {
+        if (disposed) return null;
 
-      const isEmbedded = isEmbeddedPreviewContext();
-      const isSoftwareGl = detectSoftwareGl(gl);
-      const sharedVs = compileShader(gl, gl.VERTEX_SHADER, VERTEX_SHADER_SOURCE);
-      if (!sharedVs) {
-        setWebglUnavailable(true);
-        return;
-      }
-
-      // Enable half-float/float FBO rendering when available for true linear HDR accumulation in standalone tabs
-      if (!isEmbedded) {
-        gl.getExtension('EXT_color_buffer_float');
-        gl.getExtension('EXT_color_buffer_half_float');
-      }
-
-      // Lazily compile and cache specialized shaders per realm (depth) and per (realm, material, hdrMode) (main)
-      const depthProgramCache = new Map<number, CompiledDepthProgram>();
-      const mainProgramCache = new Map<number, CompiledMainProgram>();
-      const depthDilateProgram = buildDepthDilateProgram(gl, sharedVs);
-      let presentProgram: CompiledPresentProgram | null = null;
-      let presentProgramHdrFallback = false;
-
-      const getDepthProgram = (realmIndex: number): CompiledDepthProgram | null => {
-        const cached = depthProgramCache.get(realmIndex);
-        if (cached) return cached;
-        const compiled = buildDepthProgram(gl, sharedVs, realmIndex);
-        if (compiled) depthProgramCache.set(realmIndex, compiled);
-        return compiled;
-      };
-
-      const getMainProgram = (
-        realmIndex: number,
-        materialIndex: number,
-        hdrFallback: boolean,
-      ): CompiledMainProgram | null => {
-        const key = (realmIndex * 8 + materialIndex) * 2 + (hdrFallback ? 1 : 0);
-        const cached = mainProgramCache.get(key);
-        if (cached) return cached;
-        const compiled = buildMainProgram(
-          gl,
-          sharedVs,
-          realmIndex,
-          materialIndex,
-          isSoftwareGl,
-          hdrFallback,
-        );
-        if (compiled) mainProgramCache.set(key, compiled);
-        return compiled;
-      };
-
-      const getPresentProgram = (hdrFallback: boolean): CompiledPresentProgram | null => {
-        if (presentProgram && presentProgramHdrFallback === hdrFallback) {
-          return presentProgram;
+        const gl = createWebGL2Context(canvas);
+        if (!gl) {
+          setWebglError('WebGL2 is unavailable in this browser.');
+          return null;
         }
-        if (presentProgram) {
-          gl.deleteProgram(presentProgram.program);
+
+        const isEmbedded = isEmbeddedPreviewContext();
+        const isSoftwareGl = detectSoftwareGl(gl);
+        const parallelExt = getParallelShaderCompileExtension(gl);
+        const sharedVs = compileShader(gl, gl.VERTEX_SHADER, VERTEX_SHADER_SOURCE, 'SharedVertex');
+        if (!sharedVs) {
+          gl.getExtension('WEBGL_lose_context')?.loseContext();
+          setWebglError('WebGL vertex shader failed to compile.');
+          return null;
         }
-        presentProgram = buildPresentProgram(gl, sharedVs, hdrFallback);
-        presentProgramHdrFallback = hdrFallback;
-        return presentProgram;
-      };
 
-      const vao = gl.createVertexArray();
-      gl.bindVertexArray(vao);
-
-      let contextLost = false;
-      let lastSceneSignature = '';
-      let completedSamples = 0;
-      let accumReadIdx = 0;
-      let useHdrFallback = false;
-      let rawDepthTarget: RenderTarget | null = null;
-      let dilatedDepthTarget: RenderTarget | null = null;
-      let accumTargets: [RenderTarget | null, RenderTarget | null] = [null, null];
-
-      const invalidateProgramUniformCache = () => {
-        for (const cached of mainProgramCache.values()) {
-          cached.lastStaticSig = '';
+        // Enable half-float/float FBO rendering when available for true linear HDR accumulation in standalone tabs
+        if (!isEmbedded) {
+          gl.getExtension('EXT_color_buffer_float');
+          gl.getExtension('EXT_color_buffer_half_float');
         }
-      };
 
-      const disposeTargets = () => {
-        destroyRenderTarget(gl, rawDepthTarget);
-        destroyRenderTarget(gl, dilatedDepthTarget);
-        destroyRenderTarget(gl, accumTargets[0]);
-        destroyRenderTarget(gl, accumTargets[1]);
-        rawDepthTarget = null;
-        dilatedDepthTarget = null;
-        accumTargets = [null, null];
-      };
+        // Non-blocking async shader caches per (realm, pow8Mode) and (realm, material, hdrMode, pow8Mode)
+        const depthProgramCache = new Map<number, AsyncProgramEntry<CompiledDepthProgram>>();
+        const mainProgramCache = new Map<number, AsyncProgramEntry<CompiledMainProgram>>();
+        let depthDilateEntry: AsyncProgramEntry<CompiledDepthDilateProgram> | null = (() => {
+          const handle = startAsyncProgramCompile(
+            gl,
+            sharedVs,
+            DEPTH_DILATE_FRAGMENT_SHADER_SOURCE,
+            'DepthDilate',
+            parallelExt,
+          );
+          return handle ? {handle, compiled: null} : null;
+        })();
+        let presentEntry: AsyncProgramEntry<CompiledPresentProgram> | null = null;
+        let presentEntryHdrFallback = false;
+        let lastReadyMain: {realmIndex: number; program: CompiledMainProgram} | null = null;
+        let lastReadyDepth: {realmIndex: number; program: CompiledDepthProgram} | null = null;
 
-      const allocateTargets = (w: number, h: number) => {
-        disposeTargets();
-        const depthW = Math.max(80, Math.floor(w / 4));
-        const depthH = Math.max(45, Math.floor(h / 4));
-        rawDepthTarget = createRenderTarget(
-          gl,
-          depthW,
-          depthH,
-          gl.RGBA8,
-          gl.UNSIGNED_BYTE,
-          gl.NEAREST,
-        );
-        dilatedDepthTarget = createRenderTarget(
-          gl,
-          depthW,
-          depthH,
-          gl.RGBA8,
-          gl.UNSIGNED_BYTE,
-          gl.NEAREST,
-        );
+        const vao = gl.createVertexArray();
+        gl.bindVertexArray(vao);
 
-        // In embedded preview iframe, prefer RGBA8 / Reinhard tone mapping to avoid heavy float FBO driver memory hangs
-        let a0: RenderTarget | null = null;
-        let a1: RenderTarget | null = null;
-        if (isEmbedded) {
-          useHdrFallback = true;
-          a0 = createRenderTarget(gl, w, h, gl.RGBA8, gl.UNSIGNED_BYTE, gl.LINEAR);
-          a1 = createRenderTarget(gl, w, h, gl.RGBA8, gl.UNSIGNED_BYTE, gl.LINEAR);
-          accumTargets = a0 && a1 ? [a0, a1] : [null, null];
-        } else {
-          // Standalone tab: prefer 16-bit floating-point linear HDR accumulation; gracefully fall back to reversible RGBA8
-          a0 = createRenderTarget(gl, w, h, gl.RGBA16F, gl.HALF_FLOAT, gl.LINEAR);
-          a1 = a0 ? createRenderTarget(gl, w, h, gl.RGBA16F, gl.HALF_FLOAT, gl.LINEAR) : null;
-          if (a0 && a1) {
-            useHdrFallback = false;
-            accumTargets = [a0, a1];
-          } else {
-            destroyRenderTarget(gl, a0);
-            destroyRenderTarget(gl, a1);
+        let contextLost = false;
+        let lastSceneSignature = '';
+        let completedSamples = 0;
+        let accumReadIdx = 0;
+        let useHdrFallback = false;
+        let rawDepthTarget: RenderTarget | null = null;
+        let dilatedDepthTarget: RenderTarget | null = null;
+        let accumTargets: [RenderTarget | null, RenderTarget | null] = [null, null];
+
+        // Lightweight boot warmup budget: starts at <=1.0 DPR, 0.75 internal scale, Light steps,
+        // then smoothly ramps up once fast frame execution is verified.
+        let bootWarmupFrames = 0;
+        let bootWarmedUp = false;
+        let bootSlowFrames = 0;
+        let bootFastGpu = true;
+
+        const invalidateProgramUniformCache = () => {
+          for (const cached of mainProgramCache.values()) {
+            if (cached.compiled) {
+              cached.compiled.lastStaticSig = '';
+            }
+          }
+        };
+
+        const disposeTargets = () => {
+          destroyRenderTarget(gl, rawDepthTarget);
+          destroyRenderTarget(gl, dilatedDepthTarget);
+          destroyRenderTarget(gl, accumTargets[0]);
+          destroyRenderTarget(gl, accumTargets[1]);
+          rawDepthTarget = null;
+          dilatedDepthTarget = null;
+          accumTargets = [null, null];
+        };
+
+        const disposeAllPrograms = () => {
+          for (const entry of depthProgramCache.values()) {
+            entry.handle.dispose();
+          }
+          depthProgramCache.clear();
+          for (const entry of mainProgramCache.values()) {
+            entry.handle.dispose();
+          }
+          mainProgramCache.clear();
+          if (depthDilateEntry) {
+            depthDilateEntry.handle.dispose();
+            depthDilateEntry = null;
+          }
+          if (presentEntry) {
+            presentEntry.handle.dispose();
+            presentEntry = null;
+          }
+        };
+
+        let frameId = 0;
+        let timerId = 0;
+        let stopObservingResize = () => {};
+        let detachListeners = () => {};
+        let glCleanedUp = false;
+
+        const disposeAllGlResources = () => {
+          if (glCleanedUp) return;
+          glCleanedUp = true;
+          disposed = true;
+          captureFnRef.current = null;
+          cancelAnimationFrame(frameId);
+          clearTimeout(timerId);
+          stopObservingResize();
+          detachListeners();
+          disposeTargets();
+          disposeAllPrograms();
+          gl.deleteVertexArray(vao);
+          gl.deleteShader(sharedVs);
+          gl.getExtension('WEBGL_lose_context')?.loseContext();
+        };
+
+        const failWithFallback = (message: string) => {
+          if (glCleanedUp) return;
+          disposeAllGlResources();
+          setWebglError(message);
+        };
+
+        const pollDepthProgram = (
+          realmIndex: number,
+          pow8Fast: boolean,
+        ): CompiledDepthProgram | null => {
+          const key = realmIndex * 2 + (pow8Fast ? 1 : 0);
+          let entry = depthProgramCache.get(key);
+          if (!entry) {
+            const handle = startAsyncProgramCompile(
+              gl,
+              sharedVs,
+              createDepthPrepassShaderSource(realmIndex, pow8Fast),
+              `Depth_${realmIndex}`,
+              parallelExt,
+            );
+            if (!handle) return null;
+            entry = {handle, compiled: null};
+            depthProgramCache.set(key, entry);
+          }
+          const status = entry.handle.poll();
+          if (status === 'ready') {
+            if (!entry.compiled) {
+              entry.compiled = extractDepthUniforms(gl, entry.handle.program);
+            }
+            lastReadyDepth = {realmIndex, program: entry.compiled};
+            return entry.compiled;
+          }
+          if (status === 'error') {
+            depthProgramCache.delete(key);
+            if (!lastReadyDepth) {
+              failWithFallback('Depth pre-pass shader failed to compile.');
+            }
+            return null;
+          }
+          return lastReadyDepth?.realmIndex === realmIndex ? lastReadyDepth.program : null;
+        };
+
+        const pollDepthDilateProgram = (): CompiledDepthDilateProgram | null => {
+          if (!depthDilateEntry) return null;
+          const status = depthDilateEntry.handle.poll();
+          if (status === 'ready') {
+            if (!depthDilateEntry.compiled) {
+              depthDilateEntry.compiled = extractDepthDilateUniforms(gl, depthDilateEntry.handle.program);
+            }
+            return depthDilateEntry.compiled;
+          }
+          if (status === 'error') {
+            depthDilateEntry = null;
+          }
+          return null;
+        };
+
+        const pollMainProgram = (
+          realmIndex: number,
+          materialIndex: number,
+          hdrFallback: boolean,
+          pow8Fast: boolean,
+        ): CompiledMainProgram | null => {
+          const key = ((realmIndex * 8 + materialIndex) * 2 + (hdrFallback ? 1 : 0)) * 2 + (pow8Fast ? 1 : 0);
+          let entry = mainProgramCache.get(key);
+          if (!entry) {
+            const handle = startAsyncProgramCompile(
+              gl,
+              sharedVs,
+              createFragmentShaderSource(realmIndex, materialIndex, {
+                isSoftwareGl,
+                useHdrFallback: hdrFallback,
+                pow8FastOnly: pow8Fast,
+              }),
+              `Main_${realmIndex}_${materialIndex}`,
+              parallelExt,
+            );
+            if (!handle) {
+              failWithFallback('Unable to initialize fractal shader program.');
+              return null;
+            }
+            entry = {handle, compiled: null};
+            mainProgramCache.set(key, entry);
+          }
+          const status = entry.handle.poll();
+          if (status === 'ready') {
+            if (!entry.compiled) {
+              entry.compiled = extractMainUniforms(gl, entry.handle.program);
+            }
+            lastReadyMain = {realmIndex, program: entry.compiled};
+            return entry.compiled;
+          }
+          if (status === 'error') {
+            mainProgramCache.delete(key);
+            if (!lastReadyMain) {
+              failWithFallback('Fractal shader failed to compile on this graphics driver.');
+            }
+            return lastReadyMain?.realmIndex === realmIndex ? lastReadyMain.program : null;
+          }
+          return lastReadyMain?.realmIndex === realmIndex ? lastReadyMain.program : null;
+        };
+
+        const pollPresentProgram = (hdrFallback: boolean): CompiledPresentProgram | null => {
+          if (presentEntry && presentEntryHdrFallback !== hdrFallback) {
+            presentEntry.handle.dispose();
+            presentEntry = null;
+          }
+          if (!presentEntry) {
+            const handle = startAsyncProgramCompile(
+              gl,
+              sharedVs,
+              createPresentShaderSource(hdrFallback),
+              'Present',
+              parallelExt,
+            );
+            if (!handle) {
+              failWithFallback('Unable to initialize display shader program.');
+              return null;
+            }
+            presentEntry = {handle, compiled: null};
+            presentEntryHdrFallback = hdrFallback;
+          }
+          const status = presentEntry.handle.poll();
+          if (status === 'ready') {
+            if (!presentEntry.compiled) {
+              presentEntry.compiled = extractPresentUniforms(gl, presentEntry.handle.program);
+            }
+            return presentEntry.compiled;
+          }
+          if (status === 'error') {
+            presentEntry = null;
+            failWithFallback('Display shader failed to compile on this graphics driver.');
+            return null;
+          }
+          return null;
+        };
+
+        const allocateTargets = (w: number, h: number) => {
+          disposeTargets();
+          const depthW = Math.max(80, Math.floor(w / 4));
+          const depthH = Math.max(45, Math.floor(h / 4));
+          rawDepthTarget = createRenderTarget(
+            gl,
+            depthW,
+            depthH,
+            gl.RGBA8,
+            gl.UNSIGNED_BYTE,
+            gl.NEAREST,
+          );
+          dilatedDepthTarget = createRenderTarget(
+            gl,
+            depthW,
+            depthH,
+            gl.RGBA8,
+            gl.UNSIGNED_BYTE,
+            gl.NEAREST,
+          );
+
+          // In embedded preview iframe, prefer RGBA8 / Reinhard tone mapping to avoid heavy float FBO driver memory hangs
+          let a0: RenderTarget | null = null;
+          let a1: RenderTarget | null = null;
+          if (isEmbedded) {
+            useHdrFallback = true;
             a0 = createRenderTarget(gl, w, h, gl.RGBA8, gl.UNSIGNED_BYTE, gl.LINEAR);
             a1 = createRenderTarget(gl, w, h, gl.RGBA8, gl.UNSIGNED_BYTE, gl.LINEAR);
-            useHdrFallback = true;
-            accumTargets = [a0, a1];
+            accumTargets = a0 && a1 ? [a0, a1] : [null, null];
+          } else {
+            // Standalone tab: prefer 16-bit floating-point linear HDR accumulation; gracefully fall back to reversible RGBA8
+            a0 = createRenderTarget(gl, w, h, gl.RGBA16F, gl.HALF_FLOAT, gl.LINEAR);
+            a1 = a0 ? createRenderTarget(gl, w, h, gl.RGBA16F, gl.HALF_FLOAT, gl.LINEAR) : null;
+            if (a0 && a1) {
+              useHdrFallback = false;
+              accumTargets = [a0, a1];
+            } else {
+              destroyRenderTarget(gl, a0);
+              destroyRenderTarget(gl, a1);
+              a0 = createRenderTarget(gl, w, h, gl.RGBA8, gl.UNSIGNED_BYTE, gl.LINEAR);
+              a1 = createRenderTarget(gl, w, h, gl.RGBA8, gl.UNSIGNED_BYTE, gl.LINEAR);
+              useHdrFallback = true;
+              accumTargets = [a0, a1];
+            }
           }
-        }
-        accumReadIdx = 0;
-        completedSamples = 0;
-        lastSceneSignature = '';
-        invalidateProgramUniformCache();
-      };
+          accumReadIdx = 0;
+          completedSamples = 0;
+          lastSceneSignature = '';
+          invalidateProgramUniformCache();
+        };
 
-      const handleContextLost = (e: Event) => {
-        e.preventDefault();
-        contextLost = true;
-      };
-      const handleContextRestored = () => {
-        contextLost = false;
-        completedSamples = 0;
-        lastSceneSignature = '';
-        for (const cached of mainProgramCache.values()) {
-          cached.lastStaticSig = '';
-          cached.samplersBound = false;
-        }
-      };
-      canvas.addEventListener('webglcontextlost', handleContextLost);
-      canvas.addEventListener('webglcontextrestored', handleContextRestored);
-
-      const getFullDisplayScale = () => {
-        if (isSoftwareGl) return 0.48;
-        if (isEmbedded) return Math.min(window.devicePixelRatio || 1, 1.0);
-        return Math.min(window.devicePixelRatio || 1, 1.35);
-      };
-
-      // Dynamic viewport ratio in [0.62, 1.0]: scales active render sub-rect inside pre-allocated FBOs
-      // with zero canvas resizes, zero GPU texture reallocations, and zero pipeline stalls
-      let scaleState = createDynamicScaleState(1.0);
-      let activeRenderW = 320;
-      let activeRenderH = 180;
-
-      let rendererReady = false;
-      const syncFullCanvasSize = () => {
-        const rect = canvas.getBoundingClientRect();
-        const cssW = Math.max(1, Math.floor(rect.width));
-        const cssH = Math.max(1, Math.floor(rect.height));
-        const displayScale = getFullDisplayScale();
-        const w = Math.max(320, Math.floor(cssW * displayScale));
-        const h = Math.max(180, Math.floor(cssH * displayScale));
-        if (canvas.width !== w || canvas.height !== h || !accumTargets[0]) {
-          canvas.width = w;
-          canvas.height = h;
-          allocateTargets(w, h);
-          if (rendererReady) {
-            drawFrame(false, undefined, true);
+        const handleContextLost = (e: Event) => {
+          e.preventDefault();
+          contextLost = true;
+        };
+        const handleContextRestored = () => {
+          contextLost = false;
+          completedSamples = 0;
+          lastSceneSignature = '';
+          for (const entry of mainProgramCache.values()) {
+            if (entry.compiled) {
+              entry.compiled.lastStaticSig = '';
+              entry.compiled.samplersBound = false;
+            }
           }
-        }
-      };
+        };
+        canvas.addEventListener('webglcontextlost', handleContextLost);
+        canvas.addEventListener('webglcontextrestored', handleContextRestored);
 
-      // Allocate targets first so HDR capability is known before compiling specialized shaders
-      syncFullCanvasSize();
+        const getFullDisplayScale = () => {
+          if (isSoftwareGl) return 0.48;
+          if (isEmbedded) return Math.min(window.devicePixelRatio || 1, 1.0);
+          if (!bootWarmedUp) return Math.min(window.devicePixelRatio || 1, 1.0);
+          return Math.min(window.devicePixelRatio || 1, bootFastGpu ? 1.25 : 1.0);
+        };
 
-      const initRealm = getRealmById(propsRef.current.realmId);
-      const initMaterial = resolveMaterialShaderIndex(
-        propsRef.current.environment.materialId,
-        propsRef.current.realmId,
-      );
-      const initialCompiled = getMainProgram(initRealm.shaderIndex, initMaterial, useHdrFallback);
-      const initialDepth = getDepthProgram(initRealm.shaderIndex);
-      const initialPresent = getPresentProgram(useHdrFallback);
-      if (!initialCompiled || !initialDepth || !depthDilateProgram || !initialPresent) {
-        disposeTargets();
-        gl.deleteVertexArray(vao);
-        for (const cached of depthProgramCache.values()) gl.deleteProgram(cached.program);
-        for (const cached of mainProgramCache.values()) gl.deleteProgram(cached.program);
-        if (depthDilateProgram) gl.deleteProgram(depthDilateProgram.program);
-        if (initialPresent) gl.deleteProgram(initialPresent.program);
-        gl.deleteShader(sharedVs);
-        setWebglUnavailable(true);
-        return;
-      }
+        // Start at 0.75 internal render sub-rect inside pre-allocated FBOs for fast initial frames
+        let scaleState = createDynamicScaleState(isSoftwareGl ? 1.0 : 0.75);
+        let activeRenderW = 320;
+        let activeRenderH = 180;
 
-      const stopObservingResize = observeCanvasResize(canvas, syncFullCanvasSize);
+        let rendererReady = false;
+        const syncFullCanvasSize = () => {
+          const rect = canvas.getBoundingClientRect();
+          const cssW = Math.max(1, Math.floor(rect.width));
+          const cssH = Math.max(1, Math.floor(rect.height));
+          const displayScale = getFullDisplayScale();
+          const w = Math.max(320, Math.floor(cssW * displayScale));
+          const h = Math.max(180, Math.floor(cssH * displayScale));
+          if (canvas.width !== w || canvas.height !== h || !accumTargets[0]) {
+            canvas.width = w;
+            canvas.height = h;
+            allocateTargets(w, h);
+            if (rendererReady) {
+              drawFrame(false, undefined, true);
+            }
+          }
+        };
+
+        // Allocate lightweight boot targets first so HDR capability is known before kicking off async shader compile
+        syncFullCanvasSize();
+
+        // Start non-blocking compilation of initial shaders immediately (resolved incrementally inside tick)
+        const initRealm = getRealmById(propsRef.current.realmId);
+        const initMaterial = resolveMaterialShaderIndex(
+          propsRef.current.environment.materialId,
+          propsRef.current.realmId,
+        );
+        const initPow8Fast = wantsPow8FastOnly(
+          initRealm.shaderIndex,
+          propsRef.current.params.power,
+          propsRef.current.params.scale,
+          0,
+        );
+        pollPresentProgram(useHdrFallback);
+        pollMainProgram(initRealm.shaderIndex, initMaterial, useHdrFallback, initPow8Fast);
+        pollDepthProgram(initRealm.shaderIndex, initPow8Fast);
+
+        stopObservingResize = observeCanvasResize(canvas, syncFullCanvasSize);
 
       // Keyboard, pointer, wheel, and gamepad listeners
       const isEditableTarget = (target: EventTarget | null) => {
@@ -1027,9 +1197,22 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         emitGamepadStatus(true, formatGamepadName(initialPad.id));
       }
 
-      let disposed = false;
-      let frameId = 0;
-      let timerId = 0;
+      detachListeners = () => {
+        window.removeEventListener('keydown', onKeyDown);
+        window.removeEventListener('keyup', onKeyUp);
+        window.removeEventListener('blur', clearInputs);
+        document.removeEventListener('visibilitychange', clearInputs);
+        canvas.removeEventListener('pointerdown', onPointerDown);
+        canvas.removeEventListener('wheel', onWheel);
+        window.removeEventListener('pointermove', onPointerMove);
+        window.removeEventListener('pointerup', onPointerUp);
+        window.removeEventListener('pointercancel', onPointerUp);
+        window.removeEventListener('gamepadconnected', onGamepadConnected);
+        window.removeEventListener('gamepaddisconnected', onGamepadDisconnected);
+        canvas.removeEventListener('webglcontextlost', handleContextLost);
+        canvas.removeEventListener('webglcontextrestored', handleContextRestored);
+      };
+
       let lastTime = performance.now();
       let smoothedDt = 1 / 60;
       let elapsedSim = 0;
@@ -1043,7 +1226,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
 
       const presentAccumToScreen = (exposure: number, renderW: number, renderH: number) => {
         const readTarget = accumTargets[accumReadIdx];
-        const activePresent = getPresentProgram(useHdrFallback);
+        const activePresent = pollPresentProgram(useHdrFallback);
         if (!readTarget || !activePresent) return;
         const uvScaleX = renderW / readTarget.width;
         const uvScaleY = renderH / readTarget.height;
@@ -1205,11 +1388,19 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
           return false;
         }
 
-        const compiled = getMainProgram(realm.shaderIndex, materialIndex, useHdrFallback);
-        if (!compiled) return false;
+        const pow8Fast = wantsPow8FastOnly(
+          realm.shaderIndex,
+          renderPower,
+          activeParams.scale,
+          activeDive.mix,
+        );
+        const compiled = pollMainProgram(realm.shaderIndex, materialIndex, useHdrFallback, pow8Fast);
+        const activePresentReady = pollPresentProgram(useHdrFallback);
+        if (!compiled || !activePresentReady) return false;
 
         // Pass 1a & 1b: Conservative Quarter-Resolution Depth Pre-Pass + 3x3 Minimum Dilation (sample 0 only)
-        const depthProg = getDepthProgram(realm.shaderIndex);
+        const depthProg = pollDepthProgram(realm.shaderIndex, pow8Fast);
+        const depthDilateProgram = pollDepthDilateProgram();
         const canUseDepth = Boolean(
           rawDepthTarget && dilatedDepthTarget && depthProg && depthDilateProgram,
         );
@@ -1384,10 +1575,14 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
           compiled.lastStaticSig = staticKey;
         }
 
-        // Per-sample refinement uniforms & progressive raymarch quality boost
+        // Per-sample refinement uniforms & lightweight boot warmup step cap
         const qBoost = computeProgressiveQualityBoost(progStep.sampleIndex, isSoftwareGl);
-        const baseSteps = isSoftwareGl ? 54 : (isEmbedded ? 52 : 96);
-        gl.uniform1i(compiled.locMaxSteps, baseSteps + qBoost.stepBoost);
+        const isBootLight = !bootWarmedUp && !forceFullRes;
+        const baseSteps = isSoftwareGl ? 52 : (isEmbedded ? 52 : isBootLight ? 56 : 96);
+        gl.uniform1i(compiled.locMaxSteps, baseSteps + (isBootLight ? 0 : qBoost.stepBoost));
+        if (compiled.locBootLight) {
+          gl.uniform1i(compiled.locBootLight, isBootLight ? 1 : 0);
+        }
         gl.uniform1f(compiled.locBlendWeight, progStep.blendWeight);
         gl.uniform1i(compiled.locSampleIndex, progStep.sampleIndex);
         gl.uniform2f(compiled.locJitter, jx, jy);
@@ -1415,6 +1610,16 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
 
         // Pass 3: Present Converged Linear HDR Buffer with Micro-Bloom + ACES + IGN Dither
         presentAccumToScreen(renderExposure, renderW, renderH);
+
+        // Track initial warmup frames and ramp up DPR + fidelity once frames verify fast
+        if (!bootWarmedUp) {
+          bootWarmupFrames += 1;
+          if (bootWarmupFrames >= 4) {
+            bootWarmedUp = true;
+            bootFastGpu = bootSlowFrames < 2;
+            syncFullCanvasSize();
+          }
+        }
         return true;
       };
 
@@ -1905,6 +2110,9 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
           }
 
           didDraw = drawFrame(isCameraMoving);
+          if (!bootWarmedUp && didDraw && frameMs > 48) {
+            bootSlowFrames += 1;
+          }
           lastFrameDrew = didDraw;
 
           if (curMode === 'playing') {
@@ -1951,63 +2159,47 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         }
       };
 
-      // Render immediately on first paint so there is never a black frame
+      // Begin non-blocking rAF loop (draws as soon as KHR_parallel_shader_compile completes)
       rendererReady = true;
-      drawFrame(false);
       if (isSoftwareGl) {
+        drawFrame(false);
         afterDraw(tick);
       } else {
         frameId = requestAnimationFrame(tick);
       }
 
+      return disposeAllGlResources;
+      };
+
+      // Yield until after initial hero paint & font dispatch before creating WebGL2 context or compiling shaders
+      bootRafId = requestAnimationFrame(() => {
+        if (disposed) return;
+        bootTimerId = window.setTimeout(() => {
+          if (disposed) return;
+          cleanupWebGL = initWebGL();
+        }, 20);
+      });
+
       return () => {
         disposed = true;
-        captureFnRef.current = null;
-        cancelAnimationFrame(frameId);
-        clearTimeout(timerId);
-        stopObservingResize();
-        window.removeEventListener('keydown', onKeyDown);
-        window.removeEventListener('keyup', onKeyUp);
-        window.removeEventListener('blur', clearInputs);
-        document.removeEventListener('visibilitychange', clearInputs);
-        canvas.removeEventListener('pointerdown', onPointerDown);
-        canvas.removeEventListener('wheel', onWheel);
-        window.removeEventListener('pointermove', onPointerMove);
-        window.removeEventListener('pointerup', onPointerUp);
-        window.removeEventListener('pointercancel', onPointerUp);
-        window.removeEventListener('gamepadconnected', onGamepadConnected);
-        window.removeEventListener('gamepaddisconnected', onGamepadDisconnected);
-        canvas.removeEventListener('webglcontextlost', handleContextLost);
-        canvas.removeEventListener('webglcontextrestored', handleContextRestored);
-        disposeTargets();
-        gl.deleteVertexArray(vao);
-        for (const cached of depthProgramCache.values()) {
-          gl.deleteProgram(cached.program);
-        }
-        depthProgramCache.clear();
-        for (const cached of mainProgramCache.values()) {
-          gl.deleteProgram(cached.program);
-        }
-        mainProgramCache.clear();
-        gl.deleteProgram(depthDilateProgram.program);
-        if (presentProgram) gl.deleteProgram(presentProgram.program);
-        gl.deleteShader(sharedVs);
-        gl.getExtension('WEBGL_lose_context')?.loseContext();
+        cancelAnimationFrame(bootRafId);
+        clearTimeout(bootTimerId);
+        cleanupWebGL?.();
       };
     }, []);
 
-    if (webglUnavailable) {
+    if (webglError) {
       return (
         <div
           data-testid="fractal-fallback"
-          className="fixed inset-0 flex items-center justify-center bg-[#090b10]"
+          className="fixed inset-0 flex items-center justify-center bg-[#090b10] px-6 text-center"
           style={{
             backgroundImage:
               'radial-gradient(circle at 68% 42%, rgba(226, 168, 84, 0.24), transparent 52%), radial-gradient(circle at 30% 70%, rgba(79, 184, 178, 0.14), transparent 56%)',
           }}
         >
-          <p className="text-sm text-[#a6b0c3]">
-            WebGL2 is unavailable in this browser.
+          <p className="text-sm text-[#a6b0c3] font-mono-tabular">
+            {webglError}
           </p>
         </div>
       );

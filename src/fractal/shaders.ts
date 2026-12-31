@@ -45,14 +45,15 @@ vec2 intersectBoundingSphere(vec3 ro, vec3 rd, float radius) {
 // --- Mandelbulb Abyss ---
 // Algebraic power-8 expansion (Y-up spherical convention): replaces acos/atan/pow/sin/cos
 // with pure multiplies/adds + 1 inversesqrt per iteration for identical geometry at 3-5x speed.
-float mandelbulbDistPow8(vec3 p, out float outTrap, bool wantTrap) {
+float mandelbulbDistPow8(vec3 p, int maxIter, out float outTrap, bool wantTrap) {
   vec3 z = p;
   float dr = 1.0;
   float r2 = dot(z, z);
   float trap = 1e6;
+  int safeIter = clamp(maxIter, 2, 8);
 
   for (int i = 0; i < 8; i++) {
-    if (r2 > 4.84) break;
+    if (i >= safeIter || r2 > 4.84) break;
     float r = sqrt(max(r2, 1e-10));
     float r4 = r2 * r2;
     dr = 8.0 * r4 * r2 * r * dr + 1.0;
@@ -95,7 +96,8 @@ float mandelbulbDistPow8(vec3 p, out float outTrap, bool wantTrap) {
   return 0.5 * log(max(rEnd, 1e-4)) * rEnd / max(dr, 1e-4);
 }
 
-float mandelbulbDistGeneral(vec3 p, out float outTrap, bool wantTrap) {
+#if POW8_FAST_ONLY == 0
+float mandelbulbDistGeneral(vec3 p, int maxIter, out float outTrap, bool wantTrap) {
   vec3 z = p;
   float dr = 1.0;
   float r = 0.0;
@@ -103,10 +105,10 @@ float mandelbulbDistGeneral(vec3 p, out float outTrap, bool wantTrap) {
   float power = clamp(uPower, 2.5, 14.0);
   float twist = (uScale - 1.0) * 0.45;
 
-  float maxOct = uDiveMix > 0.001 ? clamp(gDiveOctaves, 2.5, 8.0) : 8.0;
+  float maxOct = uDiveMix > 0.001 ? clamp(gDiveOctaves, 2.5, float(maxIter)) : float(maxIter);
   int fullOct = int(floor(maxOct));
   float fracOct = fract(maxOct);
-  int loopEnd = min(8, fullOct + (fracOct > 0.002 ? 1 : 0));
+  int loopEnd = clamp(fullOct + (fracOct > 0.002 ? 1 : 0), 1, 8);
   float dPrev = 0.0;
   float trapPrev = 0.0;
   bool hasPrev = false;
@@ -145,36 +147,41 @@ float mandelbulbDistGeneral(vec3 p, out float outTrap, bool wantTrap) {
   outTrap = trapCurr;
   return dCurr;
 }
+#endif
+
+// Single consolidated dispatch so HLSL never inlines duplicate pow8/general loops per call site
+float mandelbulbEval(vec3 p, int maxIter, out float outTrap, bool wantTrap) {
+  #if POW8_FAST_ONLY == 1
+  return mandelbulbDistPow8(p, maxIter, outTrap, wantTrap);
+  #else
+  float zoom = 1.0;
+  vec3 evalP = p;
+  if (uDiveMix > 0.001) {
+    zoom = mix(1.0, max(gDiveZoom, 1e-4), uDiveMix);
+    evalP = mix(p, uDiveAnchor + (p - uDiveAnchor) * gDiveZoom, uDiveMix);
+  }
+  bool usePow8 = (uDiveMix <= 0.001 || gDiveOctaves >= 7.99) &&
+    abs(uPower - 8.0) < 0.002 &&
+    abs(uScale - 1.0) < 0.002;
+  float d = usePow8
+    ? mandelbulbDistPow8(evalP, maxIter, outTrap, wantTrap)
+    : mandelbulbDistGeneral(evalP, maxIter, outTrap, wantTrap);
+  return d / zoom;
+  #endif
+}
 
 float mapDist(vec3 p) {
   float unusedTrap;
-  if (uDiveMix > 0.001) {
-    float zoom = mix(1.0, max(gDiveZoom, 1e-4), uDiveMix);
-    vec3 evalP = mix(p, uDiveAnchor + (p - uDiveAnchor) * gDiveZoom, uDiveMix);
-    if (gDiveOctaves >= 7.99 && abs(uPower - 8.0) < 0.002 && abs(uScale - 1.0) < 0.002) {
-      return mandelbulbDistPow8(evalP, unusedTrap, false) / zoom;
-    }
-    return mandelbulbDistGeneral(evalP, unusedTrap, false) / zoom;
-  }
-  if (abs(uPower - 8.0) < 0.002 && abs(uScale - 1.0) < 0.002) {
-    return mandelbulbDistPow8(p, unusedTrap, false);
-  }
-  return mandelbulbDistGeneral(p, unusedTrap, false);
+  return mandelbulbEval(p, 8, unusedTrap, false);
+}
+
+float mapDistFast(vec3 p) {
+  float unusedTrap;
+  return mandelbulbEval(p, 5, unusedTrap, false);
 }
 
 float mapDistWithTrap(vec3 p, out float trap) {
-  if (uDiveMix > 0.001) {
-    float zoom = mix(1.0, max(gDiveZoom, 1e-4), uDiveMix);
-    vec3 evalP = mix(p, uDiveAnchor + (p - uDiveAnchor) * gDiveZoom, uDiveMix);
-    if (gDiveOctaves >= 7.99 && abs(uPower - 8.0) < 0.002 && abs(uScale - 1.0) < 0.002) {
-      return mandelbulbDistPow8(evalP, trap, true) / zoom;
-    }
-    return mandelbulbDistGeneral(evalP, trap, true) / zoom;
-  }
-  if (abs(uPower - 8.0) < 0.002 && abs(uScale - 1.0) < 0.002) {
-    return mandelbulbDistPow8(p, trap, true);
-  }
-  return mandelbulbDistGeneral(p, trap, true);
+  return mandelbulbEval(p, 8, trap, true);
 }
 
 #elif REALM_ID == 1
@@ -273,6 +280,10 @@ float mapDist(vec3 p) {
   return mengerEval(p, unusedTrap, false);
 }
 
+float mapDistFast(vec3 p) {
+  return mapDist(p);
+}
+
 float mapDistWithTrap(vec3 p, out float trap) {
   return mengerEval(p, trap, true);
 }
@@ -330,6 +341,10 @@ float apollonianEval(vec3 p, out float outTrap, bool wantTrap) {
 float mapDist(vec3 p) {
   float unusedTrap;
   return apollonianEval(p, unusedTrap, false);
+}
+
+float mapDistFast(vec3 p) {
+  return mapDist(p);
 }
 
 float mapDistWithTrap(vec3 p, out float trap) {
@@ -397,6 +412,10 @@ float mapDist(vec3 p) {
   return kleinianEval(p, unusedTrap, false);
 }
 
+float mapDistFast(vec3 p) {
+  return mapDist(p);
+}
+
 float mapDistWithTrap(vec3 p, out float trap) {
   return kleinianEval(p, trap, true);
 }
@@ -455,12 +474,13 @@ void main() {
 
   // Widened cone radius + strictly conservative stepping guarantees beam-front termination before thin spires
   float coneRadius = 1.75 / max(minRes, 1.0);
+  float surfScale = clamp(0.48 + 0.52 * smoothstep(0.08, 1.8, uSurfaceDist), 0.45, 1.0);
+  int maxSteps = clamp(uMaxSteps, 1, 56);
   if (shouldMarch) {
     bool hit = false;
-    for (int i = 0; i < 64; i++) {
-      if (i >= uMaxSteps) break;
+    for (int i = 0; i < 56; i++) {
+      if (i >= maxSteps) break;
       float d = mapDist(ro + rd * t);
-      float surfScale = clamp(0.48 + 0.52 * smoothstep(0.08, 1.8, uSurfaceDist), 0.45, 1.0);
       float eps = max(0.008 * surfScale, t * coneRadius);
       if (d < eps) {
         hit = true;
@@ -536,6 +556,7 @@ uniform float uScale;
 uniform float uFog;
 uniform float uFov;
 uniform int uMaxSteps;
+uniform int uBootLight;
 uniform float uSurfaceDist;
 uniform vec3 uSunDir;
 uniform float uKeyIntensity;
@@ -709,13 +730,13 @@ float calcAO(vec3 p, vec3 n) {
   if (uAoStrength < 0.01) return 1.0;
   float occ = 0.0;
   float sca = 1.0;
-  int taps = (uSampleIndex > 0) ? 6 : 4;
-  for (int i = 0; i < 6; i++) {
+  int taps = clamp((uSampleIndex > 0 && uBootLight == 0) ? 5 : 3, 1, 5);
+  for (int i = 0; i < 5; i++) {
     if (i >= taps) break;
-    float h = 0.022 + 0.072 * float(i);
-    float d = mapDist(p + n * h);
+    float h = 0.024 + 0.082 * float(i);
+    float d = mapDistFast(p + n * h);
     occ += (h - d) * sca;
-    sca *= 0.65;
+    sca *= 0.64;
   }
   float rawAo = clamp(1.0 - 2.65 * occ, 0.06, 1.0);
   return mix(1.0, rawAo, clamp(uAoStrength, 0.0, 1.0));
@@ -725,18 +746,19 @@ float calcSoftShadow(vec3 ro, vec3 rd) {
   #if IS_SOFTWARE_GL == 1
   return 1.0;
   #else
+  if (uBootLight == 1) return 1.0;
   float res = 1.0;
   float t = 0.035;
   float ph = 1e10;
-  int maxShadowSteps = (uSampleIndex > 0) ? 24 : 16;
-  for (int i = 0; i < 24; i++) {
+  int maxShadowSteps = clamp((uSampleIndex > 0) ? 16 : 12, 1, 16);
+  for (int i = 0; i < 16; i++) {
     if (i >= maxShadowSteps) break;
-    float h = mapDist(ro + rd * t);
+    float h = mapDistFast(ro + rd * t);
     float y = h * h / max(2.0 * ph, 1e-5);
     float d = sqrt(max(0.0, h * h - y * y));
     res = min(res, 8.0 * d / max(0.001, t - y));
     ph = h;
-    t += clamp(h, 0.022, 0.24);
+    t += clamp(h, 0.024, 0.28);
     if (res < 0.03 || t > 3.8) break;
   }
   return clamp(res, 0.08, 1.0);
@@ -1145,17 +1167,19 @@ vec3 traceInterSurfaceReflection(
   vec3 fallbackEnv
 ) {
   #if IS_SOFTWARE_GL == 1
-  const int maxReflSteps = 11;
+  const int maxReflSteps = 9;
   #else
-  const int maxReflSteps = 16;
+  const int maxReflSteps = 12;
   #endif
   float t = 0.03;
+  float hitDist = 0.0;
   bool hit = false;
-  for (int i = 0; i < 16; i++) {
+  for (int i = 0; i < 12; i++) {
     if (i >= maxReflSteps) break;
-    float d = mapDist(ro + rd * t);
+    float d = mapDistFast(ro + rd * t);
     if (d < max(0.004, t * 0.009)) {
       hit = true;
+      hitDist = d;
       break;
     }
     t += d * 0.95;
@@ -1167,7 +1191,12 @@ vec3 traceInterSurfaceReflection(
   }
 
   vec3 rp = ro + rd * t;
-  vec3 rn = calcFastNormal(rp, max(0.003, t * 0.01));
+  float re = max(0.003, t * 0.01);
+  vec3 rn = normalize(vec3(
+    mapDistFast(rp + vec3(re, 0.0, 0.0)) - hitDist,
+    mapDistFast(rp + vec3(0.0, re, 0.0)) - hitDist,
+    mapDistFast(rp + vec3(0.0, 0.0, re)) - hitDist
+  ));
   float rTrap;
   mapDistWithTrap(rp, rTrap);
   vec3 rAlbedo = getMaterialAlbedo(rTrap, pal);
@@ -1190,6 +1219,7 @@ float sampleVolumetricScatter(vec3 ro, vec3 rd, float maxT, vec3 sunDir, float d
   #if IS_SOFTWARE_GL == 1
   return 0.0;
   #else
+  if (uBootLight == 1) return 0.0;
   float marchDist = min(maxT, 4.6);
   if (marchDist < 0.35) return 0.0;
   float stepLen = marchDist * 0.25;
@@ -1197,7 +1227,7 @@ float sampleVolumetricScatter(vec3 ro, vec3 rd, float maxT, vec3 sunDir, float d
   for (int i = 0; i < 4; i++) {
     float sampleT = (float(i) + dither) * stepLen;
     vec3 sp = ro + rd * sampleT;
-    float dLight = mapDist(sp + sunDir * 0.38);
+    float dLight = mapDistFast(sp + sunDir * 0.38);
     float openAir = smoothstep(0.02, 0.32, dLight);
     accum += openAir;
   }
@@ -1244,15 +1274,17 @@ vec3 renderSceneLayer(
 
   bool hit = false;
   int stepsUsed = 0;
+  float surfScale = clamp(0.48 + 0.52 * smoothstep(0.08, 1.8, uSurfaceDist), 0.45, 1.0);
+  int maxSteps = clamp(uMaxSteps, 1, 100);
 
-  // Enhanced Sphere Tracing (over-relaxation in empty air + safe rollback + crisp precision close-up)
+  // Enhanced Sphere Tracing (over-relaxation in empty air + safe rollback, zero continue statements for D3D11)
   if (shouldMarch) {
     bool isBudding = uDiveMix > 0.001 && fract(gDiveOctaves) > 0.01;
     float omega = isBudding ? 1.0 : 1.18;
     float prevD = 0.0;
     float prevStep = 0.0;
-    for (int i = 0; i < 110; i++) {
-      if (i >= uMaxSteps) break;
+    for (int i = 0; i < 100; i++) {
+      if (i >= maxSteps) break;
       stepsUsed = i;
       float d = mapDist(ro + rd * t);
       if (omega > 1.0 && prevD + d < prevStep) {
@@ -1260,21 +1292,20 @@ vec3 renderSceneLayer(
         omega = 1.0;
         prevD = 0.0;
         prevStep = 0.0;
-        continue;
+      } else {
+        float eps = max(0.00072 * surfScale, t * pixelCone);
+        if (d < eps) {
+          t = max(0.0, t - max(0.0, eps - d) * 0.45);
+          hit = true;
+          break;
+        }
+        float stepMult = isBudding ? 0.74 : (d > 0.018 ? omega : 0.90);
+        float stepLen = d * stepMult;
+        t += stepLen;
+        prevD = d;
+        prevStep = stepLen;
+        if (t > maxDist) break;
       }
-      float surfScale = clamp(0.48 + 0.52 * smoothstep(0.08, 1.8, uSurfaceDist), 0.45, 1.0);
-      float eps = max(0.00072 * surfScale, t * pixelCone);
-      if (d < eps) {
-        t = max(0.0, t - max(0.0, eps - d) * 0.45);
-        hit = true;
-        break;
-      }
-      float stepMult = isBudding ? 0.74 : (d > 0.018 ? omega : 0.90);
-      float stepLen = d * stepMult;
-      t += stepLen;
-      prevD = d;
-      prevStep = stepLen;
-      if (t > maxDist) break;
     }
   }
 
@@ -1285,7 +1316,6 @@ vec3 renderSceneLayer(
     col = getSkyColor(rd, sunDir, pal, true);
   } else {
     vec3 p = ro + rd * t;
-    float surfScale = clamp(0.48 + 0.52 * smoothstep(0.08, 1.8, uSurfaceDist), 0.45, 1.0);
     float eps = max(0.001 * surfScale, t * pixelCone * 1.4);
     vec4 nCurv = calcNormalAndCurvature(p, eps);
     vec3 geomN = nCurv.xyz;
@@ -1349,7 +1379,7 @@ vec3 renderSceneLayer(
     // Cast real secondary reflection ray on glossy quartz, brass inlays, and gilded ore veins
     float glossFactor = 1.0 - smoothstep(0.10, 0.36, surf.roughness);
     float reflTrigger = max(glossFactor, surf.metallic * 0.85);
-    if (reflTrigger > 0.18 && specControl > 0.05) {
+    if (uBootLight == 0 && reflTrigger > 0.18 && specControl > 0.05) {
       vec3 bounceCol = traceInterSurfaceReflection(
         p + geomN * 0.026,
         reflDir,
@@ -1395,6 +1425,46 @@ vec3 renderSceneLayer(
 
   return col;
 }
+
+#if (REALM_ID == 0 || REALM_ID == 3) && POW8_FAST_ONLY == 0
+// Compact secondary-layer marcher for Infinite Dive octave crossfade (prevents duplicating full PBR/shadow IR)
+vec3 renderDiveCrossfadeLayer(
+  vec3 ro,
+  vec3 rd,
+  PaletteLinear pal,
+  vec3 sunDir,
+  vec3 sunColor,
+  float pixelCone
+) {
+  float t = 0.0;
+  bool hit = false;
+  for (int i = 0; i < 48; i++) {
+    float d = mapDist(ro + rd * t);
+    float eps = max(0.0014, t * pixelCone * 1.4);
+    if (d < eps) {
+      hit = true;
+      break;
+    }
+    t += d * 0.92;
+    if (t > FAR_DIST) break;
+  }
+  if (!hit) {
+    return getSkyColor(rd, sunDir, pal, false);
+  }
+  vec3 p = ro + rd * t;
+  vec3 n = calcFastNormal(p, max(0.0016, t * pixelCone * 1.6));
+  float trap;
+  mapDistWithTrap(p, trap);
+  vec3 albedo = getMaterialAlbedo(trap, pal);
+  float diff = max(dot(n, sunDir), 0.0);
+  float hemi = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
+  vec3 skyAmb = pal.sky * 2.2 + vec3(0.05, 0.075, 0.12);
+  vec3 groundAmb = pal.shadow * 1.1 + vec3(0.028, 0.022, 0.018);
+  vec3 col = albedo * (sunColor * clamp(uKeyIntensity, 0.2, 2.8) * 1.35 * diff + mix(groundAmb, skyAmb, hemi) * 0.85);
+  float fogExt = 1.0 - exp(-t * t * max(uFog, 0.02) * 0.095);
+  return mix(col, getSkyColor(rd, sunDir, pal, false), clamp(fogExt, 0.0, 1.0));
+}
+#endif
 
 void main() {
   gDivePhase = uDivePhase;
@@ -1445,12 +1515,12 @@ void main() {
   vec3 sunColor = mix(vec3(1.0, 0.78, 0.52), pal.highlight * 1.35 + vec3(0.18), 0.32);
 
   vec3 col = renderSceneLayer(ro, rd, pal, sunDir, sunColor, dither, pixelCone, hasPreDepth, minPreDepth);
-  #if REALM_ID == 0 || REALM_ID == 3
+  #if (REALM_ID == 0 || REALM_ID == 3) && POW8_FAST_ONLY == 0
   if (uDiveMix > 0.001 && uDiveCrossfade > 0.002) {
     gDivePhase = uDivePhase - 1.0;
     gDiveZoom = uDiveNextZoom;
     gDiveOctaves = uDiveNextOctaves;
-    vec3 colNext = renderSceneLayer(ro, rd, pal, sunDir, sunColor, dither, pixelCone, false, 0.0);
+    vec3 colNext = renderDiveCrossfadeLayer(ro, rd, pal, sunDir, sunColor, pixelCone);
     col = mix(col, colNext, clamp(uDiveCrossfade, 0.0, 1.0));
   }
   #endif
@@ -1563,13 +1633,18 @@ void main() {
 export interface ShaderSpecializationOptions {
   isSoftwareGl?: boolean;
   useHdrFallback?: boolean;
+  pow8FastOnly?: boolean;
 }
 
 /**
  * Generates a lightweight quarter-res depth pre-pass shader specialized for a fractal realm.
  */
-export function createDepthPrepassShaderSource(realmIndex: number): string {
-  return `#version 300 es\n#define REALM_ID ${realmIndex}\n${DEPTH_PREPASS_BODY}`;
+export function createDepthPrepassShaderSource(
+  realmIndex: number,
+  pow8FastOnly = false,
+): string {
+  const pow8Flag = realmIndex === 0 && pow8FastOnly ? 1 : 0;
+  return `#version 300 es\n#define REALM_ID ${realmIndex}\n#define POW8_FAST_ONLY ${pow8Flag}\n${DEPTH_PREPASS_BODY}`;
 }
 
 /**
@@ -1584,11 +1659,13 @@ export function createFragmentShaderSource(
 ): string {
   const swFlag = options.isSoftwareGl ? 1 : 0;
   const hdrFlag = options.useHdrFallback ? 1 : 0;
+  const pow8Flag = realmIndex === 0 && options.pow8FastOnly ? 1 : 0;
   return `#version 300 es
 #define REALM_ID ${realmIndex}
 #define MATERIAL_ID ${materialIndex}
 #define IS_SOFTWARE_GL ${swFlag}
 #define USE_HDR_FALLBACK ${hdrFlag}
+#define POW8_FAST_ONLY ${pow8Flag}
 ${MAIN_FRAGMENT_BODY}`;
 }
 

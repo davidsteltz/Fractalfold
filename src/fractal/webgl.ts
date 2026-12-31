@@ -12,6 +12,121 @@ export function detectSoftwareGl(gl: WebGL2RenderingContext): boolean {
   return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
 }
 
+export interface ParallelShaderCompileExt {
+  COMPLETION_STATUS_KHR: number;
+}
+
+export function getParallelShaderCompileExtension(
+  gl: WebGL2RenderingContext,
+): ParallelShaderCompileExt | null {
+  try {
+    const ext = gl.getExtension('KHR_parallel_shader_compile') as ParallelShaderCompileExt | null;
+    if (ext && typeof ext.COMPLETION_STATUS_KHR === 'number') {
+      return ext;
+    }
+  } catch {
+    // Ignore unsupported extension
+  }
+  return null;
+}
+
+export interface AsyncProgramHandle {
+  readonly program: WebGLProgram;
+  readonly status: 'compiling' | 'ready' | 'error';
+  poll: () => 'compiling' | 'ready' | 'error';
+  dispose: () => void;
+}
+
+/**
+ * Starts non-blocking shader compile + program link using KHR_parallel_shader_compile when supported.
+ * Never calls gl.getShaderParameter/gl.getProgramParameter(LINK_STATUS) until COMPLETION_STATUS_KHR is true,
+ * preventing synchronous ANGLE/D3D11 main-thread stalls.
+ */
+export function startAsyncProgramCompile(
+  gl: WebGL2RenderingContext,
+  vertexShader: WebGLShader,
+  fragmentSource: string,
+  label: string,
+  parallelExt: ParallelShaderCompileExt | null,
+): AsyncProgramHandle | null {
+  const fs = gl.createShader(gl.FRAGMENT_SHADER);
+  const program = gl.createProgram();
+  if (!fs || !program) {
+    if (fs) gl.deleteShader(fs);
+    if (program) gl.deleteProgram(program);
+    return null;
+  }
+
+  gl.shaderSource(fs, fragmentSource);
+  gl.compileShader(fs);
+  gl.attachShader(program, vertexShader);
+  gl.attachShader(program, fs);
+  gl.linkProgram(program);
+
+  let state: 'compiling' | 'ready' | 'error' = 'compiling';
+  let fsDeleted = false;
+  let disposed = false;
+
+  const cleanupFragment = () => {
+    if (!fsDeleted) {
+      fsDeleted = true;
+      gl.deleteShader(fs);
+    }
+  };
+
+  const poll = (): 'compiling' | 'ready' | 'error' => {
+    if (disposed) return 'error';
+    if (state !== 'compiling') return state;
+
+    if (parallelExt) {
+      const done = gl.getProgramParameter(program, parallelExt.COMPLETION_STATUS_KHR);
+      if (!done) {
+        return 'compiling';
+      }
+    }
+
+    const fsOk = Boolean(gl.getShaderParameter(fs, gl.COMPILE_STATUS));
+    if (!fsOk) {
+      console.error(`${label} shader compile error:`, gl.getShaderInfoLog(fs));
+      cleanupFragment();
+      gl.deleteProgram(program);
+      state = 'error';
+      return 'error';
+    }
+
+    const linkOk = Boolean(gl.getProgramParameter(program, gl.LINK_STATUS));
+    cleanupFragment();
+    if (!linkOk) {
+      console.error(`${label} program link error:`, gl.getProgramInfoLog(program));
+      gl.deleteProgram(program);
+      state = 'error';
+      return 'error';
+    }
+
+    state = 'ready';
+    return 'ready';
+  };
+
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    cleanupFragment();
+    if (state !== 'error') {
+      gl.deleteProgram(program);
+    }
+    state = 'error';
+  };
+
+  return {
+    program,
+    get status() {
+      return state;
+    },
+    poll,
+    dispose,
+  };
+}
+
 export function compileShader(
   gl: WebGL2RenderingContext,
   type: number,
