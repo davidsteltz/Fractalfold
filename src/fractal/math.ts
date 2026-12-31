@@ -231,6 +231,97 @@ export function estimateFractalDistance(
           Math.pow(Math.abs(scale), -7),
       );
     }
+    case 'mycelial': {
+      const smin = (a: number, b: number, k: number) => {
+        const h = clamp(0.5 + (0.5 * (b - a)) / Math.max(k, 1e-4), 0, 1);
+        return b + (a - b) * h - k * h * (1 - h);
+      };
+      const fract01 = (v: number) => v - Math.floor(v);
+      const hash21 = (x: number, y: number) => {
+        let px = fract01(x * 123.34);
+        let py = fract01(y * 456.21);
+        const d = px * (px + 45.32) + py * (py + 45.32);
+        px += d;
+        py += d;
+        return fract01(px * py);
+      };
+      const floorY = (x: number, z: number) => {
+        const swell =
+          0.15 * Math.sin(x * 0.713998 + z * 0.713998) +
+          0.1 * Math.cos(z * 0.713998 - x * 0.713998) +
+          0.04 * Math.sin(x * 2.141995 - z * 1.427997);
+        const root =
+          Math.pow(0.5 + 0.5 * Math.sin(x * 2.141995 + Math.cos(z * 1.427997)), 3) * 0.035;
+        return -1.48 + swell + root;
+      };
+      const S = 4.4;
+      const capSpanScale = clamp(params.scale, 0.65, 1.45);
+      const gillDensity = clamp(params.power, 2.0, 4.5);
+
+      const evalMushroom = (cx: number, cz: number, ix: number, iz: number) => {
+        const h1 = hash21(ix, iz);
+        const h2 = hash21(ix * 1.73 + 11.3, iz * 1.73 + 5.7);
+        const H = 1.98 + (2.74 - 1.98) * h1;
+        const R = (1.06 + (1.44 - 1.06) * h2) * capSpanScale;
+        const fy = floorY(cx, cz);
+        const mx = p.x - cx;
+        const my = p.y - fy;
+        const mz = p.z - cz;
+        const xzDist = Math.hypot(mx, mz);
+        const cylBound = Math.max(xzDist - (R + 0.32), Math.abs(my - H * 0.52) - (H * 0.62 + 0.35));
+        if (cylBound > 0.32) return cylBound * 0.92;
+
+        const leanMag = 0.07 + (0.24 - 0.07) * h2;
+        const lx = Math.cos(h1 * 6.28318) * leanMag;
+        const lz = Math.sin(h1 * 6.28318) * leanMag;
+        const topFactor = Math.sin(2.5) * 0.65 + 0.35;
+        const tox = lx * topFactor;
+        const toz = lz * topFactor;
+
+        const u = clamp(my / H, 0, 1);
+        const spScale = Math.sin(u * 2.5) * 0.65 + u * u * 0.35;
+        const srx = mx - lx * spScale;
+        const srz = mz - lz * spScale;
+        const stemR = 0.145 + 0.115 * Math.pow(1 - u, 2.3) + 0.045 * Math.pow(u, 3);
+        const dStem = Math.max(Math.hypot(srx, srz) - stemR, Math.max(-my - 0.18, my - (H + 0.06)));
+
+        const cxLocal = mx - tox;
+        const cyLocal = my - H;
+        const czLocal = mz - toz;
+        const rc = Math.hypot(cxLocal, czLocal);
+        const rn = rc / R;
+        const domeY = 0.5 * R * (1 - 0.9 * Math.pow(clamp(rn, 0, 1.28), 1.66));
+        const underY = -0.1 * R + 0.28 * R * (1 - clamp(rn, 0, 1.15));
+        const midY = 0.5 * (domeY + underY);
+        const halfH = Math.max(0.018, 0.5 * (domeY - underY));
+        const dRad = rc - R;
+        const dVert = Math.abs(cyLocal - midY) - halfH;
+        const dCapShell =
+          Math.hypot(Math.max(dRad, 0), Math.max(dVert, 0)) + Math.min(Math.max(dRad, dVert), 0) - 0.024;
+        const gillPhi = Math.atan2(czLocal, cxLocal) + h2 * 6.28318;
+        const primaryGill = 0.5 + 0.5 * Math.cos(gillPhi * (12 * gillDensity) + 0.28 * Math.sin(gillPhi * 6));
+        const underZone =
+          clamp((midY + 0.025 - cyLocal) / Math.max(midY + 0.025 - (underY + 0.02), 1e-4), 0, 1) *
+          clamp((rn - 0.14) / 0.14, 0, 1) *
+          clamp((1.03 - rn) / 0.13, 0, 1);
+        const dCap = (dCapShell - underZone * primaryGill * 0.044) * 0.72;
+        return smin(dCap, dStem, 0.085);
+      };
+
+      const rawIdAx = Math.floor(p.x / S + 0.5);
+      const rawIdAz = Math.floor(p.z / S + 0.5);
+      const rawIdBx = Math.floor(p.x / S) + 0.5;
+      const rawIdBz = Math.floor(p.z / S) + 0.5;
+
+      const wrapAz = ((rawIdAz % 2) + 2) % 2;
+      const wrapBz = (((rawIdBz - 0.5) % 2) + 2) % 2 + 0.5;
+
+      const dA = evalMushroom(rawIdAx * S, rawIdAz * S, rawIdAx, wrapAz);
+      const dB = evalMushroom(rawIdBx * S, rawIdBz * S, rawIdBx, wrapBz);
+      const dFungi = smin(dA, dB, 0.14);
+      const dFloor = (p.y - floorY(p.x, p.z)) * 0.85;
+      return smin(dFungi, dFloor, 0.24);
+    }
   }
 }
 

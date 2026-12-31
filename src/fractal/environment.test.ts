@@ -6,6 +6,7 @@ import {
   applyEnvironmentConfig,
   applyPalettePreset,
   getDefaultEnvironmentForRealm,
+  getRealmNativeMaterialLabel,
   hexToRgb01,
   resolveAdaptiveAccentHex,
   resolveMaterialShaderIndex,
@@ -35,6 +36,8 @@ test('resolveMaterialShaderIndex maps native materials per realm and explicit ov
   assert.equal(resolveMaterialShaderIndex('native', 'menger'), 1);
   assert.equal(resolveMaterialShaderIndex('native', 'apollonian'), 2);
   assert.equal(resolveMaterialShaderIndex('native', 'kleinian'), 3);
+  assert.equal(resolveMaterialShaderIndex('native', 'mycelial'), 4);
+  assert.equal(getRealmNativeMaterialLabel('mycelial'), 'Mycelial Ivory');
 
   assert.equal(resolveMaterialShaderIndex('masonry', 'mandelbulb'), 1);
   assert.equal(resolveMaterialShaderIndex('crystal', 'menger'), 2);

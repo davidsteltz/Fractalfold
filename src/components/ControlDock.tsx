@@ -55,12 +55,19 @@ function getSculptPresetsForRealm(realmId: RealmId): readonly SculptPreset[] {
         {id: 'quantum', name: 'Quantum', power: 1.5, scale: 1.0},
       ];
     case 'kleinian':
-    default:
       return [
         {id: 'tessellated', name: 'Tessellated', power: 0.8, scale: 0.9},
         {id: 'vaulted', name: 'Gothic Vault', power: 1.0, scale: 1.0},
         {id: 'arabesque', name: 'Arabesque', power: 1.3, scale: 1.15},
         {id: 'hyperbolic', name: 'Hyperbolic', power: 1.6, scale: 1.35},
+      ];
+    case 'mycelial':
+    default:
+      return [
+        {id: 'broad', name: 'Broad Caps', power: 2.4, scale: 1.24},
+        {id: 'cathedral', name: 'Ivory Vault', power: 3.0, scale: 1.0},
+        {id: 'lamellae', name: 'Fine Lamellae', power: 3.85, scale: 1.06},
+        {id: 'cluster', name: 'Spore Cluster', power: 4.3, scale: 0.84},
       ];
   }
 }
@@ -267,7 +274,7 @@ export function ControlDock({
               {/* Tab 1: Realms & Curated Vistas */}
               {activeTab === 'realms' && (
                 <div className="mt-4">
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-3">
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-x-3.5 gap-y-3">
                     {FRACTAL_REALMS.map((item) => {
                       const selected = item.id === realm.id;
                       return (

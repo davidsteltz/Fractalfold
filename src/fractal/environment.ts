@@ -5,6 +5,7 @@ export type PalettePresetId =
   | 'sandstone-brass'
   | 'glacial-jade'
   | 'volcanic-copper'
+  | 'mycelial-amber'
   | 'alpine-slate'
   | 'amethyst-void'
   | 'emerald-cavern'
@@ -104,6 +105,7 @@ const REALM_NATIVE_MATERIAL_INDEX: Record<RealmId, number> = {
   menger: 1,
   apollonian: 2,
   kleinian: 3,
+  mycelial: 4,
 };
 
 const REALM_NATIVE_MATERIAL_LABEL: Record<RealmId, string> = {
@@ -111,6 +113,7 @@ const REALM_NATIVE_MATERIAL_LABEL: Record<RealmId, string> = {
   menger: 'Carved Stone',
   apollonian: 'Quartz Strata',
   kleinian: 'Basalt Ore',
+  mycelial: 'Mycelial Ivory',
 };
 
 const MATERIAL_SHADER_INDEX: Record<Exclude<SurfaceMaterialId, 'native'>, number> = {
@@ -166,6 +169,14 @@ export const COLOR_PALETTES: readonly ColorPalettePreset[] = [
     colorMid: '#524f57',
     colorHighlight: '#d67547',
     colorSky: '#301d18',
+  },
+  {
+    id: 'mycelial-amber',
+    name: 'Mycelial Amber',
+    colorShadow: '#0a0d0b',
+    colorMid: '#4f3d28',
+    colorHighlight: '#e6dcc6',
+    colorSky: '#0f1612',
   },
   {
     id: 'alpine-slate',
@@ -272,6 +283,7 @@ const REALM_DEFAULT_PALETTE: Record<RealmId, PalettePresetId> = {
   menger: 'sandstone-brass',
   apollonian: 'glacial-jade',
   kleinian: 'volcanic-copper',
+  mycelial: 'mycelial-amber',
 };
 
 const REALM_DEFAULT_TEXTURE: Record<RealmId, number> = {
@@ -279,6 +291,7 @@ const REALM_DEFAULT_TEXTURE: Record<RealmId, number> = {
   menger: 0.76,
   apollonian: 0.72,
   kleinian: 0.78,
+  mycelial: 0.78,
 };
 
 function clampNum(val: number, min: number, max: number): number {
@@ -424,6 +437,7 @@ const PALETTE_ACCENT_MAP: Record<PalettePresetId, string> = {
   'sandstone-brass': '#dda45e',
   'glacial-jade': '#65cfc6',
   'volcanic-copper': '#e2885c',
+  'mycelial-amber': '#d69842',
   'alpine-slate': '#a8c6e8',
   'amethyst-void': '#d7aff0',
   'emerald-cavern': '#6de2b5',

@@ -262,6 +262,21 @@ describe('shader optimizations & algebraic math', () => {
     assert.match(plate1Coral, /const float bumpAmp = 0\.108;/);
     assert.match(plate1Coral, /mat\.sssStrength = 0\.07 \*/);
   });
+
+  it('specializes Apeiron Plate V (Mycelial Canopy) with REALM_ID 4, MATERIAL_ID 4, and depth prepass cleanly', () => {
+    const frag = createFragmentShaderSource(4, 4, {
+      isSoftwareGl: false,
+      useHdrFallback: false,
+    });
+    assert.match(frag, /#define REALM_ID 4/);
+    assert.match(frag, /#define MATERIAL_ID 4/);
+    assert.match(frag, /mycelialEval\(/);
+    assert.match(frag, /Mycelial Ivory/);
+
+    const depth = createDepthPrepassShaderSource(4);
+    assert.match(depth, /#define REALM_ID 4/);
+    assert.match(depth, /mycelialEval\(/);
+  });
 });
 
 

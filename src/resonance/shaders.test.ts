@@ -22,12 +22,15 @@ const SHADER_IDS: ResonanceShaderId[] = [
   'brass-astrolabe',
   'kaleido-torus',
   'mandelbrot-dive',
+  'mycelial-canopy',
+  'honmoon-arena',
+  'luthiers-grain',
 ];
 
 const QUALITY_TIERS: QualityTier[] = ['auto', 'crisp', 'light'];
 
-test('all 14 shaders produce valid WebGL2 source code with 4-band and Motion Conductor uniforms', () => {
-  assert.equal(RESONANCE_SHADERS.length, 14);
+test('all 17 shaders produce valid WebGL2 source code with 4-band and Motion Conductor uniforms', () => {
+  assert.equal(RESONANCE_SHADERS.length, 17);
   for (const id of SHADER_IDS) {
     for (const tier of QUALITY_TIERS) {
       const src = getResonanceFragmentSource(id, tier);
@@ -160,8 +163,17 @@ test('injects world-space micro-bump, unbiased curvature patina, and mineral tra
     'gyroid-tunnel',
     'schwarz-p-tunnel',
     'kaleido-torus',
+    'mycelial-canopy',
   ];
-  const non3d: ResonanceShaderId[] = ['chladni', 'apollonian', 'nova', 'brass-astrolabe', 'mandelbrot-dive'];
+  const non3d: ResonanceShaderId[] = [
+    'chladni',
+    'apollonian',
+    'nova',
+    'brass-astrolabe',
+    'mandelbrot-dive',
+    'honmoon-arena',
+    'luthiers-grain',
+  ];
 
   for (const id of raymarched3d) {
     const src = getResonanceFragmentSource(id, 'auto');
@@ -212,7 +224,7 @@ test('Brass Astrolabe, Gyroid Tunnel, Kaleido-Torus, and Layer 4 Dust Trails imp
 });
 
 test('2D analytical presets use 4-tap RGSS, fwidth derivative line AA, and soft-knee highlight roll-off without touching 3D raymarching', () => {
-  for (const id of ['nova', 'chladni', 'apollonian'] as const) {
+  for (const id of ['nova', 'chladni', 'apollonian', 'honmoon-arena', 'luthiers-grain'] as const) {
     const src = getResonanceFragmentSource(id, 'auto');
     assert.match(src, /vec2\(\s*0\.125,\s*-0\.375\)/, `${id} missing RGSS tap 1`);
     assert.match(src, /vec2\(-0\.125,\s*0\.375\)/, `${id} missing RGSS tap 2`);
@@ -231,5 +243,46 @@ test('2D analytical presets use 4-tap RGSS, fwidth derivative line AA, and soft-
   assert.match(dive, /const float diveKnee = 0\.64;/);
 });
 
+test('Mycelial Canopy builds radial gill pleats, KIFS mini-cap buds, backlit translucency, and uMotionMode == 5 filaments/spores', () => {
+  const canopy = getResonanceFragmentSource('mycelial-canopy', 'auto');
+  assert.match(canopy, /float primaryGill =/);
+  assert.match(canopy, /float secondaryGill =/);
+  assert.match(canopy, /float mycBuddingMiniCap\(/);
+  assert.match(canopy, /float gillTrans =/);
 
+  const comp = getComposite5LayerFragmentSource('auto');
+  assert.match(comp, /uMotionMode == 5/);
+  assert.match(comp, /vec3 mycoFilaments =/);
+});
 
+test('Honmoon Arena fuses cymatic seal, diamond blades, gold-to-pearl spectrum, crimson bass drop, 3 ribbons, lattice, and ACES roll-off', () => {
+  const honmoon = getResonanceFragmentSource('honmoon-arena', 'auto');
+  assert.match(honmoon, /vec3 honmoonPearlSpectrum\(/);
+  assert.match(honmoon, /float cymaticWave =/);
+  assert.match(honmoon, /float bladeKite =/);
+  assert.match(honmoon, /float bassDrop =/);
+  assert.match(honmoon, /vec3 crimsonDrop =/);
+  assert.match(honmoon, /float edgeGuard = mix\(1\.0, 0\.38, filamentMask\)/);
+
+  const comp = getComposite5LayerFragmentSource('auto');
+  assert.match(comp, /uMotionMode == 6/);
+  assert.match(comp, /vec3 triRibbons =/);
+  assert.match(comp, /float latticeWeb =/);
+  assert.match(comp, /vec3 acesX =/);
+});
+
+test("Luthier's Grain builds procedural woodgrain fBM, marquetry rosette, Chladni tap-tones, and uMotionMode == 7 strings, embers, and barn lighting", () => {
+  const luthier = getResonanceFragmentSource('luthiers-grain', 'auto');
+  assert.match(luthier, /float luthierGrainHeight\(/);
+  assert.match(luthier, /vec3 grainN =/);
+  assert.match(luthier, /float marquetryInlay =/);
+  assert.match(luthier, /float tapLine =/);
+  assert.match(luthier, /float holeVoid =/);
+  assert.match(luthier, /GRAIN_OCTAVES/);
+
+  const comp = getComposite5LayerFragmentSource('auto');
+  assert.match(comp, /uMotionMode == 7/);
+  assert.match(comp, /vec3 stringHarmonics =/);
+  assert.match(comp, /float barnShaft =/);
+  assert.match(comp, /vec3 hearthEmber =/);
+});

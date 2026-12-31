@@ -268,6 +268,27 @@ export function getQualityDefines(tier: QualityTier, shaderId: ResonanceShaderId
         : tier === 'light'
           ? '#define MAX_ITERS 720\n'
           : '#define MAX_ITERS 960\n';
+
+    case 'mycelial-canopy':
+      return tier === 'crisp'
+        ? '#define MAX_STEPS 82\n#define MARCH_EPS 0.0018\n'
+        : tier === 'light'
+          ? '#define MAX_STEPS 38\n#define MARCH_EPS 0.0044\n'
+          : '#define MAX_STEPS 58\n#define MARCH_EPS 0.0026\n';
+
+    case 'honmoon-arena':
+      return tier === 'crisp'
+        ? '#define HONMOON_DETAIL 1.0\n#define HONMOON_RINGS 4\n'
+        : tier === 'light'
+          ? '#define HONMOON_DETAIL 0.72\n#define HONMOON_RINGS 3\n'
+          : '#define HONMOON_DETAIL 0.90\n#define HONMOON_RINGS 4\n';
+
+    case 'luthiers-grain':
+      return tier === 'crisp'
+        ? '#define GRAIN_OCTAVES 3\n'
+        : tier === 'light'
+          ? '#define GRAIN_OCTAVES 2\n'
+          : '#define GRAIN_OCTAVES 3\n';
   }
 }
 
@@ -2123,6 +2144,643 @@ void main() {
 }
 `;
 
+// Shader 15: Mycelial Canopy (Antique Mycology Botanical 3D SDF: Ivory Gill Vaults + KIFS Budding + Backlit SSS)
+export const MYCELIAL_CANOPY_FRAGMENT_SOURCE = `
+// 3D Raymarched Mycelial Canopy — Monumental botanical mushroom-cap fractals with radial gill pleats & KIFS budding
+float mycHash21(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+
+float mycSmin(float a, float b, float k) {
+  float h = clamp(0.5 + 0.5 * (b - a) / max(k, 1e-4), 0.0, 1.0);
+  return mix(b, a, h) - k * h * (1.0 - h);
+}
+
+float mycFloorY(vec2 xz) {
+  float swell = 0.16 * sin(xz.x * 0.62 + xz.y * 0.38)
+    + 0.11 * cos(xz.y * 0.74 - xz.x * 0.52)
+    + 0.04 * sin(xz.x * 1.9 - xz.y * 1.7);
+  float hyphalRoot = pow(0.5 + 0.5 * sin(xz.x * 2.3 + cos(xz.y * 1.8)), 3.0) * 0.035;
+  return -1.48 + swell + hyphalRoot;
+}
+
+// Compact 2-level KIFS mini-cap budding cluster SDF around stems & cap rims
+float mycBuddingMiniCap(vec3 bp, float sScale) {
+  vec3 p = bp * sScale;
+  float r = length(p.xz);
+  float y = p.y;
+  float capR = 0.24;
+  float rn = r / capR;
+  float dome = 0.13 * (1.0 - 0.88 * clamp(rn * rn, 0.0, 1.3));
+  float under = -0.02 + 0.07 * (1.0 - clamp(rn, 0.0, 1.1));
+  float midY = 0.5 * (dome + under);
+  float halfH = max(0.012, 0.5 * (dome - under));
+  float dCap = length(max(vec2(r - capR, abs(y - midY) - halfH), 0.0))
+    + min(max(r - capR, abs(y - midY) - halfH), 0.0) - 0.012;
+  float dStem = max(length(p.xz) - 0.055, max(-y - 0.22, y - 0.02));
+  return mycSmin(dCap, dStem, 0.025) / sScale;
+}
+
+// Evaluates a single mushroom-cap fractal unit in local floor-anchored cell space
+float mycSingleMushroom(
+  vec3 p,
+  vec2 cellCenter,
+  vec2 cellId,
+  float bassBreath,
+  out vec4 matMasks
+) {
+  // matMasks: x=capTop, y=gills, z=stem, w=capThicknessDist
+  matMasks = vec4(0.0, 0.0, 0.0, 1.0);
+  float h1 = mycHash21(cellId);
+  float h2 = mycHash21(cellId * 1.73 + vec2(11.3, 5.7));
+
+  float H = mix(1.98, 2.74, h1);
+  float R = mix(1.06, 1.44, h2) * (1.0 + 0.095 * bassBreath);
+  float baseFloor = mycFloorY(cellCenter);
+  vec3 m = vec3(p.x - cellCenter.x, p.y - baseFloor, p.z - cellCenter.y);
+
+  // Fast cylindrical bounding volume early-out in open air (keeps ANGLE/D3D11 marches brisk)
+  float xzDist = length(m.xz);
+  float cylBound = max(xzDist - (R + 0.32), abs(m.y - H * 0.52) - (H * 0.62 + 0.35));
+  if (cylBound > 0.32) {
+    return cylBound * 0.92;
+  }
+
+  vec2 leanDir = vec2(cos(h1 * 6.28318), sin(h1 * 6.28318)) * mix(0.07, 0.24, h2);
+  vec2 topOffset = leanDir * (sin(2.5) * 0.65 + 0.35);
+
+  // Fibrous twisted curved stipe (stem)
+  float u = clamp(m.y / H, 0.0, 1.0);
+  vec2 spine = leanDir * (sin(u * 2.5) * 0.65 + u * u * 0.35);
+  vec2 stemRel = m.xz - spine;
+  float stemR = 0.145 + 0.115 * pow(1.0 - u, 2.3) + 0.045 * pow(u, 3.0);
+  float stemPhi = atan(stemRel.y, stemRel.x) + m.y * (1.35 * (h1 - 0.5));
+  float stemFlute = 0.008 * cos(stemPhi * 14.0);
+  float dStemRad = length(stemRel) - (stemR + stemFlute);
+  float dStem = max(dStemRad, max(-m.y - 0.18, m.y - (H + 0.06)));
+
+  // Smooth domed hyperbolic/parabolic cap + underside cathedral vault
+  vec3 c = vec3(m.x - topOffset.x, m.y - H, m.z - topOffset.y);
+  float rc = length(c.xz);
+  float rn = rc / R;
+  float domeY = 0.50 * R * (1.0 - 0.90 * pow(clamp(rn, 0.0, 1.28), 1.66));
+  float underY = -0.10 * R + 0.28 * R * (1.0 - clamp(rn, 0.0, 1.15));
+  float midY = 0.5 * (domeY + underY);
+  float halfH = max(0.018, 0.5 * (domeY - underY));
+
+  float dRad = rc - R;
+  float dVert = abs(c.y - midY) - halfH;
+  float dCapShell = length(max(vec2(dRad, dVert), 0.0)) + min(max(dRad, dVert), 0.0) - 0.024;
+
+  // Fine radial sinusoidal gill pleats & intermediate lamellulae underneath cap
+  float gillPhi = atan(c.z, c.x) + h2 * 6.28318;
+  float primaryGill = 0.5 + 0.5 * cos(gillPhi * 36.0 + 0.28 * sin(gillPhi * 6.0));
+  float secondaryGill = 0.5 + 0.5 * cos(gillPhi * 72.0);
+  float gillPattern = mix(primaryGill, max(primaryGill, secondaryGill * 0.78), smoothstep(0.36, 0.74, rn));
+  float underZone = smoothstep(midY + 0.025, underY + 0.02, c.y)
+    * smoothstep(0.14, 0.28, rn)
+    * smoothstep(1.03, 0.90, rn);
+  float gillRelief = underZone * gillPattern * (0.046 + 0.018 * bassBreath);
+  float dCap = (dCapShell - gillRelief) * 0.72;
+
+  // Recursive 2-level KIFS scale-folded budding mini-caps along stem collar & cap rim
+  float dBuds = 1e4;
+  if (cylBound < 0.22) {
+    // 6-fold radial stem-base budding cluster + second scale-folded octave
+    const float sectorA = 6.2831853 / 6.0;
+    float aStem = atan(m.z, m.x);
+    float rStemBud = length(m.xz);
+    float aFold = abs(mod(aStem + sectorA * 0.5, sectorA) - sectorA * 0.5);
+    vec3 budLocal1 = vec3(rStemBud * cos(aFold) - 0.30, m.y - 0.42, rStemBud * sin(aFold));
+    float dBud1 = mycBuddingMiniCap(budLocal1, 1.35);
+    vec3 budLocal2 = vec3(abs(budLocal1.x) - 0.16, budLocal1.y - 0.10, abs(budLocal1.z) - 0.09);
+    float dBud2 = mycBuddingMiniCap(budLocal2, 2.55);
+    dBuds = min(dBud1, dBud2);
+
+    // 10-fold cap-rim budding shelf clinging along the upper brim
+    const float sectorRim = 6.2831853 / 10.0;
+    float aRim = atan(c.z, c.x) + h1 * 3.14159;
+    float aRimFold = abs(mod(aRim + sectorRim * 0.5, sectorRim) - sectorRim * 0.5);
+    vec3 rimLocal = vec3(rc * cos(aRimFold) - R * 0.94, c.y - underY - 0.04, rc * sin(aRimFold));
+    dBuds = min(dBuds, mycBuddingMiniCap(rimLocal, 1.95));
+  }
+
+  float dCapStem = mycSmin(dCap, dStem, 0.085);
+  float dUnit = mycSmin(dCapStem, dBuds, 0.042);
+
+  // Semantic masks for ivory gills, smoked amber cap dome, fibrous stem, and thin backlit gill transmittance
+  float isCapTop = smoothstep(0.05, -0.02, abs(c.y - domeY)) * step(dCap - 0.04, dStem);
+  float isGill = underZone * smoothstep(0.06, 0.0, dCap - dUnit);
+  float isStem = smoothstep(0.04, -0.02, dStem - dCap);
+  float topThick = max(domeY - c.y, 0.0);
+  matMasks = vec4(isCapTop, isGill, isStem, topThick);
+
+  return dUnit;
+}
+
+float mycelialCanopySDF(
+  vec3 p,
+  float bassBreath,
+  out vec4 outMasks,
+  out float outFloorMask
+) {
+  const vec2 S = vec2(4.4, 4.4);
+  vec2 idA = floor(p.xz / S + 0.5);
+  vec2 centerA = idA * S;
+
+  vec2 idB = floor(p.xz / S) + 0.5;
+  vec2 centerB = idB * S;
+
+  vec4 masksA, masksB;
+  float dA = mycSingleMushroom(p, centerA, idA, bassBreath, masksA);
+  float dB = mycSingleMushroom(p, centerB, idB, bassBreath, masksB);
+
+  float dFungi = mycSmin(dA, dB, 0.14);
+  outMasks = dA < dB ? masksA : masksB;
+
+  float dFloor = (p.y - mycFloorY(p.xz)) * 0.85;
+  float dTotal = mycSmin(dFungi, dFloor, 0.24);
+  outFloorMask = smoothstep(0.18, -0.05, dFloor - dFungi);
+  return dTotal;
+}
+
+vec3 calcMycelialNormal(vec3 p, float bassBreath) {
+  vec4 m;
+  float fm;
+  vec2 e = vec2(0.0024, -0.0024);
+  float d1 = mycelialCanopySDF(p + e.xyy, bassBreath, m, fm);
+  float d2 = mycelialCanopySDF(p + e.yyx, bassBreath, m, fm);
+  float d3 = mycelialCanopySDF(p + e.yxy, bassBreath, m, fm);
+  float d4 = mycelialCanopySDF(p + e.xxx, bassBreath, m, fm);
+  gSurfCurvature = clamp(((d1 + d2 + d3 + d4) - 4.0 * gHitDist) / (4.0 * 0.0024), -1.4, 1.4);
+  return normalize(e.xyy * d1 + e.yyx * d2 + e.yxy * d3 + e.xxx * d4);
+}
+
+void main() {
+  vec2 uv = (gl_FragCoord.xy - 0.5 * uResolution.xy) / min(uResolution.x, uResolution.y);
+  float motion = (1.0 - uReducedMotion * 0.55);
+  float bassBreath = uBass * 0.62 * motion + uBeat * 0.18 * motion;
+
+  // Unhurried forest cathedral camera gliding beneath & between glowing ivory gill vaults
+  float camZ = uMotionTravel * 1.15;
+  float camX = 0.52 * sin(camZ * 0.22) + uMotionCurve.x * 0.58;
+  float floorCam = mycFloorY(vec2(camX, camZ));
+  float camY = floorCam + 0.64 + 0.12 * sin(uMotionPhase * 0.30);
+  vec3 ro = vec3(camX, camY, camZ);
+
+  // Gentle SDF collision cushion keeps camera gliding cleanly past stipes & low caps
+  vec4 cushionM;
+  float cushionF;
+  float dCam = mycelialCanopySDF(ro, bassBreath, cushionM, cushionF);
+  if (dCam < 0.36) {
+    float dx = mycelialCanopySDF(ro + vec3(0.04, 0.0, 0.0), bassBreath, cushionM, cushionF)
+      - mycelialCanopySDF(ro - vec3(0.04, 0.0, 0.0), bassBreath, cushionM, cushionF);
+    float dz = mycelialCanopySDF(ro + vec3(0.0, 0.0, 0.04), bassBreath, cushionM, cushionF)
+      - mycelialCanopySDF(ro - vec3(0.0, 0.0, 0.04), bassBreath, cushionM, cushionF);
+    vec2 pushDir = normalize(vec2(dx, dz) + vec2(1e-4, 0.0));
+    ro.xz += pushDir * (0.38 - dCam);
+  }
+
+  float aheadZ = camZ + 2.4;
+  float aheadX = 0.52 * sin(aheadZ * 0.22) + uMotionCurve.x * 0.45;
+  float lookY = ro.y + 0.44 + 0.10 * cos(uMotionPhase * 0.26) + uMotionCurve.y * 0.22;
+  vec3 ta = vec3(aheadX, lookY, aheadZ);
+
+  float bank = clamp(uMotionRoll * 0.14 - (aheadX - ro.x) * 0.05, -0.18, 0.18);
+  vec3 upVec = normalize(vec3(sin(bank), cos(bank), 0.0));
+  vec3 ww = normalize(ta - ro);
+  vec3 uu = normalize(cross(ww, upVec));
+  vec3 vv = cross(uu, ww);
+  vec3 rd = normalize(uv.x * uu + uv.y * vv + 1.38 * ww);
+
+  float t = 0.08;
+  bool hit = false;
+  vec3 hitPos = vec3(0.0);
+  vec4 masks = vec4(0.0);
+  float floorMask = 0.0;
+
+  for (int i = 0; i < MAX_STEPS; i++) {
+    vec3 p = ro + rd * t;
+    float d = mycelialCanopySDF(p, bassBreath, masks, floorMask);
+    if (d < MARCH_EPS * (1.0 + t * 0.18)) {
+      hit = true;
+      hitPos = p;
+      gHitDist = d;
+      break;
+    }
+    if (t > 17.0) break;
+    t += max(d * 0.80, 0.0022);
+  }
+
+  // Deep mossy obsidian night forest background haze
+  vec3 nightMoss = mix(uColorGround, mix(uColorGround, vec3(0.025, 0.044, 0.032), 0.45), 0.52);
+  vec3 canopyTopGlow = mix(uColorMid * 0.35, uColorAccent * 0.18, clamp(rd.y * 0.8 + 0.2, 0.0, 1.0));
+  vec3 col = mix(nightMoss, canopyTopGlow, smoothstep(-0.15, 0.72, rd.y) * 0.42);
+
+  if (hit) {
+    vec3 geomN = calcMycelialNormal(hitPos, bassBreath);
+    vec3 keyDir = length(uMotionLightDir) > 0.1
+      ? normalize(vec3(uMotionLightDir.x * 0.65, abs(uMotionLightDir.y) * 0.72 + 0.36, uMotionLightDir.z * 0.65))
+      : normalize(vec3(0.45, 0.82, 0.36));
+
+    // Botanical mineral material zoning: carved ivory gills, smoked amber domes, mossy obsidian floor, fibrous stipes
+    vec3 smokedAmber = mix(uColorMid, vec3(0.44, 0.28, 0.14), 0.34);
+    vec3 carvedIvory = mix(uColorHighlight, vec3(0.92, 0.87, 0.76), 0.38);
+    vec3 mossyFloor = mix(uColorGround * 1.15, mix(uColorMid, vec3(0.10, 0.18, 0.12), 0.42), 0.36);
+    vec3 fibrousStipe = mix(uColorMid * 0.78, carvedIvory * 0.72, 0.45);
+
+    vec3 baseAlbedo = smokedAmber;
+    baseAlbedo = mix(baseAlbedo, carvedIvory, clamp(masks.y, 0.0, 1.0));
+    baseAlbedo = mix(baseAlbedo, fibrousStipe, clamp(masks.z * (1.0 - masks.y), 0.0, 1.0));
+    baseAlbedo = mix(baseAlbedo, mossyFloor, clamp(floorMask, 0.0, 1.0));
+
+    // Fibrous longitudinal stipe grain & velvety porous cap tooth via texScale/bumpStrength
+    float texScale = mix(8.6, 13.5, clamp(masks.y + masks.z * 0.5, 0.0, 1.0));
+    float bumpAmp = mix(0.068, 0.044, masks.y);
+    float baseRough = mix(0.74, 0.52, masks.y * 0.75 + masks.x * 0.25);
+
+    ResSurfaceResponse surf = resSurfaceMaterial(
+      hitPos,
+      t,
+      geomN,
+      rd,
+      keyDir,
+      1.0,
+      texScale,
+      bumpAmp,
+      baseAlbedo,
+      baseRough,
+      mix(10.0, 22.0, masks.y)
+    );
+    vec3 n = surf.normal;
+
+    float rawDiff = dot(n, keyDir);
+    float wrapDiff = clamp((rawDiff + 0.28) / 1.28, 0.0, 1.0);
+    float coolSkyFill = clamp(0.5 - 0.5 * n.y, 0.0, 1.0) * 0.24;
+    vec3 halfVec = normalize(keyDir - rd);
+    float spec = pow(max(0.0, dot(n, halfVec)), surf.specPow)
+      * (0.16 + 0.22 * uHigh)
+      * (1.0 - surf.roughness * 0.45);
+    float rim = pow(1.0 - max(0.0, dot(-rd, n)), 2.8);
+
+    // Warm backlit gill translucency: raking top light transmitting softly downward through thin ivory gill pleats
+    float capThinness = exp(-max(masks.w, 0.0) * 5.2);
+    float upwardLook = smoothstep(-0.18, 0.68, dot(rd, keyDir) * 0.55 + rd.y * 0.65);
+    float gillTrans = masks.y * capThinness * (0.38 + 0.62 * upwardLook) * (0.58 + 0.36 * uBass + 0.28 * uBeat);
+    vec3 amberSubsurface = mix(uColorAccent, vec3(0.96, 0.68, 0.30), 0.42);
+
+    vec3 lit = mix(uColorGround, surf.albedo, (wrapDiff * 0.82 + 0.14) * surf.ao);
+    lit += mix(uColorMid, vec3(0.14, 0.26, 0.22), 0.45) * coolSkyFill * surf.ao;
+    lit += amberSubsurface * (gillTrans * 0.54 + rim * masks.y * 0.26) + surf.sssGlow * (0.75 + 0.65 * masks.y);
+    lit += uColorHighlight * (spec * 0.55 + rim * (0.18 + 0.22 * uHigh) * (1.0 - floorMask * 0.6));
+    lit += uColorAccent * (pow(rim, 2.2) * (0.12 + 0.28 * uBeat) * (0.35 + 0.65 * masks.y));
+
+    float fog = exp(-t * 0.145);
+    col = mix(nightMoss, lit, fog);
+  }
+
+  col = col / (1.0 + col * 0.18);
+  col *= smoothstep(1.38, 0.34, length(uv));
+  fragColor = vec4(col, 1.0);
+}
+`;
+
+// Shader 16: Honmoon Arena (2D Analytical Cymatic Seal + Faceted Prism Blades with 4-tap RGSS + fwidth AA)
+export const HONMOON_ARENA_FRAGMENT_SOURCE = `
+${RESONANCE_2D_SOFT_KNEE_GLSL}
+// Harmonized mother-of-pearl spectrum (soft rose-pink, ice blue, pale jade, warm champagne-gold — never garish RGB)
+vec3 honmoonPearlSpectrum(float t) {
+  vec3 a = vec3(0.82, 0.82, 0.84);
+  vec3 b = vec3(0.14, 0.09, 0.13);
+  vec3 d = vec3(0.02, 0.32, 0.56);
+  return clamp(a + b * cos(6.2831853 * (t + d)), 0.0, 1.0);
+}
+
+vec3 evalHonmoonSeal(
+  vec2 uv,
+  float px,
+  float motion,
+  float breathe,
+  float foldAngle,
+  float chorusMix,
+  float bassDrop,
+  out float filamentMask
+) {
+  vec2 p = uv - uMotionCurve * 0.07;
+  float r = length(p);
+  float theta = atan(p.y, p.x);
+
+  // 8-fold Honmoon angular symmetry fold for faceted spirit-blade & prism architecture
+  const float sector = 3.14159265 / 4.0;
+  float rotTheta = theta - foldAngle;
+  float af = abs(mod(rotTheta + sector * 0.5, sector) - sector * 0.5);
+  float sectorAlt = sign(sin(rotTheta * 4.0));
+  vec2 fp = vec2(r * cos(af), r * sin(af));
+
+  // Scale-coupled Chladni-style nodal cymatic rings (fwidth AA keeps concentric wave lines razor-sharp)
+  float rScaled = r * (2.85 - 0.14 * uBass * motion);
+  float nMode = 3.0 + 1.25 * uBass * motion + 0.18 * sin(uMotionPhase * 0.35);
+  float mMode = 4.0 + floor(0.5 + 1.5 * uMid * motion) * 2.0;
+  float cymaticWave = cos(nMode * rScaled * 3.14159265 - breathe) * cos(mMode * af)
+    - 0.72 * cos(mMode * rScaled * 1.5707963 + breathe * 0.5) * cos(nMode * af * 2.0);
+  float cymFw = max(fwidth(cymaticWave), 0.012);
+  float cymWidth = max(0.055 - 0.016 * uHigh, cymFw * 1.35);
+  float cymaticLine = smoothstep(cymWidth + cymFw * 0.55, max(0.0, cymWidth * 0.15), abs(cymaticWave))
+    * smoothstep(0.06, 0.16, r)
+    * smoothstep(0.62, 0.32, r);
+
+  // Concentric Honmoon barrier seal rings with subtle 8-fold harmonic scalloping
+  float scallop = 0.010 * cos(rotTheta * 8.0) * (0.4 + 0.6 * uLowMid * motion);
+  float rInner = abs(r - (0.145 + 0.012 * uBass * motion + scallop * 0.5));
+  float rMid = abs(r - (0.295 + 0.018 * uBass * motion - scallop));
+  float rOuter = abs(r - (0.455 + 0.020 * uBass * motion + scallop * 0.8));
+  float ringDist = min(rInner, min(rMid, rOuter));
+  float ringFw = max(fwidth(ringDist), px * 1.05);
+  float sealRings = smoothstep(px * 1.65 + ringFw * 0.90, 0.0, ringDist);
+
+  // Faceted diamond / prism spirit-blade folds radiating cleanly from the central barrier seal
+  vec2 bladeCoord = vec2(fp.x - (0.265 + 0.016 * uBass * motion), fp.y);
+  float bladeKite = (abs(bladeCoord.x) * 0.68 + abs(bladeCoord.y) * 1.68) - (0.138 + 0.018 * uMid * motion);
+  float bladeFw = max(fwidth(bladeKite), px * 1.0);
+  float bladeEdge = smoothstep(px * 1.55 + bladeFw * 0.85, 0.0, abs(bladeKite))
+    * smoothstep(0.11, 0.16, r);
+  float bladeFacet = smoothstep(0.012, -0.048, bladeKite) * smoothstep(0.11, 0.18, r);
+
+  // Secondary interlocking needle diamond ribs between main prism blades
+  vec2 subBladeCoord = vec2(fp.x - 0.395, fp.y - 0.092 * sin(sector * 0.5));
+  float subKite = (abs(subBladeCoord.x) * 0.92 + abs(subBladeCoord.y) * 1.85) - 0.068;
+  float subFw = max(fwidth(subKite), px * 1.0);
+  float subEdge = smoothstep(px * 1.35 + subFw * 0.85, 0.0, abs(subKite))
+    * smoothstep(0.60, 0.44, r);
+
+  // Fine woven diamond Honmoon seal filigree lattice inside the main barrier zone
+  vec2 diagUv = vec2(fp.x + fp.y, fp.x - fp.y) * (8.5 * HONMOON_DETAIL);
+  float latCell = min(abs(fract(diagUv.x) - 0.5), abs(fract(diagUv.y) - 0.5)) / (8.5 * HONMOON_DETAIL);
+  float latFw = max(fwidth(latCell), px * 1.0);
+  float innerLattice = smoothstep(px * 1.15 + latFw * 0.9, 0.0, latCell)
+    * smoothstep(0.13, 0.20, r)
+    * smoothstep(0.47, 0.33, r);
+
+  // Sharp central crystal diamond core
+  float coreDiamond = (abs(fp.x) * 1.15 + abs(fp.y) * 1.15) - (0.072 + 0.010 * uBeat * motion);
+  float coreFw = max(fwidth(coreDiamond), px * 1.0);
+  float coreEdge = smoothstep(px * 1.5 + coreFw * 0.85, 0.0, abs(coreDiamond));
+  float coreFill = smoothstep(0.010, -0.028, coreDiamond);
+
+  // Deep midnight indigo-obsidian base + subtle sapphire faceted prism body
+  vec3 indigoGround = mix(uColorGround, vec3(0.020, 0.028, 0.074), 0.48);
+  vec3 sapphireFacet = mix(uColorMid, vec3(0.14, 0.23, 0.48), 0.38);
+
+  // Harmonized Golden Honmoon (Verse) -> Mother-of-Pearl Spectrum (Chorus / Peak Energy)
+  vec3 honmoonGold = mix(uColorAccent, vec3(0.95, 0.79, 0.44), 0.40);
+  vec3 pearlSpec = honmoonPearlSpectrum(
+    rotTheta * 0.3183 + r * 1.25 - uMotionPhase * 0.12 + sectorAlt * 0.08
+  );
+  vec3 pearlIvory = mix(pearlSpec, mix(uColorHighlight, vec3(0.97, 0.93, 0.89), 0.38), 0.32);
+
+  vec3 lineTone = mix(honmoonGold, pearlIvory, chorusMix * 0.84);
+  vec3 facetTint = mix(honmoonGold * 0.56, pearlSpec * 0.86, chorusMix * 0.90);
+
+  // Restrained crimson-magenta undertone pulse strictly during heavy bass drops / tension swells
+  vec3 crimsonDrop = vec3(0.60, 0.13, 0.36);
+
+  float facetLight = clamp(0.45 + 0.35 * cos(af * 6.0 - uMotionRoll) + 0.20 * sectorAlt, 0.12, 1.0);
+  float sealFieldGlow = exp(-abs(r - 0.32) * 7.2) * (0.14 + 0.16 * uEnergy + 0.10 * uLowMid);
+
+  vec3 col = indigoGround;
+  col = mix(col, sapphireFacet, clamp(sealFieldGlow + bladeFacet * 0.34, 0.0, 0.65));
+  col += crimsonDrop * (bassDrop * (bladeFacet * 0.26 + exp(-abs(r - 0.28) * 6.0) * 0.22));
+  col += facetTint * (bladeFacet * facetLight * (0.20 + 0.26 * chorusMix + 0.12 * uHigh));
+  col += mix(uColorMid, lineTone, 0.55) * (innerLattice * (0.22 + 0.16 * uLowMid));
+  col += lineTone * (cymaticLine * (0.48 + 0.24 * uMid + 0.16 * uHigh));
+
+  // Primary etched Honmoon gold / pearl rims (razor crisp, damped gently by soft-knee in main)
+  float primaryRim = clamp(sealRings + bladeEdge * 0.92 + subEdge * 0.72 + coreEdge * 0.95, 0.0, 1.0);
+  float rimLift = 0.76 + 0.22 * uHigh + 0.24 * uBeat;
+  col = mix(col, lineTone * rimLift, primaryRim * 0.88);
+  col += mix(honmoonGold, pearlIvory, 0.55) * (coreFill * (0.28 + 0.36 * uBeat + 0.18 * chorusMix));
+
+  // Subtle outward halo strictly clinging to primary lines
+  float rimHalo = (exp(-ringDist * 68.0) + exp(-abs(bladeKite) * 62.0) * 0.65)
+    * (0.09 + 0.14 * uEnergy + 0.12 * uBeat);
+  col += mix(lineTone, crimsonDrop, bassDrop * 0.35) * rimHalo;
+
+  float arenaMask = smoothstep(1.18, 0.28, r);
+  col *= arenaMask;
+  filamentMask = clamp(primaryRim * 0.90 + cymaticLine * 0.42, 0.0, 1.0) * arenaMask;
+  return col;
+}
+
+void main() {
+  float minDim = min(uResolution.x, uResolution.y);
+  vec2 uv = (gl_FragCoord.xy - 0.5 * uResolution.xy) / minDim;
+
+  float motion = (1.0 - uReducedMotion * 0.55);
+  float breathe = uMotionPhase * 0.62 * motion + uBass * 0.55 * motion;
+  float foldAngle = uMotionRoll * 0.85 + uMid * 0.22 * motion;
+  float chorusMix = smoothstep(0.24, 0.74, clamp(uEnergy * 0.76 + uHighMid * 0.28 + uBeat * 0.14, 0.0, 1.0));
+  float bassDrop = smoothstep(0.56, 0.92, uBass) * (0.45 + 0.55 * uBeat);
+
+  float px = 1.0 / minDim;
+  float fm1, fm2, fm3, fm4;
+  vec3 col = 0.25 * (
+    evalHonmoonSeal(uv + vec2( 0.125, -0.375) * px, px, motion, breathe, foldAngle, chorusMix, bassDrop, fm1) +
+    evalHonmoonSeal(uv + vec2(-0.125,  0.375) * px, px, motion, breathe, foldAngle, chorusMix, bassDrop, fm2) +
+    evalHonmoonSeal(uv + vec2( 0.375,  0.125) * px, px, motion, breathe, foldAngle, chorusMix, bassDrop, fm3) +
+    evalHonmoonSeal(uv + vec2(-0.375, -0.125) * px, px, motion, breathe, foldAngle, chorusMix, bassDrop, fm4)
+  );
+  float filamentMask = 0.25 * (fm1 + fm2 + fm3 + fm4);
+
+  col = res2dSoftKnee(col);
+  float edgeGuard = mix(1.0, 0.38, filamentMask);
+  fragColor = vec4(col, edgeGuard);
+}
+`;
+
+// Shader 17: Luthier's Grain (Procedural Soundboard Woodgrain, Inlaid Marquetry Rosette & Chladni Tap-Tone Ripples)
+export const LUTHIERS_GRAIN_FRAGMENT_SOURCE = `
+${RESONANCE_2D_SOFT_KNEE_GLSL}
+float lutHash21(vec2 p) {
+  p = fract(p * vec2(127.1, 311.7));
+  p += dot(p, p + 41.37);
+  return fract(p.x * p.y);
+}
+
+float lutNoise2D(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float a = lutHash21(i);
+  float b = lutHash21(i + vec2(1.0, 0.0));
+  float c = lutHash21(i + vec2(0.0, 1.0));
+  float d = lutHash21(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+float lutFbm(vec2 p) {
+  float sum = 0.0;
+  float amp = 0.55;
+  const mat2 rotOct = mat2(0.80, -0.60, 0.60, 0.80);
+  for (int i = 0; i < GRAIN_OCTAVES; i++) {
+    sum += amp * lutNoise2D(p);
+    p = rotOct * p * 2.07 + vec2(7.3, 13.1);
+    amp *= 0.48;
+  }
+  return sum;
+}
+
+vec2 lutRot(vec2 p, float a) {
+  float c = cos(a), s = sin(a);
+  return vec2(c * p.x - s * p.y, s * p.x + c * p.y);
+}
+
+// Evaluates continuous spruce/cedar woodgrain heightfield + natural chestnut knot deflection
+float luthierGrainHeight(vec2 gp, out float knotMask) {
+  float w1 = lutFbm(gp * vec2(1.35, 3.1) + vec2(2.4, -1.7));
+  float w2 = lutFbm(gp * vec2(3.8, 7.6) + vec2(w1 * 1.4, -w1 * 0.9));
+
+  // Organic non-tiling chestnut knots gently deflecting surrounding growth rings
+  vec2 k1 = gp - vec2(-0.56, 0.34);
+  vec2 k2 = gp - vec2(0.49, -0.32);
+  float dK1 = length(vec2(k1.x * 1.15, k1.y * 1.55));
+  float dK2 = length(vec2(k2.x * 1.25, k2.y * 1.40));
+  float deflect = 0.14 * exp(-dK1 * dK1 * 14.0) - 0.11 * exp(-dK2 * dK2 * 18.0);
+  knotMask = clamp(exp(-dK1 * dK1 * 42.0) * 0.85 + exp(-dK2 * dK2 * 48.0) * 0.72, 0.0, 1.0);
+
+  // Domain-warped concentric spruce / cedar growth rings + subtle medullary silk rays
+  float pithDist = length(vec2(gp.x * 0.44 - 0.16, gp.y * 1.12 + 0.58)) + w1 * 0.22 + w2 * 0.075 + deflect;
+  float ringPhase = pithDist * 30.0 + sin(pithDist * 11.0 + w1 * 3.0) * 0.35;
+  float earlyLate = pow(0.5 + 0.5 * sin(ringPhase), 1.65);
+  float medRay = (0.5 + 0.5 * sin(gp.y * 46.0 + w1 * 5.2)) * 0.14;
+  return clamp(earlyLate * 0.82 + medRay + w2 * 0.18, 0.0, 1.0);
+}
+
+vec3 evalLuthiersGrain(
+  vec2 uv,
+  float px,
+  float motion,
+  vec2 boardCenter,
+  float boardAngle,
+  vec3 keyDir,
+  out float filamentMask
+) {
+  vec2 p = lutRot(uv - boardCenter, boardAngle);
+  float r = length(p);
+  float theta = atan(p.y, p.x);
+
+  // Slow infinite-feeling drift across the soundboard grain (distinct from rosette parallax anchor)
+  vec2 grainUv = p + vec2(uMotionTravel * 0.018, -uMotionTravel * 0.011);
+  float knotMask = 0.0;
+  float h0 = luthierGrainHeight(grainUv, knotMask);
+  float kUnused = 0.0;
+  const float bumpEps = 0.0045;
+  float hx = luthierGrainHeight(grainUv + vec2(bumpEps, 0.0), kUnused);
+  float hy = luthierGrainHeight(grainUv + vec2(0.0, bumpEps), kUnused);
+  vec3 grainN = normalize(vec3((h0 - hx) / bumpEps * 0.042, (h0 - hy) / bumpEps * 0.042, 1.0));
+
+  // Hand-rubbed beeswax satin wood tones (warm spruce, cedar, smoked walnut knots — zero cold void)
+  vec3 walnutDark = mix(uColorGround, vec3(0.085, 0.048, 0.024), 0.45);
+  vec3 honeySpruce = mix(uColorHighlight, vec3(0.86, 0.72, 0.48), 0.42);
+  vec3 warmCedar = mix(uColorMid, vec3(0.46, 0.27, 0.14), 0.38);
+  vec3 chestnutKnot = mix(walnutDark, warmCedar * 0.72, 0.42);
+
+  vec3 woodCol = mix(warmCedar, honeySpruce, smoothstep(0.18, 0.88, h0));
+  woodCol = mix(woodCol, chestnutKnot, knotMask * 0.76);
+
+  // Symmetrical Luthier Marquetry Rosette & Dark Sound-Hole Void
+  float holeR = 0.148 + 0.007 * uBass * motion;
+  float rFw = max(fwidth(r), px * 1.1);
+  float holeVoid = smoothstep(holeR + rFw * 1.4, holeR - rFw * 0.9, r);
+  float holeBevel = smoothstep(px * 3.0 + rFw, 0.0, abs(r - holeR));
+
+  // Concentric purfling rings in raw bone inlay & smoked walnut
+  float purfInner = abs(r - (holeR + 0.022));
+  float purfMidIn = abs(r - (holeR + 0.038));
+  float purfMidOut = abs(r - (holeR + 0.084));
+  float purfOuter = abs(r - (holeR + 0.100));
+  float purfDist = min(min(purfInner, purfMidIn), min(purfMidOut, purfOuter));
+  float purfFw = max(fwidth(purfDist), px * 1.0);
+  float purfLine = smoothstep(px * 1.45 + purfFw * 0.85, 0.0, purfDist);
+
+  // Herringbone / chevron marquetry band (36-fold integer symmetry -> zero seam at +/-pi)
+  float bandMask = smoothstep(holeR + 0.038, holeR + 0.044, r) * smoothstep(holeR + 0.084, holeR + 0.078, r);
+  float chevWave = fract(theta * 5.72957795 + sign(r - (holeR + 0.061)) * (r - (holeR + 0.061)) * 36.0) - 0.5;
+  float chevTile = abs(chevWave) - 0.25;
+  float chevFw = max(fwidth(chevTile), 0.02);
+  float marquetryInlay = smoothstep(-chevFw, chevFw, chevTile) * bandMask;
+
+  vec3 boneInlay = mix(uColorHighlight, vec3(0.92, 0.85, 0.72), 0.45);
+  vec3 beeswaxAmber = mix(uColorAccent, vec3(0.86, 0.56, 0.22), 0.38);
+  vec3 marqDark = mix(walnutDark, warmCedar * 0.65, 0.45);
+  vec3 marqBandCol = mix(marqDark, mix(boneInlay, beeswaxAmber, 0.34), marquetryInlay);
+
+  woodCol = mix(woodCol, marqBandCol, bandMask * 0.88);
+  woodCol = mix(woodCol, boneInlay, purfLine * 0.86);
+
+  // Gentle Chladni-inspired tap-tone ripple lines blooming outward across the soundboard on bass resonance
+  float tapFreq = 13.5 + 3.2 * uBass * motion;
+  float tapWave = sin(r * tapFreq - uMotionPhase * 0.74 * motion)
+    * (0.72 + 0.28 * cos(theta * 2.0 + 0.22 * sin(theta * 4.0)));
+  float tapFw = max(fwidth(tapWave), 0.015);
+  float tapLine = smoothstep(0.085 + tapFw * 0.65, 0.0, abs(tapWave))
+    * smoothstep(holeR + 0.095, holeR + 0.18, r)
+    * smoothstep(1.12, 0.42, r);
+  float tapStrength = (0.18 + 0.58 * clamp(uBass * 0.82 + uBeat * 0.38, 0.0, 1.0)) * motion;
+
+  // Late-afternoon barn-window directional key light + beeswax satin sheen (zero metallic mirror glare)
+  float wrapDiff = clamp((dot(grainN, keyDir) + 0.44) / 1.44, 0.0, 1.0);
+  float bounceFill = clamp(0.5 - 0.5 * grainN.y, 0.0, 1.0) * 0.22;
+  vec3 halfV = normalize(keyDir + vec3(0.0, 0.0, 1.0));
+  float waxSatin = pow(max(0.0, dot(grainN, halfV)), 12.0) * (0.10 + 0.14 * uHigh) * (1.0 - holeVoid);
+
+  // Subtle afternoon sun-column warmth slanting gently across the soundboard
+  float windowBeam = smoothstep(-0.65, 0.85, dot(uv, normalize(vec2(0.72, 0.69))));
+  vec3 sunTint = mix(vec3(1.0, 0.90, 0.74), beeswaxAmber, 0.26);
+
+  vec3 col = woodCol * (0.34 + 0.66 * wrapDiff * sunTint + bounceFill * vec3(0.92, 0.74, 0.48));
+  col += beeswaxAmber * (waxSatin * (0.45 + 0.55 * windowBeam));
+  col += mix(boneInlay, beeswaxAmber, 0.52) * (tapLine * tapStrength * 0.42);
+  col += beeswaxAmber * (holeBevel * (0.24 + 0.16 * uMid));
+
+  // Warm shadowed acoustic sound-hole cavity with faint deep-amber body resonance
+  vec3 cavityCol = mix(walnutDark * 0.58, warmCedar * 0.28, exp(-r * 9.0) * (0.25 + 0.35 * uBass));
+  col = mix(col, cavityCol, holeVoid);
+
+  float hearthVignette = smoothstep(1.36, 0.32, length(uv));
+  col = mix(walnutDark * 0.62, col, hearthVignette);
+  filamentMask = clamp(purfLine * 0.80 + marquetryInlay * bandMask * 0.45 + tapLine * tapStrength * 0.40, 0.0, 1.0);
+  return col;
+}
+
+void main() {
+  float minDim = min(uResolution.x, uResolution.y);
+  vec2 uv = (gl_FragCoord.xy - 0.5 * uResolution.xy) / minDim;
+
+  float motion = (1.0 - uReducedMotion * 0.55);
+  vec2 boardCenter = uMotionCurve * 0.06 + vec2(0.020 * sin(uMotionTravel * 0.22), 0.014 * cos(uMotionTravel * 0.17));
+  float boardAngle = uMotionRoll * 0.35;
+  vec3 keyDir = length(uMotionLightDir) > 0.1
+    ? normalize(mix(vec3(0.64, 0.56, 0.52), uMotionLightDir, 0.38))
+    : normalize(vec3(0.64, 0.56, 0.52));
+
+  float px = 1.0 / minDim;
+  float fm1, fm2, fm3, fm4;
+  vec3 col = 0.25 * (
+    evalLuthiersGrain(uv + vec2( 0.125, -0.375) * px, px, motion, boardCenter, boardAngle, keyDir, fm1) +
+    evalLuthiersGrain(uv + vec2(-0.125,  0.375) * px, px, motion, boardCenter, boardAngle, keyDir, fm2) +
+    evalLuthiersGrain(uv + vec2( 0.375,  0.125) * px, px, motion, boardCenter, boardAngle, keyDir, fm3) +
+    evalLuthiersGrain(uv + vec2(-0.375, -0.125) * px, px, motion, boardCenter, boardAngle, keyDir, fm4)
+  );
+  float filamentMask = 0.25 * (fm1 + fm2 + fm3 + fm4);
+
+  col = res2dSoftKnee(col);
+  float edgeGuard = mix(1.0, 0.46, filamentMask);
+  fragColor = vec4(col, edgeGuard);
+}
+`;
+
 // Unified 5-Layer Stage Compositor driven by the Shared Motion Conductor:
 // Layer 1 (Field 0.2–0.3x) + Layer 2 (Fractals 1.0x) + Layer 3 (Ribbons 1.1–1.2x elastic/trailing)
 // + Layer 4 (Dust 1.35–1.6x brisk foreground with velocity stretch) + Layer 5 (Sweeping Lighting)
@@ -2161,8 +2819,36 @@ void evalLayer1Field(vec2 uv, float motion, out vec3 fieldHaze, out vec3 distant
   float roomVeil = smoothstep(1.25, 0.12, r) * (0.08 + 0.08 * hazeWave + 0.06 * uEnergy + 0.05 * uHighMid);
   float fieldWarmth = clamp(0.18 * uLowMid + 0.24 * uHighMid, 0.0, 0.34);
   vec3 fieldBase = mix(uColorGround, uColorMid, 0.55 + 0.35 * hazeWave);
+  if (uMotionMode == 5) {
+    // Deep mossy-obsidian forest floor haze bias for Mycelial Canopy
+    fieldBase = mix(fieldBase, vec3(0.032, 0.056, 0.040), 0.34);
+  } else if (uMotionMode == 6) {
+    // Deep midnight indigo-obsidian arena void for Honmoon Arena
+    fieldBase = mix(fieldBase, vec3(0.022, 0.030, 0.082), 0.46);
+  } else if (uMotionMode == 7) {
+    // Deep smoked walnut & warm hearth-umber dusk haze for Luthier's Grain (never cold pure black)
+    fieldBase = mix(fieldBase, vec3(0.088, 0.048, 0.024), 0.52);
+  }
   vec3 fieldWarm = mix(fieldBase, mix(uColorAccent, uColorHighlight, 0.35), fieldWarmth * smoothstep(1.15, 0.15, r));
+  if (uMotionMode == 7) {
+    fieldWarm = mix(fieldBase, vec3(0.24, 0.14, 0.06), (0.35 + 0.35 * fieldWarmth) * smoothstep(1.18, 0.18, r));
+  }
   fieldHaze = fieldWarm * (depthHalo + roomVeil);
+
+  if (uMotionMode == 6) {
+    // Faint, delicate woven diamond Honmoon barrier lattice curving softly overhead into distant arena haze
+    vec2 domeUv = vec2(
+      fieldUv.x / (1.0 + max(0.0, fieldUv.y) * 0.42),
+      fieldUv.y * 0.86 - 0.11 * dot(fieldUv, fieldUv)
+    );
+    vec2 latCoord = vec2(domeUv.x + domeUv.y, domeUv.x - domeUv.y) * 5.2 + vec2(uMotionTravel * 0.06, -uMotionTravel * 0.04);
+    float latDist = min(abs(fract(latCoord.x) - 0.5), abs(fract(latCoord.y) - 0.5));
+    float latticeWeb = smoothstep(0.032, 0.004, latDist);
+    float overheadFade = smoothstep(-0.42, 0.52, fieldUv.y) * smoothstep(1.22, 0.24, r);
+    float chorusGlow = smoothstep(0.24, 0.74, clamp(uEnergy * 0.76 + uHighMid * 0.28, 0.0, 1.0));
+    vec3 barrierTint = mix(uColorAccent, mix(uColorHighlight, vec3(0.74, 0.86, 0.96), 0.45), chorusGlow * 0.72);
+    fieldHaze += barrierTint * (latticeWeb * overheadFade * (0.14 + 0.16 * uEnergy + 0.10 * uLowMid));
+  }
 
   // Distant multi-plane parallax starfield with subtle dissolving exposure trails (honors Starfield toggle)
   distantStars = vec3(0.0);
@@ -2174,6 +2860,8 @@ void evalLayer1Field(vec2 uv, float motion, out vec3 fieldHaze, out vec3 distant
       starFlow = fieldUv / rField;
     } else if (uMotionMode == 2) {
       starFlow = vec2(fieldUv.y, -fieldUv.x) / rField;
+    } else if (uMotionMode == 5 || uMotionMode == 6 || uMotionMode == 7) {
+      starFlow = normalize(vec2(0.14 * sin(uMotionPhase * 0.32), 1.0));
     } else {
       starFlow = normalize(vec2(-0.83, 0.55));
     }
@@ -2197,6 +2885,10 @@ void evalLayer1Field(vec2 uv, float motion, out vec3 fieldHaze, out vec3 distant
         // Spiral: gentle celestial swirl
         vec2 sw = compRot(fieldUv, uMotionPhase * (0.04 + fl * 0.015) * motion);
         p = sw * (4.4 + fl * 2.2) + vec2(fl * 8.13, -fl * 6.41);
+      } else if (uMotionMode == 5 || uMotionMode == 6 || uMotionMode == 7) {
+        // Canopy / Honmoon / Hearth: distant spores, arena dust, or cabin embers lifting slowly
+        vec2 drift = vec2(sin(uMotionPhase * 0.15 + fl) * 0.08, -starTravel * (0.20 + fl * 0.06));
+        p = fieldUv * (4.8 + fl * 2.1) + drift + vec2(fl * 11.7, fl * 4.9);
       } else {
         // Orbit / Plate: calm heavy parallax pan
         vec2 drift = vec2(uMotionPhase * 0.018 * (fl + 1.0), -uMotionPhase * 0.012 * (fl + 1.0));
@@ -2235,13 +2927,101 @@ void evalLayer1Field(vec2 uv, float motion, out vec3 fieldHaze, out vec3 distant
   }
 }
 
-// Layer 3 — Ribbons (1.1x–1.2x parallax, elastic/trailing): delicate brass-and-silk arcs banking into curveOffset, rollVel & mid lift
+// Layer 3 — Ribbons (1.1x–1.2x parallax, elastic/trailing): delicate brass-and-silk arcs or mycelial hyphal filaments
 vec3 evalLayer3Ribbons(vec2 uv, float motion) {
   // Trailing lag delta + banking tilt coupled directly to the Motion Conductor & mid harmonic lift
   vec2 lagDelta = (uMotionCurve - uMotionRibbonLag) * (uParallax.y * 0.62);
   float midLean = (uLowMid - uHighMid) * 0.11 * motion;
   float bankTilt = uMotionRibbonRoll * 0.32 + clamp(uMotionRollVel * 0.16, -0.34, 0.34) + midLean;
   vec2 ribUv = compRot(uv - uMotionCurve * (uParallax.y * 0.20) + lagDelta, bankTilt);
+
+  if (uMotionMode == 5) {
+    // Branching mycelial nerve filaments weaving softly beneath/between caps and pulsing on mid harmonics
+    float tFlow = uMotionPhase * 0.38 * motion;
+    float midPulse = (0.28 + 0.72 * clamp(uLowMid * 0.55 + uHighMid * 0.55, 0.0, 1.0)) * motion;
+    float xWarp = ribUv.x * 3.1 + sin(ribUv.y * 4.5 - tFlow * 0.65) * 0.42;
+    float yStem1 = -0.30 + 0.10 * sin(xWarp * 1.4 + tFlow * 0.9) + 0.05 * cos(xWarp * 3.1 - tFlow * 1.3) * midPulse;
+    float yStem2 = -0.18 + 0.14 * cos(xWarp * 1.15 - tFlow * 0.7 + 1.4) + 0.06 * sin(xWarp * 2.8 + tFlow * 1.1) * midPulse;
+    float yBranch = -0.06 + 0.18 * sin(xWarp * 2.2 + tFlow * 0.8 + sin(ribUv.x * 5.0) * 0.6);
+
+    float dHypha1 = abs(ribUv.y - yStem1);
+    float dHypha2 = abs(ribUv.y - yStem2);
+    float dBranch = abs(ribUv.y - yBranch);
+
+    float hCore1 = smoothstep(0.0046, 0.0006, dHypha1) * (0.24 + 0.26 * uLowMid + 0.18 * uBeat);
+    float hVeil1 = exp(-dHypha1 * 48.0) * (0.06 + 0.18 * uLowMid);
+    float hCore2 = smoothstep(0.0040, 0.0006, dHypha2) * (0.20 + 0.26 * uHighMid + 0.14 * uEnergy);
+    float hVeil2 = exp(-dHypha2 * 52.0) * (0.05 + 0.16 * uHighMid);
+    float hCore3 = smoothstep(0.0032, 0.0005, dBranch) * (0.14 + 0.22 * uMid);
+
+    float veilFade = smoothstep(0.95, 0.24, abs(ribUv.x)) * smoothstep(0.68, -0.45, ribUv.y);
+    vec3 warmIvory = mix(uColorHighlight, uColorAccent, 0.36);
+    vec3 faintCeladon = mix(uColorHighlight, vec3(0.54, 0.76, 0.64), 0.44);
+    vec3 mycoFilaments = warmIvory * (hCore1 + hVeil1) + faintCeladon * (hCore2 + hVeil2 + hCore3);
+    return mycoFilaments * veilFade;
+  }
+
+  if (uMotionMode == 6) {
+    // Honmoon Arena: Three synchronized liquid-light spirit-blade arc ribbons (Rumi, Mira, Zoey)
+    float rH = length(ribUv);
+    float thetaH = atan(ribUv.y, ribUv.x);
+    float sweepBase = uMotionPhase * 0.56 * motion + uMid * 0.42 * motion;
+    float midSwirl = (0.018 + 0.052 * uMid * motion) * sin(thetaH * 3.0 - uMotionPhase * 0.85);
+    float bassRippleH = sin(rH * 10.0 - uMotionPhase * 1.15) * (0.012 * uBass + 0.008 * uBeat) * motion;
+
+    vec3 triRibbons = vec3(0.0);
+    vec3 tint0 = mix(uColorAccent, vec3(0.96, 0.83, 0.52), 0.42);
+    vec3 tint1 = mix(uColorHighlight, vec3(0.90, 0.70, 0.82), 0.46);
+    vec3 tint2 = mix(uColorHighlight, vec3(0.68, 0.87, 0.94), 0.46);
+
+    for (int idx = 0; idx < 3; idx++) {
+      float fi = float(idx);
+      float arcHead = sweepBase + fi * 2.0943951 + 0.18 * sin(uMotionPhase * 0.4 + fi * 2.1);
+      float arcPos = fract((arcHead - thetaH) / 6.2831853);
+      float tailTaper = pow(max(1.0 - arcPos / 0.58, 0.0), 2.1) * smoothstep(0.0, 0.032, arcPos) * step(arcPos, 0.58);
+
+      float rOrbit = 0.34 + fi * 0.068 + 0.026 * uBass * motion + midSwirl * (1.0 - fi * 0.2) + bassRippleH;
+      float dArc = abs(rH - rOrbit);
+      float coreLine = smoothstep(0.0046, 0.0007, dArc) * (0.30 + 0.24 * uHighMid + 0.22 * uBeat);
+      float silkVeil = exp(-dArc * 52.0) * (0.08 + 0.22 * uMid + 0.12 * uEnergy);
+
+      vec3 bladeTint = idx == 0 ? tint0 : (idx == 1 ? tint1 : tint2);
+      triRibbons += bladeTint * (coreLine + silkVeil) * tailTaper;
+    }
+
+    float arenaMask = smoothstep(0.14, 0.26, rH) * smoothstep(0.76, 0.46, rH);
+    return triRibbons * arenaMask;
+  }
+
+  if (uMotionMode == 7) {
+    // Luthier's Grain: Plucked acoustic string harmonics — taut warm bronze-and-gut catenary arcs
+    float pluckAmp = (0.14 + 0.86 * clamp(uMid * 0.62 + uLowMid * 0.35 + uHighMid * 0.35 + uBeat * 0.22, 0.0, 1.0)) * motion;
+    float xSpan = clamp((ribUv.x + 0.90) / 1.80, 0.0, 1.0);
+    float endEnvelope = sin(xSpan * 3.14159265);
+    vec3 bronzeTint = mix(uColorAccent, vec3(0.88, 0.60, 0.26), 0.42);
+    vec3 gutTint = mix(uColorHighlight, vec3(0.95, 0.85, 0.64), 0.44);
+
+    vec3 stringHarmonics = vec3(0.0);
+    for (int idx = 0; idx < 4; idx++) {
+      float fi = float(idx);
+      float yBase = idx == 0 ? -0.34 : (idx == 1 ? -0.16 : (idx == 2 ? 0.16 : 0.34));
+      float archDir = idx < 2 ? 1.0 : -1.0;
+      float catenary = archDir * 0.028 * (ribUv.x * ribUv.x - 0.36);
+      float harmMode = 1.0 + mod(fi, 3.0);
+      float stringWave = sin(xSpan * 3.14159265 * harmMode)
+        * cos(uMotionPhase * (2.4 + fi * 0.85) - fi * 1.25)
+        * 0.022
+        * pluckAmp;
+      float dStr = abs(ribUv.y - (yBase + catenary + stringWave));
+      float strCore = smoothstep(0.0038, 0.0005, dStr) * (0.28 + 0.26 * uMid + 0.20 * uHigh);
+      float strWarmth = exp(-dStr * 58.0) * (0.07 + 0.20 * pluckAmp);
+      vec3 strCol = (idx == 0 || idx == 3) ? bronzeTint : gutTint;
+      stringHarmonics += strCol * (strCore + strWarmth) * (0.45 + 0.55 * endEnvelope);
+    }
+
+    float edgeFade = smoothstep(0.96, 0.54, abs(ribUv.x)) * smoothstep(0.82, 0.42, abs(ribUv.y));
+    return stringHarmonics * edgeFade;
+  }
 
   float r = length(ribUv);
   float theta = atan(ribUv.y, ribUv.x);
@@ -2303,6 +3083,9 @@ vec3 evalLayer4Dust(vec2 uv, float motion) {
     flowDir = shiftedUv / rShift;
   } else if (uMotionMode == 2) {
     flowDir = vec2(shiftedUv.y, -shiftedUv.x) / rShift;
+  } else if (uMotionMode == 5 || uMotionMode == 6 || uMotionMode == 7) {
+    // Upward-rising mycelial spores, arena lightstick motes, or lazy sunlit cabin dust / hearth embers
+    flowDir = normalize(vec2(0.18 * sin(uMotionPhase * 0.36 + shiftedUv.x * 2.2) - uMotionCurve.x * 0.22, 1.0));
   } else {
     flowDir = normalize(vec2(-0.86, 0.50) - uMotionCurve * 0.25);
   }
@@ -2329,6 +3112,15 @@ vec3 evalLayer4Dust(vec2 uv, float motion) {
       // Spiral: rotating multi-depth vortex dust
       vec2 sp = compRot(shiftedUv, uMotionPhase * (0.11 + fl * 0.03) * motion);
       p = sp * (4.4 + fl * 3.2) + vec2(fl * 3.17, fl * 5.29);
+    } else if (uMotionMode == 5 || uMotionMode == 6 || uMotionMode == 7) {
+      // Canopy / Honmoon / Hearth: spores, lightsticks, or sunlit cabin dust rising upward (+Y)
+      float gridScale = uMotionMode == 7 ? (4.4 + fl * 2.8) : (4.8 + fl * 3.2);
+      float riseRate = uMotionMode == 7 ? 0.14 : 0.22;
+      vec2 drift = vec2(
+        0.16 * sin(uMotionPhase * 0.34 + fl * 2.1) + fl * 1.73,
+        -uMotionTravel * (riseRate * uParallax.z / depth) - fl * 2.41
+      );
+      p = shiftedUv * gridScale * (1.0 - 0.03 * uBass * motion / depth) + drift;
     } else {
       // Orbit / Plate: brisk lateral foreground drift coupled to motion travel
       float gridScale = 4.6 + fl * 3.4;
@@ -2368,8 +3160,20 @@ vec3 evalLayer4Dust(vec2 uv, float motion) {
       float trail = crossProfile * tailDissolve * (0.34 + 0.22 * uEnergy + 0.12 * uBass * trebleScale);
 
       float twinkle = 0.58 + 0.42 * sin(uTime * (0.95 + h2 * 1.35) * motion + h1 * 25.0);
-      float intensity = (core * 0.72 + glint * 0.45 + trail) * twinkle * alpha * (0.09 + 0.17 * uHigh * trebleScale + 0.06 * uEnergy) / depth;
-      vec3 tint = mix(uColorHighlight, uColorAccent, fract(h2 * 13.7));
+      float vocalBloom = uMotionMode == 6 ? (0.10 + 0.18 * uHigh * trebleScale + 0.10 * uHighMid + 0.07 * uEnergy) : (0.09 + 0.17 * uHigh * trebleScale + 0.06 * uEnergy);
+      float intensity = (core * 0.72 + glint * 0.45 + trail) * twinkle * alpha * vocalBloom / depth;
+      vec3 moteAccent = uColorAccent;
+      if (uMotionMode == 5) {
+        moteAccent = mix(uColorAccent, vec3(0.54, 0.78, 0.64), smoothstep(0.52, 0.96, fract(h2 * 13.7)));
+      } else if (uMotionMode == 6) {
+        vec3 pearlMote = mix(vec3(0.88, 0.74, 0.84), vec3(0.70, 0.88, 0.96), fract(h1 * 23.1));
+        moteAccent = mix(uColorAccent, pearlMote, smoothstep(0.35, 0.92, fract(h2 * 13.7)) * (0.45 + 0.55 * uEnergy));
+      } else if (uMotionMode == 7) {
+        // Sunlit honey cabin dust & rare warm hearth embers
+        vec3 hearthEmber = vec3(0.92, 0.46, 0.18);
+        moteAccent = mix(uColorAccent, hearthEmber, smoothstep(0.72, 0.98, fract(h2 * 13.7)));
+      }
+      vec3 tint = mix(uColorHighlight, moteAccent, fract(h2 * 13.7));
       dust += tint * intensity;
     }
   }
@@ -2459,16 +3263,42 @@ void main() {
     float vpGlow = exp(-length(uv - uMotionCurve * 0.28) * 2.3) * (0.030 + 0.068 * uBass + 0.052 * uEnergy);
     col += mix(uColorMid, uColorHighlight, 0.38) * (vpGlow * uLightingWeight * exp(-heroLuma * 2.2));
 
+    if (uMotionMode == 6) {
+      // Sweeping arena rim beams & pearlescent prism sheen kept crisp via shadow-pocket damping
+      float beamSweep = sin(uMotionPhase * 0.46 * motion + uMotionRoll * 0.8) * 0.48;
+      vec2 beamDirL = normalize(vec2(0.52 + beamSweep * 0.35, 0.85));
+      vec2 beamDirR = normalize(vec2(-0.52 + beamSweep * 0.35, 0.85));
+      float coneL = pow(max(0.0, dot(normalize(uv - vec2(-0.62, -0.68)), beamDirL)), 9.0);
+      float coneR = pow(max(0.0, dot(normalize(uv - vec2(0.62, -0.68)), beamDirR)), 9.0);
+      float beamMask = (coneL + coneR) * exp(-heroLuma * 1.45) * (0.045 + 0.065 * uEnergy + 0.055 * uBeat);
+      vec3 prismBeamTint = mix(uColorAccent, vec3(0.78, 0.86, 0.96), smoothstep(0.24, 0.74, uEnergy));
+      col += prismBeamTint * (beamMask * uLightingWeight);
+    } else if (uMotionMode == 7) {
+      // Late-afternoon barn-window directional sun shaft + creamy amber bounce warmth
+      float sunAngle = dot(uv - uMotionCurve * 0.14, normalize(vec2(0.68, 0.73)));
+      float barnShaft = exp(-abs(dot(uv - vec2(0.18, 0.20), normalize(vec2(-0.73, 0.68)))) * 3.6)
+        * smoothstep(-0.35, 0.75, sunAngle);
+      vec3 amberBounce = mix(uColorHighlight, vec3(0.95, 0.76, 0.44), 0.45);
+      col += amberBounce * (barnShaft * (0.045 + 0.042 * uBass + 0.032 * uHigh) * uLightingWeight);
+    }
+
     // Curve-coupled optical vignette framing the chamber
     float vignette = mix(1.0, smoothstep(1.48, 0.40, edgeDist), 0.34 * uLightingWeight);
     col *= vignette;
   }
 
-  // Soft-knee highlight compression preserves dark/midtone mood while keeping dense luminous peaks under 1.0
-  const float compKnee = 0.74;
-  vec3 compOver = max(col - compKnee, 0.0);
-  col = min(col, compKnee) + (0.26 * compOver) / (0.26 + compOver);
-  col = col / (1.0 + col * 0.06);
+  if (uMotionMode == 6 || uMotionMode == 7) {
+    // Refined ACES Filmic highlight roll-off preserves crisp Honmoon arcs and creamy barn-window woodgrain warmth
+    vec3 acesX = max(col * 1.12, 0.0);
+    col = (acesX * (2.51 * acesX + 0.03)) / (acesX * (2.43 * acesX + 0.59) + 0.14);
+    col = clamp(col, 0.0, 1.0);
+  } else {
+    // Soft-knee highlight compression preserves dark/midtone mood while keeping dense luminous peaks under 1.0
+    const float compKnee = 0.74;
+    vec3 compOver = max(col - compKnee, 0.0);
+    col = min(col, compKnee) + (0.26 * compOver) / (0.26 + compOver);
+    col = col / (1.0 + col * 0.06);
+  }
   fragColor = vec4(col, 1.0);
 }
 `;
@@ -2534,6 +3364,15 @@ export function getResonanceFragmentSource(
     case 'mandelbrot-dive':
       body = MANDELBROT_DIVE_FRAGMENT_SOURCE;
       break;
+    case 'mycelial-canopy':
+      body = MYCELIAL_CANOPY_FRAGMENT_SOURCE;
+      break;
+    case 'honmoon-arena':
+      body = HONMOON_ARENA_FRAGMENT_SOURCE;
+      break;
+    case 'luthiers-grain':
+      body = LUTHIERS_GRAIN_FRAGMENT_SOURCE;
+      break;
   }
 
   const use3dPatina =
@@ -2545,7 +3384,8 @@ export function getResonanceFragmentSource(
     shaderId === 'apollonian-spheres' ||
     shaderId === 'gyroid-tunnel' ||
     shaderId === 'schwarz-p-tunnel' ||
-    shaderId === 'kaleido-torus';
+    shaderId === 'kaleido-torus' ||
+    shaderId === 'mycelial-canopy';
   const patinaHeader = use3dPatina ? `${RESONANCE_SURFACE_PATINA_GLSL}\n` : '';
 
   return `#version 300 es\n${qualityDefines}${COMMON_UNIFORMS_HEADER}\n${patinaHeader}${body}`;

@@ -2,7 +2,7 @@ export type AudioInputMode = 'silent' | 'mic' | 'file' | 'tab';
 
 export type QualityTier = 'auto' | 'crisp' | 'light';
 
-export type MotionMode = 'tunnel' | 'dive' | 'spiral' | 'orbit' | 'plate';
+export type MotionMode = 'tunnel' | 'dive' | 'spiral' | 'orbit' | 'plate' | 'canopy' | 'honmoon' | 'hearth';
 
 export interface LayerWeights {
   field: number;
@@ -51,13 +51,19 @@ export type ResonanceShaderId =
   | 'schwarz-p-tunnel'
   | 'brass-astrolabe'
   | 'kaleido-torus'
-  | 'mandelbrot-dive';
+  | 'mandelbrot-dive'
+  | 'mycelial-canopy'
+  | 'honmoon-arena'
+  | 'luthiers-grain';
 
 export type ResonancePaletteId =
   | 'patina-alabaster'
   | 'obsidian-cinnabar'
   | 'lapis-parchment'
   | 'celadon-pewter'
+  | 'mycelial-amber'
+  | 'golden-honmoon'
+  | 'hearth-spruce'
   | 'antique-gold'
   | 'brushed-silver'
   | 'turquoise-slate'
@@ -267,6 +273,42 @@ export const RESONANCE_SHADERS: readonly ShaderDescriptor[] = [
     formula: 'z_{k+1} = z_k² + c (highp analytic DE carved relief)',
     description: 'Heirloom etched-mineral deep-zoom tour through boundary-hugging Mandelbrot landmarks with gold-leaf ridge inlay.',
     reactiveDescription: 'Bass breathes dive cadence & rim gleam; Mids flow warm harmonic ribbons; Treble lifts raking speculars and dust.',
+  },
+  {
+    id: 'mycelial-canopy',
+    index: 14,
+    keyNumber: 'C',
+    keyCode: 'KeyC',
+    name: 'Mycelial Canopy',
+    shortName: 'Canopy',
+    category: '3D Raymarched SDF',
+    formula: 'KIFS budding caps + radial sinusoidal gill pleats',
+    description: 'Antique botanical mycology cathedral of carved ivory gills, smoked amber domes, mossy stipes, and rising bioluminescent spores.',
+    reactiveDescription: 'Bass breathes vaulted cap expansion & gill depth; Mids pulse branching hyphal filaments; Treble ignites rising spore motes.',
+  },
+  {
+    id: 'honmoon-arena',
+    index: 15,
+    keyNumber: 'A',
+    keyCode: 'KeyA',
+    name: 'Honmoon Arena',
+    shortName: 'Honmoon',
+    category: '2D Analytical',
+    formula: '8-fold Chladni cymatic rings + faceted diamond barrier seal',
+    description: 'Etched golden and mother-of-pearl Honmoon barrier seal with faceted spirit-blade geometry, triple orbital light arcs, and rising arena motes.',
+    reactiveDescription: 'Bass breathes the barrier seal & deep crimson drops; Mids swing triple spirit-blade ribbons; Energy shifts gold into mother-of-pearl.',
+  },
+  {
+    id: 'luthiers-grain',
+    index: 16,
+    keyNumber: 'L',
+    keyCode: 'KeyL',
+    name: "Luthier's Grain",
+    shortName: 'Luthier',
+    category: '2D Analytical',
+    formula: 'Domain-warped fBM spruce rings + Chladni soundboard rosette',
+    description: 'Hand-rubbed spruce & walnut soundboard with concentric growth rings, inlaid bone-and-amber rosette, taut harmonic strings, and sunlit hearth embers.',
+    reactiveDescription: 'Bass swells Chladni tap-tone ripples across the soundboard; Mids pluck vibrating acoustic string harmonics; Treble catches satin grain & cabin dust.',
   },
 ];
 

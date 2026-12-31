@@ -25,6 +25,8 @@ float gDivePhase = 0.0;
 float gDiveZoom = 1.0;
 float gDiveOctaves = 8.0;
 float gPrimaryHitDist = 11.5;
+vec4 gMycMasks = vec4(0.0);
+float gMycFloorMask = 0.0;
 
 mat2 rot2(float a) {
   float c = cos(a);
@@ -352,7 +354,7 @@ float mapDistWithTrap(vec3 p, out float trap) {
   return apollonianEval(p, trap, true);
 }
 
-#else
+#elif REALM_ID == 3
 // --- Kleinian Canyon ---
 float kleinianEval(vec3 p, out float outTrap, bool wantTrap) {
   float zoom = uDiveMix > 0.001 ? mix(1.0, max(gDiveZoom, 1e-4), uDiveMix) : 1.0;
@@ -419,6 +421,185 @@ float mapDistFast(vec3 p) {
 
 float mapDistWithTrap(vec3 p, out float trap) {
   return kleinianEval(p, trap, true);
+}
+
+#else
+// --- Plate V: Mycelial Canopy (Carved Ivory Gill Vaults & KIFS Budding Caps) ---
+float mycHash21A(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+
+float mycSminA(float a, float b, float k) {
+  float h = clamp(0.5 + 0.5 * (b - a) / max(k, 1e-4), 0.0, 1.0);
+  return mix(b, a, h) - k * h * (1.0 - h);
+}
+
+float mycFloorYA(vec2 xz) {
+  // Exact 8.8-unit Z periodicity (k = 2*PI / 8.8) for seamless Infinite Dive wrap
+  float swell = 0.15 * sin(xz.x * 0.713998 + xz.y * 0.713998)
+    + 0.10 * cos(xz.y * 0.713998 - xz.x * 0.713998)
+    + 0.04 * sin(xz.x * 2.141995 - xz.y * 1.427997);
+  float hyphalRoot = pow(0.5 + 0.5 * sin(xz.x * 2.141995 + cos(xz.y * 1.427997)), 3.0) * 0.035;
+  return -1.48 + swell + hyphalRoot;
+}
+
+float mycBuddingMiniCapA(vec3 bp, float sScale) {
+  vec3 p = bp * sScale;
+  float r = length(p.xz);
+  float y = p.y;
+  float capR = 0.24;
+  float rn = r / capR;
+  float dome = 0.13 * (1.0 - 0.88 * clamp(rn * rn, 0.0, 1.3));
+  float under = -0.02 + 0.07 * (1.0 - clamp(rn, 0.0, 1.1));
+  float midY = 0.5 * (dome + under);
+  float halfH = max(0.012, 0.5 * (dome - under));
+  float dCap = length(max(vec2(r - capR, abs(y - midY) - halfH), 0.0))
+    + min(max(r - capR, abs(y - midY) - halfH), 0.0) - 0.012;
+  float dStem = max(length(p.xz) - 0.055, max(-y - 0.22, y - 0.02));
+  return mycSminA(dCap, dStem, 0.025) / sScale;
+}
+
+float mycSingleMushroomA(
+  vec3 p,
+  vec2 cellCenter,
+  vec2 hashId,
+  float capSpanScale,
+  float gillDensity,
+  out vec4 matMasks
+) {
+  matMasks = vec4(0.0, 0.0, 0.0, 1.0);
+  float h1 = mycHash21A(hashId);
+  float h2 = mycHash21A(hashId * 1.73 + vec2(11.3, 5.7));
+
+  float H = mix(1.98, 2.74, h1);
+  float R = mix(1.06, 1.44, h2) * capSpanScale;
+  float baseFloor = mycFloorYA(cellCenter);
+  vec3 m = vec3(p.x - cellCenter.x, p.y - baseFloor, p.z - cellCenter.y);
+
+  float xzDist = length(m.xz);
+  float cylBound = max(xzDist - (R + 0.32), abs(m.y - H * 0.52) - (H * 0.62 + 0.35));
+  if (cylBound > 0.32) {
+    return cylBound * 0.92;
+  }
+
+  vec2 leanDir = vec2(cos(h1 * 6.28318), sin(h1 * 6.28318)) * mix(0.07, 0.24, h2);
+  vec2 topOffset = leanDir * (sin(2.5) * 0.65 + 0.35);
+
+  float u = clamp(m.y / H, 0.0, 1.0);
+  vec2 spine = leanDir * (sin(u * 2.5) * 0.65 + u * u * 0.35);
+  vec2 stemRel = m.xz - spine;
+  float stemR = 0.145 + 0.115 * pow(1.0 - u, 2.3) + 0.045 * pow(u, 3.0);
+  float stemPhi = atan(stemRel.y, stemRel.x) + m.y * (1.35 * (h1 - 0.5));
+  float stemFlute = 0.008 * cos(stemPhi * 14.0);
+  float dStemRad = length(stemRel) - (stemR + stemFlute);
+  float dStem = max(dStemRad, max(-m.y - 0.18, m.y - (H + 0.06)));
+
+  vec3 c = vec3(m.x - topOffset.x, m.y - H, m.z - topOffset.y);
+  float rc = length(c.xz);
+  float rn = rc / R;
+  float domeY = 0.50 * R * (1.0 - 0.90 * pow(clamp(rn, 0.0, 1.28), 1.66));
+  float underY = -0.10 * R + 0.28 * R * (1.0 - clamp(rn, 0.0, 1.15));
+  float midY = 0.5 * (domeY + underY);
+  float halfH = max(0.018, 0.5 * (domeY - underY));
+
+  float dRad = rc - R;
+  float dVert = abs(c.y - midY) - halfH;
+  float dCapShell = length(max(vec2(dRad, dVert), 0.0)) + min(max(dRad, dVert), 0.0) - 0.024;
+
+  float gillPhi = atan(c.z, c.x) + h2 * 6.28318;
+  float primaryGill = 0.5 + 0.5 * cos(gillPhi * (12.0 * gillDensity) + 0.28 * sin(gillPhi * 6.0));
+  float secondaryGill = 0.5 + 0.5 * cos(gillPhi * (24.0 * gillDensity));
+  float gillPattern = mix(primaryGill, max(primaryGill, secondaryGill * 0.78), smoothstep(0.36, 0.74, rn));
+  float underZone = smoothstep(midY + 0.025, underY + 0.02, c.y)
+    * smoothstep(0.14, 0.28, rn)
+    * smoothstep(1.03, 0.90, rn);
+  float gillRelief = underZone * gillPattern * 0.044;
+  float dCap = (dCapShell - gillRelief) * 0.72;
+
+  float dBuds = 1e4;
+  if (cylBound < 0.22) {
+    float budScale = mix(1.18, 0.88, clamp((gillDensity - 2.0) / 2.5, 0.0, 1.0));
+    const float sectorA = 6.2831853 / 6.0;
+    float aStem = atan(m.z, m.x);
+    float rStemBud = length(m.xz);
+    float aFold = abs(mod(aStem + sectorA * 0.5, sectorA) - sectorA * 0.5);
+    vec3 budLocal1 = vec3(rStemBud * cos(aFold) - 0.30, m.y - 0.42, rStemBud * sin(aFold));
+    float dBud1 = mycBuddingMiniCapA(budLocal1, 1.35 * budScale);
+    vec3 budLocal2 = vec3(abs(budLocal1.x) - 0.16, budLocal1.y - 0.10, abs(budLocal1.z) - 0.09);
+    float dBud2 = mycBuddingMiniCapA(budLocal2, 2.55 * budScale);
+    dBuds = min(dBud1, dBud2);
+
+    const float sectorRim = 6.2831853 / 10.0;
+    float aRim = atan(c.z, c.x) + h1 * 3.14159;
+    float aRimFold = abs(mod(aRim + sectorRim * 0.5, sectorRim) - sectorRim * 0.5);
+    vec3 rimLocal = vec3(rc * cos(aRimFold) - R * 0.94, c.y - underY - 0.04, rc * sin(aRimFold));
+    dBuds = min(dBuds, mycBuddingMiniCapA(rimLocal, 1.95 * budScale));
+  }
+
+  float dCapStem = mycSminA(dCap, dStem, 0.085);
+  float dUnit = mycSminA(dCapStem, dBuds, 0.042);
+
+  float isCapTop = smoothstep(0.05, -0.02, abs(c.y - domeY)) * step(dCap - 0.04, dStem);
+  float isGill = underZone * smoothstep(0.06, 0.0, dCap - dUnit);
+  float isStem = smoothstep(0.04, -0.02, dStem - dCap);
+  float topThick = max(domeY - c.y, 0.0);
+  matMasks = vec4(isCapTop, isGill, isStem, topThick);
+
+  return dUnit;
+}
+
+float mycelialEval(vec3 p, out float outTrap, bool wantTrap) {
+  vec3 evalP = uDiveMix > 0.001 ? p - vec3(0.0, 0.0, 8.8 * fract(gDivePhase) * uDiveMix) : p;
+  float capSpanScale = clamp(uScale, 0.65, 1.45);
+  float gillDensity = clamp(uPower, 2.0, 4.5);
+
+  const vec2 S = vec2(4.4, 4.4);
+  vec2 idA = floor(evalP.xz / S + 0.5);
+  vec2 centerA = idA * S;
+  vec2 hashIdA = vec2(idA.x, mod(idA.y, 2.0));
+
+  vec2 idB = floor(evalP.xz / S) + 0.5;
+  vec2 centerB = idB * S;
+  vec2 hashIdB = vec2(idB.x, mod(idB.y - 0.5, 2.0) + 0.5);
+
+  vec4 masksA, masksB;
+  float dA = mycSingleMushroomA(evalP, centerA, hashIdA, capSpanScale, gillDensity, masksA);
+  float dB = mycSingleMushroomA(evalP, centerB, hashIdB, capSpanScale, gillDensity, masksB);
+
+  float dFungi = mycSminA(dA, dB, 0.14);
+  vec4 masks = dA < dB ? masksA : masksB;
+
+  float dFloor = (evalP.y - mycFloorYA(evalP.xz)) * 0.85;
+  float dTotal = mycSminA(dFungi, dFloor, 0.24);
+  float floorMask = smoothstep(0.18, -0.05, dFloor - dFungi);
+
+  if (wantTrap) {
+    gMycMasks = masks;
+    gMycFloorMask = floorMask;
+    float zoneTrap = mix(0.46, 0.92, masks.y);
+    zoneTrap = mix(zoneTrap, 0.62, masks.z * (1.0 - masks.y));
+    zoneTrap = mix(zoneTrap, 0.16, floorMask);
+    outTrap = clamp(zoneTrap, 0.0, 1.0);
+  } else {
+    outTrap = 0.5;
+  }
+
+  return dTotal;
+}
+
+float mapDist(vec3 p) {
+  float unusedTrap;
+  return mycelialEval(p, unusedTrap, false);
+}
+
+float mapDistFast(vec3 p) {
+  return mapDist(p);
+}
+
+float mapDistWithTrap(vec3 p, out float trap) {
+  return mycelialEval(p, trap, true);
 }
 #endif
 `;
@@ -759,9 +940,12 @@ vec3 microNormalGrain(vec3 p, vec3 n, float t, float pixelCone) {
   #elif MATERIAL_ID == 2
   const float texScale = 14.0;
   const float bumpAmp = 0.054;
-  #else
+  #elif MATERIAL_ID == 3
   const float texScale = 13.0;
   const float bumpAmp = 0.082;
+  #else
+  const float texScale = 16.5;
+  const float bumpAmp = 0.072;
   #endif
 
   vec3 gp = p * texScale;
@@ -976,7 +1160,7 @@ float sampleSurfaceHeight(vec3 p, vec3 n, out vec4 outAux, bool wantAux) {
     outAux = vec4(strata, facetA, 0.0, 0.0);
   }
   return 0.42 * strata + 0.40 * (1.0 - facetA) + 0.18 * (1.0 - facetB);
-  #else
+  #elif MATERIAL_ID == 3
   // Basalt Ore: stratified canyon ledges + fractured volcanic rock + recessed metallic veins
   float stratN = fbm3D(vec3(p.x * 3.4, p.y * 12.5, p.z * 3.4));
   float ledges = sin(p.y * 13.0 + stratN * 4.8);
@@ -988,6 +1172,15 @@ float sampleSurfaceHeight(vec3 p, vec3 n, out vec4 outAux, bool wantAux) {
     outAux = vec4(ledges, cracks, rockGrain, 0.0);
   }
   return 0.36 * ledges + 0.46 * (rockGrain * 0.65 + microPit) - 0.38 * veinGroove;
+  #else
+  // Mycelial Ivory: longitudinal fibrous stipe striations + fine organic cap pores
+  float fiber = sin(p.y * 4.2 + fbm3D(vec3(p.x * 16.0, p.y * 3.2, p.z * 16.0)) * 5.2);
+  float pores = gyroid3D(p * 24.0);
+  float velvet = fbm3D(p * 11.5);
+  if (wantAux) {
+    outAux = vec4(fiber, pores, velvet, 0.0);
+  }
+  return 0.42 * fiber + 0.34 * pores + 0.24 * velvet;
   #endif
 }
 
@@ -1074,6 +1267,31 @@ SurfaceMaterialSample evaluateSurfaceMaterial(
     #elif REALM_ID == 2
     vec3 tpA = tp - vec3(0.0, 0.0, 2.0 * ph * realmTexScale);
     vec3 tpB = tp - vec3(0.0, 0.0, 2.0 * (ph - 1.0) * realmTexScale);
+    vec4 aux0;
+    vec4 aux1;
+    float hA = sampleSurfaceHeight(tpA, n, aux0, true);
+    float hB = sampleSurfaceHeight(tpB, n, aux1, true);
+    aux = mix(aux0, aux1, ph);
+    h0 = mix(hA, hB, ph);
+    float hx = mix(
+      sampleSurfaceHeight(tpA + vec3(bumpEps, 0.0, 0.0), n, unusedAux, false),
+      sampleSurfaceHeight(tpB + vec3(bumpEps, 0.0, 0.0), n, unusedAux, false),
+      ph
+    );
+    float hy = mix(
+      sampleSurfaceHeight(tpA + vec3(0.0, bumpEps, 0.0), n, unusedAux, false),
+      sampleSurfaceHeight(tpB + vec3(0.0, bumpEps, 0.0), n, unusedAux, false),
+      ph
+    );
+    float hz = mix(
+      sampleSurfaceHeight(tpA + vec3(0.0, 0.0, bumpEps), n, unusedAux, false),
+      sampleSurfaceHeight(tpB + vec3(0.0, 0.0, bumpEps), n, unusedAux, false),
+      ph
+    );
+    grad = vec3(hx - h0, hy - h0, hz - h0) / max(bumpEps, 1e-5);
+    #elif REALM_ID == 4
+    vec3 tpA = tp - vec3(0.0, 0.0, 8.8 * ph * realmTexScale);
+    vec3 tpB = tp - vec3(0.0, 0.0, 8.8 * (ph - 1.0) * realmTexScale);
     vec4 aux0;
     vec4 aux1;
     float hA = sampleSurfaceHeight(tpA, n, aux0, true);
@@ -1189,7 +1407,7 @@ SurfaceMaterialSample evaluateSurfaceMaterial(
   mat.sssStrength = 0.58;
   mat.sssTint = mix(vec3(0.14, 0.85, 0.78), pal.highlight * 1.25, 0.52);
 
-  #else
+  #elif MATERIAL_ID == 3
   // --- Columnar Basalt & Gilded Ore Veins ---
   float ledges = 0.5 + 0.5 * aux.x;
   float cracks = aux.y;
@@ -1209,6 +1427,41 @@ SurfaceMaterialSample evaluateSurfaceMaterial(
   mat.metallic = mix(0.03, mix(0.02, 0.88, veinMask), texAmt);
   mat.sssStrength = 0.18;
   mat.sssTint = mix(oreCol, vec3(0.92, 0.52, 0.18), 0.5);
+
+  #else
+  // --- Mycelial Ivory (Botanical Ivory Gill Vaults, Smoked Amber Caps & Fibrous Stipes) ---
+  float fiber = 0.5 + 0.5 * aux.x;
+  float pores = 0.5 + 0.5 * aux.y;
+  float velvet = aux.z;
+
+  vec3 smokedCap = mix(pal.mid, vec3(0.42, 0.26, 0.12), 0.34);
+  vec3 ivoryGill = mix(pal.highlight, vec3(0.94, 0.88, 0.76), 0.36);
+  vec3 fibrousStipe = mix(pal.mid * 0.82, ivoryGill * 0.78, 0.42 * fiber);
+  vec3 mossyGround = mix(pal.shadow * 1.15, vec3(0.09, 0.17, 0.11), 0.38);
+
+  #if REALM_ID == 4
+  float gillMask = clamp(gMycMasks.y, 0.0, 1.0);
+  float stemMask = clamp(gMycMasks.z * (1.0 - gillMask), 0.0, 1.0);
+  float floorZone = clamp(gMycFloorMask, 0.0, 1.0);
+  vec3 zoneAlbedo = mix(smokedCap, ivoryGill, gillMask);
+  zoneAlbedo = mix(zoneAlbedo, fibrousStipe, stemMask);
+  zoneAlbedo = mix(zoneAlbedo, mossyGround, floorZone);
+  #else
+  float gillMask = clamp(trap, 0.0, 1.0);
+  float floorZone = 0.0;
+  vec3 zoneAlbedo = mix(smokedCap, ivoryGill, gillMask);
+  #endif
+
+  vec3 texturedCol = zoneAlbedo * mix(0.84, 1.14, 0.55 * velvet + 0.45 * pores);
+  texturedCol = mix(texturedCol, pal.highlight * 1.06, convexWear * 0.18 * (1.0 - floorZone));
+  texturedCol = mix(texturedCol, mossyGround, concaveDust * 0.26);
+
+  mat.albedo = mix(baseAlbedo, texturedCol, texAmt);
+  mat.normal = normalize(n - tangentGrad * (mix(0.015, 0.010, gillMask) * texAmt));
+  mat.roughness = mix(0.76, clamp(mix(0.78, 0.52, gillMask) - ridgeSheen * 0.06, 0.44, 0.94), texAmt);
+  mat.metallic = 0.02;
+  mat.sssStrength = mix(0.14, 0.56, gillMask) * (1.0 - floorZone * 0.85);
+  mat.sssTint = mix(vec3(0.95, 0.66, 0.28), pal.highlight, 0.38);
   #endif
 
   // Curvature-driven patina & edge burnish (always-on natural mineral aging + amplified when uPatina > 0)
@@ -1230,11 +1483,15 @@ SurfaceMaterialSample evaluateSurfaceMaterial(
   vec3 mineralFrost = mix(vec3(0.76, 0.84, 0.88), pal.mid * 0.92, 0.45);
   mat.albedo = mix(mat.albedo, mineralFrost, basePatinaAmt * (0.24 + 0.48 * clamp(uPatina, 0.0, 1.0)));
   mat.roughness = mix(mat.roughness, 0.78, basePatinaAmt * 0.55);
-  #else
+  #elif MATERIAL_ID == 3
   vec3 rustCrust = mix(vec3(0.28, 0.12, 0.08), mix(pal.shadow, vec3(0.58, 0.24, 0.12), 0.55), creviceNoise);
   mat.albedo = mix(mat.albedo, rustCrust, basePatinaAmt * (0.32 + 0.50 * clamp(uPatina, 0.0, 1.0)));
   mat.roughness = mix(mat.roughness, 0.91, basePatinaAmt * 0.65);
   mat.metallic = mix(mat.metallic, 0.04, basePatinaAmt * 0.80);
+  #else
+  vec3 forestLichen = mix(vec3(0.09, 0.18, 0.12), mix(pal.shadow, vec3(0.18, 0.32, 0.20), 0.55), creviceNoise);
+  mat.albedo = mix(mat.albedo, forestLichen, basePatinaAmt * (0.28 + 0.48 * clamp(uPatina, 0.0, 1.0)));
+  mat.roughness = mix(mat.roughness, 0.93, basePatinaAmt * 0.60);
   #endif
 
   // Orbit-trap + curvature varied roughness + geometric specular AA + distance-faded micro-grain

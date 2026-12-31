@@ -1,4 +1,4 @@
-export type RealmId = 'mandelbulb' | 'menger' | 'apollonian' | 'kleinian';
+export type RealmId = 'mandelbulb' | 'menger' | 'apollonian' | 'kleinian' | 'mycelial';
 
 export interface Vec3 {
   x: number;
@@ -15,7 +15,7 @@ export interface FractalParams {
 
 export interface FractalRealm {
   id: RealmId;
-  plate: 'I' | 'II' | 'III' | 'IV';
+  plate: 'I' | 'II' | 'III' | 'IV' | 'V';
   shaderIndex: number;
   name: string;
   subtitle: string;
@@ -153,6 +153,35 @@ export const FRACTAL_REALMS: readonly FractalRealm[] = [
       scale: 'Terrace Fold',
       scaleMin: 0.65,
       scaleMax: 1.45,
+    },
+  },
+  {
+    id: 'mycelial',
+    plate: 'V',
+    shaderIndex: 4,
+    name: 'Mycelial Canopy',
+    subtitle: 'Carved ivory gill vaults and smoked amber caps in mossy mist',
+    formula: 'KIFS(cap) + radial gills',
+    accentHex: '#d69842',
+    spawnPos: {x: 1.08, y: -0.42, z: 2.35},
+    spawnYaw: -0.42,
+    spawnPitch: 0.30,
+    orbitRadius: 2.65,
+    orbitHeight: -0.22,
+    orbitTarget: {x: 0.0, y: 0.35, z: 0.0},
+    defaults: {
+      power: 3.0,
+      scale: 1.0,
+      fog: 0.24,
+      speed: 1.0,
+    },
+    paramLabels: {
+      power: 'Gill & Bud Density',
+      powerMin: 2.0,
+      powerMax: 4.5,
+      scale: 'Canopy Span',
+      scaleMin: 0.72,
+      scaleMax: 1.32,
     },
   },
 ];

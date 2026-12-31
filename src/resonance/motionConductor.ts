@@ -16,7 +16,7 @@ export const DEFAULT_LAYER_VISIBILITY: Readonly<LayerVisibility> = {
 
 export interface MotionState {
   mode: MotionMode;
-  /** Numeric GLSL mode selector: 0=tunnel, 1=dive, 2=spiral, 3=orbit, 4=plate */
+  /** Numeric GLSL mode selector: 0=tunnel, 1=dive, 2=spiral, 3=orbit, 4=plate, 5=canopy, 6=honmoon, 7=hearth */
   modeId: number;
   /** Continuous monotonic harmonic phase (radians) */
   phase: number;
@@ -106,6 +106,12 @@ export function getMotionModeId(mode: MotionMode): number {
       return 3;
     case 'plate':
       return 4;
+    case 'canopy':
+      return 5;
+    case 'honmoon':
+      return 6;
+    case 'hearth':
+      return 7;
   }
 }
 
@@ -269,6 +275,39 @@ export const VISUALIZER_MOTION_PROFILES: Record<ResonanceShaderId, VisualizerMot
     ribbonLag: 2.6,
     layers: {field: 0.38, fractals: 1.0, ribbons: 0.76, dust: 0.78, lighting: 0.76},
     parallax: {field: 0.24, ribbons: 1.16, dust: 1.52},
+  },
+  'mycelial-canopy': {
+    mode: 'canopy',
+    baseSpeed: 0.46,
+    curveAmp: [0.22, 0.12],
+    curveFreq: [0.15, 0.12],
+    rollSpeed: 0.018,
+    bankStrength: 0.14,
+    ribbonLag: 3.1,
+    layers: {field: 0.50, fractals: 1.0, ribbons: 0.56, dust: 0.72, lighting: 0.78},
+    parallax: {field: 0.25, ribbons: 1.15, dust: 1.45},
+  },
+  'honmoon-arena': {
+    mode: 'honmoon',
+    baseSpeed: 0.44,
+    curveAmp: [0.09, 0.07],
+    curveFreq: [0.18, 0.14],
+    rollSpeed: 0.025,
+    bankStrength: 0.16,
+    ribbonLag: 2.7,
+    layers: {field: 0.62, fractals: 1.0, ribbons: 0.84, dust: 0.78, lighting: 0.74},
+    parallax: {field: 0.25, ribbons: 1.15, dust: 1.45},
+  },
+  'luthiers-grain': {
+    mode: 'hearth',
+    baseSpeed: 0.34,
+    curveAmp: [0.07, 0.05],
+    curveFreq: [0.14, 0.11],
+    rollSpeed: 0.012,
+    bankStrength: 0.10,
+    ribbonLag: 2.9,
+    layers: {field: 0.56, fractals: 1.0, ribbons: 0.80, dust: 0.68, lighting: 0.76},
+    parallax: {field: 0.25, ribbons: 1.15, dust: 1.45},
   },
 };
 

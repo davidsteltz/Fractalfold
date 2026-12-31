@@ -963,7 +963,7 @@ export default function App() {
         return;
       }
 
-      // Direct plate selection via keys 1-4
+      // Direct plate selection via keys 1-5
       if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) {
         const plateIdx =
           e.code === 'Digit1'
@@ -974,7 +974,9 @@ export default function App() {
                 ? 2
                 : e.code === 'Digit4'
                   ? 3
-                  : -1;
+                  : e.code === 'Digit5'
+                    ? 4
+                    : -1;
         if (plateIdx >= 0 && FRACTAL_REALMS[plateIdx]) {
           e.preventDefault();
           handleSelectRealm(FRACTAL_REALMS[plateIdx].id);

@@ -58,10 +58,12 @@ function formatAudioTime(seconds?: number): string {
 
 const FEATURED_WHISPER_IDS: readonly ResonanceShaderId[] = [
   'mandelbrot-dive',
+  'luthiers-grain',
+  'honmoon-arena',
+  'mycelial-canopy',
   'schwarz-p-tunnel',
   'brass-astrolabe',
   'kaleido-torus',
-  'gyroid-tunnel',
 ];
 
 const ORRERY_CHAMBER_IDS = new Set<ResonanceShaderId>([
@@ -73,9 +75,20 @@ const ORRERY_CHAMBER_IDS = new Set<ResonanceShaderId>([
   'brass-astrolabe',
   'kaleido-torus',
   'mandelbrot-dive',
+  'mycelial-canopy',
+  'honmoon-arena',
+  'luthiers-grain',
 ]);
 
+const PRESET_CURATED_PALETTES: Partial<Record<ResonanceShaderId, ResonancePaletteId>> = {
+  'mycelial-canopy': 'mycelial-amber',
+  'honmoon-arena': 'golden-honmoon',
+  'luthiers-grain': 'hearth-spruce',
+};
+
 function getPresetBadge(id: ResonanceShaderId): string {
+  if (id === 'luthiers-grain') return '2D Wood';
+  if (id === 'honmoon-arena') return '2D Seal';
   if (id === 'mandelbrot-dive') return '2D + 3D DE';
   if (id === 'brass-astrolabe') return '3D Space';
   if (id === 'gyroid-tunnel' || id === 'schwarz-p-tunnel' || id === 'kaleido-torus') {
@@ -130,6 +143,8 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
   const loopRecorderRef = useRef<LoopRecorderController | null>(null);
   const revokeTimersRef = useRef<number[]>([]);
   const noticeTimerRef = useRef<number>(0);
+  const userLockedPaletteRef = useRef<boolean>(false);
+  const preAutoPaletteRef = useRef<ResonancePaletteId>('patina-alabaster');
 
   // Direct DOM meter refs (compositor-only scaleY/scaleX — zero React re-renders per frame)
   const bassBarRef = useRef<HTMLSpanElement | null>(null);
@@ -324,20 +339,41 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
     }
   }, []);
 
-  const handleSelectShader = useCallback((id: ResonanceShaderId) => {
-    setShaderId(id);
-  }, []);
+  const handleSelectShader = useCallback(
+    (id: ResonanceShaderId) => {
+      if (!userLockedPaletteRef.current && id !== shaderId) {
+        const prevAuto = PRESET_CURATED_PALETTES[shaderId];
+        const nextAuto = PRESET_CURATED_PALETTES[id];
+        if (!prevAuto && nextAuto) {
+          preAutoPaletteRef.current = paletteId;
+          setPaletteId(nextAuto);
+        } else if (nextAuto) {
+          setPaletteId(nextAuto);
+        } else if (prevAuto) {
+          setPaletteId(preAutoPaletteRef.current);
+        }
+      }
+      setShaderId(id);
+    },
+    [shaderId, paletteId],
+  );
 
   const handleCycleShader = useCallback(
     (delta: number) => {
       const idx = RESONANCE_SHADERS.findIndex((s) => s.id === shaderId);
       const nextIdx = (idx + delta + RESONANCE_SHADERS.length) % RESONANCE_SHADERS.length;
-      setShaderId(RESONANCE_SHADERS[nextIdx].id);
+      handleSelectShader(RESONANCE_SHADERS[nextIdx].id);
     },
-    [shaderId],
+    [shaderId, handleSelectShader],
   );
 
+  const handleSelectPalette = useCallback((id: ResonancePaletteId) => {
+    userLockedPaletteRef.current = true;
+    setPaletteId(id);
+  }, []);
+
   const handleCyclePalette = useCallback(() => {
+    userLockedPaletteRef.current = true;
     setPaletteId((prev) => {
       const idx = RESONANCE_PALETTES.findIndex((p) => p.id === prev);
       return RESONANCE_PALETTES[(idx + 1) % RESONANCE_PALETTES.length].id;
@@ -509,7 +545,7 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
     onNavigateToFlight();
   }, [onNavigateToFlight]);
 
-  // Global keyboard shortcuts (1-9, 0, -, =, K, D geometries; [ ] step; P palette; S starfield; G gallery; H controls; F fullscreen; Esc; M; Space)
+  // Global keyboard shortcuts (1-9, 0, -, =, K, D, C, A, L geometries; [ ] step; P palette; S starfield; G gallery; H controls; F fullscreen; Esc; M; Space)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target;
@@ -552,7 +588,7 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
         const matchedShader = RESONANCE_SHADERS.find((s) => s.keyCode === e.code);
         if (matchedShader) {
           e.preventDefault();
-          setShaderId(matchedShader.id);
+          handleSelectShader(matchedShader.id);
           return;
         }
       }
@@ -629,6 +665,7 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
     audioStatus,
     handleCyclePalette,
     handleCycleShader,
+    handleSelectShader,
     handleToggleFullscreen,
     handleNavigateBack,
   ]);
@@ -1203,7 +1240,7 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
                       Orrery, Tunnels &amp; Infinite Dive
                     </span>
                     <span className="text-[10.5px] font-mono-tabular text-[#7a869c]">
-                      Keys 7–=, K, D
+                      Keys 7–=, L, A, C, K, D
                     </span>
                   </div>
 
@@ -1295,7 +1332,7 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
                           type="button"
                           aria-pressed={active}
                           title={pal.subtitle}
-                          onClick={() => setPaletteId(pal.id)}
+                          onClick={() => handleSelectPalette(pal.id)}
                           className={`flex items-center gap-2 px-2.5 py-1.5 text-[11px] rounded-xs font-mono-tabular border text-left transition-colors cursor-pointer focus-visible:outline-1 focus-visible:outline-offset-1 ${
                             active
                               ? 'bg-white/12 border-white/30 text-white font-medium'
@@ -1326,7 +1363,7 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
                           type="button"
                           aria-pressed={active}
                           title={pal.name}
-                          onClick={() => setPaletteId(pal.id)}
+                          onClick={() => handleSelectPalette(pal.id)}
                           className={`flex items-center gap-1.5 px-2 py-1 text-[10.5px] rounded-xs font-mono-tabular border transition-colors cursor-pointer ${
                             active
                               ? 'bg-white/12 border-white/30 text-white font-medium'
@@ -1557,7 +1594,7 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
 
               <span aria-hidden="true" className="h-3.5 w-px bg-white/15 shrink-0" />
 
-              {/* Compact prev/next stepper covering all 14 presets cleanly on every viewport */}
+              {/* Compact prev/next stepper covering all 17 presets cleanly on every viewport */}
               <div className="flex items-center gap-2 text-xs font-mono-tabular min-w-0">
                 <button
                   type="button"
@@ -1582,9 +1619,9 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
                 </button>
               </div>
 
-              {/* Desktop quick-access buttons for featured Tunnels, Starfield & Infinite Dive */}
+              {/* Desktop quick-access buttons for featured Tunnels, Luthier, Canopy, Honmoon & Infinite Dive */}
               <span aria-hidden="true" className="hidden lg:inline-block h-3.5 w-px bg-white/15 shrink-0" />
-              <div className="hidden lg:flex items-center gap-3.5 text-xs font-mono-tabular">
+              <div className="hidden lg:flex items-center gap-3 xl:gap-3.5 text-xs font-mono-tabular">
                 {featuredWhisperPresets.map((s) => {
                   const active = s.id === shaderId;
                   return (

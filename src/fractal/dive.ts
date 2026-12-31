@@ -42,6 +42,8 @@ export function getDiveDurationSeconds(realmId: RealmId): number {
       return 12.5;
     case 'kleinian':
       return 12.5;
+    case 'mycelial':
+      return 11.0;
   }
 }
 
@@ -101,6 +103,9 @@ export function modulateContemplativeDivePhase(rawPhase: number, realmId: RealmI
   } else if (realmId === 'kleinian') {
     a1 = -0.18;
     a2 = 0.06;
+  } else if (realmId === 'mycelial') {
+    a1 = -0.12;
+    a2 = 0.04;
   }
   const warped =
     p + (a1 / twoPi) * Math.sin(twoPi * p) + (a2 / (4 * Math.PI)) * Math.sin(4 * Math.PI * p);
@@ -289,6 +294,33 @@ export function computeInfiniteDiveState(
           pitch: angles.pitch,
           roll,
         },
+      };
+    }
+
+    case 'mycelial': {
+      // Glide smoothly down the central aisle (x ≈ 1.1) beneath ivory gill vaults over exact 8.8-unit wrap period
+      const swayX = (0.18 * Math.sin(theta) + 0.04 * Math.sin(2 * theta)) * rmScale;
+      const swayY = (0.11 * (Math.cos(theta) - 1.0) * 0.5 + 0.03 * Math.sin(2 * theta)) * rmScale;
+      const pos: Vec3 = {
+        x: 1.1 + swayX,
+        y: -0.34 + swayY,
+        z: 2.2,
+      };
+      const yaw = (0.11 * Math.sin(theta) + 0.03 * Math.sin(2 * theta)) * rmScale;
+      const pitch = 0.24 + (0.045 * (Math.cos(theta) - 1.0) * 0.5) * rmScale;
+      const roll = (0.055 * Math.sin(theta) - 0.018 * Math.sin(2 * theta)) * rmScale;
+      return {
+        active: clampedMix > 0.001,
+        mix: clampedMix,
+        phase,
+        zoomScale: 1,
+        genOctaves: 7,
+        crossfade: 0,
+        nextPhase: phase - 1,
+        nextZoomScale: 1,
+        nextOctaves: 7,
+        anchor: {x: 0, y: 0, z: 0},
+        pose: {pos, yaw, pitch, roll},
       };
     }
   }

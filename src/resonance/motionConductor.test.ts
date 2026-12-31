@@ -279,3 +279,51 @@ test('stepMotionConductor applies asymmetric ink-in-water envelopes, 2nd-order s
   assert.ok(Number.isFinite(state.roll) && Math.abs(state.rollVel) < 2.0);
 });
 
+test('Mycelial Canopy binds to canopy motion mode 5 with upward drift and full 5-layer reactivity', () => {
+  const profile = getVisualizerMotionProfile('mycelial-canopy');
+  assert.equal(profile.mode, 'canopy');
+  assert.equal(getMotionModeId('canopy'), 5);
+
+  const state = createMotionState('mycelial-canopy');
+  for (let i = 0; i < 30; i++) {
+    stepMotionConductor(state, 1 / 60, ENERGETIC_BANDS, 'mycelial-canopy', DEFAULT_LAYER_VISIBILITY, false);
+  }
+  assert.equal(state.mode, 'canopy');
+  assert.equal(state.modeId, 5);
+  assert.ok(state.travel > 0.25, 'canopy travel should advance smoothly');
+});
+
+test('Honmoon Arena binds to honmoon motion mode 6 with concert 5-layer parallax and smooth stepping', () => {
+  const profile = getVisualizerMotionProfile('honmoon-arena');
+  assert.equal(profile.mode, 'honmoon');
+  assert.equal(getMotionModeId('honmoon'), 6);
+  assert.equal(profile.parallax.field, 0.25);
+  assert.equal(profile.parallax.ribbons, 1.15);
+  assert.equal(profile.parallax.dust, 1.45);
+
+  const state = createMotionState('honmoon-arena');
+  for (let i = 0; i < 30; i++) {
+    stepMotionConductor(state, 1 / 60, ENERGETIC_BANDS, 'honmoon-arena', DEFAULT_LAYER_VISIBILITY, false);
+  }
+  assert.equal(state.mode, 'honmoon');
+  assert.equal(state.modeId, 6);
+  assert.ok(state.travel > 0.2, 'honmoon travel should advance smoothly');
+});
+
+test("Luthier's Grain binds to hearth motion mode 7 with acoustic 5-layer parallax and warm gentle drift", () => {
+  const profile = getVisualizerMotionProfile('luthiers-grain');
+  assert.equal(profile.mode, 'hearth');
+  assert.equal(getMotionModeId('hearth'), 7);
+  assert.equal(profile.parallax.field, 0.25);
+  assert.equal(profile.parallax.ribbons, 1.15);
+  assert.equal(profile.parallax.dust, 1.45);
+
+  const state = createMotionState('luthiers-grain');
+  for (let i = 0; i < 30; i++) {
+    stepMotionConductor(state, 1 / 60, ENERGETIC_BANDS, 'luthiers-grain', DEFAULT_LAYER_VISIBILITY, false);
+  }
+  assert.equal(state.mode, 'hearth');
+  assert.equal(state.modeId, 7);
+  assert.ok(state.travel > 0.15, 'hearth travel should advance gently');
+});
+
