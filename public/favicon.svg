@@ -1,52 +1,80 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
   <defs>
-    <linearGradient id="brass" x1="8" y1="8" x2="56" y2="56" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#E2C380" />
-      <stop offset="100%" stop-color="#BE964A" />
+    <linearGradient id="brassRing" x1="6" y1="10" x2="58" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E6C988" />
+      <stop offset="50%" stop-color="#C9A45C" />
+      <stop offset="100%" stop-color="#B68D40" />
     </linearGradient>
-    <clipPath id="frontCutoutClip">
-      <circle cx="32" cy="32" r="14.2" />
-      <circle cx="51.6" cy="36.8" r="5.6" />
-    </clipPath>
+
+    <radialGradient id="brassSphere" cx="38%" cy="34%" r="68%">
+      <stop offset="0%" stop-color="#EAD095" />
+      <stop offset="54%" stop-color="#C9A45C" />
+      <stop offset="100%" stop-color="#A88038" />
+    </radialGradient>
+
+    <radialGradient id="brassBead" cx="36%" cy="34%" r="68%">
+      <stop offset="0%" stop-color="#EAD095" />
+      <stop offset="58%" stop-color="#C9A45C" />
+      <stop offset="100%" stop-color="#A88038" />
+    </radialGradient>
+
+    <!-- Mask 1: Back ellipse cut cleanly by central sphere & meridian crossing -->
+    <mask id="maskBackEllipse" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#fff" />
+      <circle cx="32" cy="32" r="12.2" fill="#000" />
+      <path
+        d="M 13.79 15.61 A 24.5 24.5 0 1 1 51.63 46.84"
+        stroke="#000"
+        stroke-width="7.8"
+        stroke-linecap="round"
+      />
+    </mask>
+
+    <!-- Mask 2: Meridian arc cut cleanly by front ellipse crossing -->
+    <mask id="maskMeridian" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#fff" />
+      <circle cx="32" cy="32" r="12.2" fill="#000" />
+      <g transform="rotate(-22 32 32)">
+        <path d="M 60.5 32 A 28.5 9.2 0 0 1 3.5 32" stroke="#000" stroke-width="8.4" stroke-linecap="round" />
+      </g>
+    </mask>
+
+    <!-- Mask 3: Central sphere cut cleanly by front ellipse pass -->
+    <mask id="maskSphere" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#fff" />
+      <g transform="rotate(-22 32 32)">
+        <path d="M 60.5 32 A 28.5 9.2 0 0 1 3.5 32" stroke="#000" stroke-width="8.6" stroke-linecap="round" />
+      </g>
+    </mask>
   </defs>
 
-  <!-- Full-bleed midnight obsidian square -->
-  <rect width="64" height="64" fill="#0D0F14" />
-
-  <!-- 1. Complete primary -22° tilted orbit (seamless vertices) -->
-  <g transform="rotate(-22 32 32)">
-    <ellipse cx="32" cy="32" rx="26.5" ry="8.0" stroke="url(#brass)" stroke-width="4.4" />
-  </g>
-
-  <!-- 2. Secondary partial armillary meridian arc (r=21.2, -136deg to +72deg) -->
-  <!-- x2 = 32 + 21.2*cos(72) = 38.55, y2 = 32 + 21.2*sin(72) = 52.16 -->
-  <path
-    d="M 16.75 17.27 A 21.2 21.2 0 1 1 38.55 52.16"
-    stroke="#0D0F14"
-    stroke-width="6.4"
-    stroke-linecap="round"
-  />
-  <path
-    d="M 16.75 17.27 A 21.2 21.2 0 1 1 38.55 52.16"
-    stroke="#CFA95E"
-    stroke-width="3.6"
-    stroke-linecap="round"
-  />
-
-  <!-- 3. Crisp obsidian cutout + bold central solid brass sphere core -->
-  <circle cx="32" cy="32" r="12.4" fill="#0D0F14" />
-  <circle cx="32" cy="32" r="8.4" fill="url(#brass)" />
-
-  <!-- 4. Front arc of primary -22° orbit passing cleanly in front of core & right meridian -->
-  <g transform="rotate(-22 32 32)">
-    <g clip-path="url(#frontCutoutClip)">
-      <path d="M 58.5 32 A 26.5 8.0 0 0 1 5.5 32" stroke="#0D0F14" stroke-width="8.6" />
+  <!-- 1. Back arc of primary -22° tilted orbit -->
+  <g mask="url(#maskBackEllipse)">
+    <g transform="rotate(-22 32 32)">
+      <path d="M 3.5 32 A 28.5 9.2 0 0 1 60.5 32" stroke="url(#brassRing)" stroke-width="5.2" stroke-linecap="round" />
     </g>
-    <path d="M 58.5 32 A 26.5 8.0 0 0 1 5.5 32" stroke="url(#brass)" stroke-width="4.4" />
   </g>
 
-  <!-- 5. Orbiting brass satellite bead on the lower-right outer arc (+46deg on r=21.2) -->
-  <!-- cx = 32 + 21.2*cos(46) = 46.73, cy = 32 + 21.2*sin(46) = 47.25 -->
-  <circle cx="46.73" cy="47.25" r="5.2" fill="#0D0F14" />
-  <circle cx="46.73" cy="47.25" r="3.2" fill="url(#brass)" />
+  <!-- 2. Secondary armillary meridian arc (r=24.5, -138° to +37°, terminating cleanly before satellite bead) -->
+  <g mask="url(#maskMeridian)">
+    <path
+      d="M 13.79 15.61 A 24.5 24.5 0 1 1 51.63 46.84"
+      stroke="url(#brassRing)"
+      stroke-width="4.5"
+      stroke-linecap="round"
+    />
+  </g>
+
+  <!-- 3. Bold central antique-brass sphere core -->
+  <g mask="url(#maskSphere)">
+    <circle cx="32" cy="32" r="9.6" fill="url(#brassSphere)" />
+  </g>
+
+  <!-- 4. Front arc of primary -22° orbit passing cleanly in front -->
+  <g transform="rotate(-22 32 32)">
+    <path d="M 60.5 32 A 28.5 9.2 0 0 1 3.5 32" stroke="url(#brassRing)" stroke-width="5.2" stroke-linecap="round" />
+  </g>
+
+  <!-- 5. Orbiting brass satellite bead trailing cleanly at +58° on outer meridian arc (r=24.5) -->
+  <circle cx="44.98" cy="52.78" r="4.0" fill="url(#brassBead)" />
 </svg>
