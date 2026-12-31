@@ -19,6 +19,7 @@ import {
 import {
   computeMandelbrotDiveRate,
   createMandelbrotTourState,
+  MANDELBROT_LANDMARKS,
   writeMandelbrotTourState,
 } from './mandelbrotTour';
 import {
@@ -27,6 +28,7 @@ import {
   stepMotionConductor,
 } from './motionConductor';
 import {getResonancePalette} from './palettes';
+import {getCachedReferenceOrbit} from './perturbationOrbit';
 import {
   getComposite5LayerFragmentSource,
   getResonanceFragmentSource,
@@ -85,9 +87,10 @@ interface CompiledProgram {
   locMotionRollVel: WebGLUniformLocation | null;
   locMotionVelocity: WebGLUniformLocation | null;
   locMotionLightDir: WebGLUniformLocation | null;
-  // Mandelbrot Infinite Dive uniforms (null for non-dive shaders)
-  locDiveCenter: WebGLUniformLocation | null;
-  locDiveZoom: WebGLUniformLocation | null;
+  // Mandelbrot Infinite Dive perturbation uniforms (null for non-dive shaders)
+  locOrbitTex: WebGLUniformLocation | null;
+  locOrbitLen: WebGLUniformLocation | null;
+  locDiveScale: WebGLUniformLocation | null;
   locDiveAngle: WebGLUniformLocation | null;
   locDiveMist: WebGLUniformLocation | null;
 }
@@ -163,8 +166,9 @@ function buildCompiledProgram(
     locMotionRollVel: gl.getUniformLocation(program, 'uMotionRollVel'),
     locMotionVelocity: gl.getUniformLocation(program, 'uMotionVelocity'),
     locMotionLightDir: gl.getUniformLocation(program, 'uMotionLightDir'),
-    locDiveCenter: gl.getUniformLocation(program, 'uDiveCenter'),
-    locDiveZoom: gl.getUniformLocation(program, 'uDiveZoom'),
+    locOrbitTex: gl.getUniformLocation(program, 'uOrbitTex'),
+    locOrbitLen: gl.getUniformLocation(program, 'uOrbitLen'),
+    locDiveScale: gl.getUniformLocation(program, 'uDiveScale'),
     locDiveAngle: gl.getUniformLocation(program, 'uDiveAngle'),
     locDiveMist: gl.getUniformLocation(program, 'uDiveMist'),
   };
@@ -336,6 +340,40 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
         return compiled;
       };
 
+      // Lazy RGBA32F reference orbit texture cache (computed once per landmark switch; zero per-frame BigInt)
+      const orbitTextureCache = new Map<number, {tex: WebGLTexture; escapedAt: number}>();
+      const getOrbitTexture = (
+        landmarkIdx: number,
+      ): {tex: WebGLTexture; escapedAt: number} | null => {
+        const cached = orbitTextureCache.get(landmarkIdx);
+        if (cached) return cached;
+        const lm = MANDELBROT_LANDMARKS[landmarkIdx] ?? MANDELBROT_LANDMARKS[0];
+        const orbit = getCachedReferenceOrbit(lm.id, lm.cxDecimal, lm.cyDecimal);
+        const tex = gl.createTexture();
+        if (!tex) return null;
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texImage2D(
+          gl.TEXTURE_2D,
+          0,
+          gl.RGBA32F,
+          orbit.width,
+          orbit.height,
+          0,
+          gl.RGBA,
+          gl.FLOAT,
+          orbit.data,
+        );
+        gl.bindTexture(gl.TEXTURE_2D, null);
+        const entry = {tex, escapedAt: orbit.escapedAt};
+        orbitTextureCache.set(landmarkIdx, entry);
+        return entry;
+      };
+
       let targetA: RenderTarget | null = null;
       let targetB: RenderTarget | null = null;
       let bufferWidth = 0;
@@ -495,11 +533,17 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
           );
         }
 
-        // Mandelbrot Infinite Dive native highp float32 landmark uniforms (no-op for other shaders)
-        if (prog.locDiveCenter) {
-          gl.uniform2f(prog.locDiveCenter, mandelbrotTour.centerX, mandelbrotTour.centerY);
+        // Mandelbrot Infinite Dive Perturbation Theory uniforms + RGBA32F orbit lookup (no-op for other shaders)
+        if (prog.locOrbitTex) {
+          const orbitEntry = getOrbitTexture(mandelbrotTour.landmarkIndex);
+          if (orbitEntry) {
+            gl.activeTexture(gl.TEXTURE0);
+            gl.bindTexture(gl.TEXTURE_2D, orbitEntry.tex);
+            gl.uniform1i(prog.locOrbitTex, 0);
+            if (prog.locOrbitLen) gl.uniform1i(prog.locOrbitLen, orbitEntry.escapedAt);
+          }
         }
-        if (prog.locDiveZoom) gl.uniform1f(prog.locDiveZoom, mandelbrotTour.zoom);
+        if (prog.locDiveScale) gl.uniform1f(prog.locDiveScale, mandelbrotTour.scale);
         if (prog.locDiveAngle) gl.uniform1f(prog.locDiveAngle, mandelbrotTour.angle);
         if (prog.locDiveMist) gl.uniform1f(prog.locDiveMist, mandelbrotTour.mist);
 
@@ -858,6 +902,10 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
         canvas.removeEventListener('webglcontextrestored', onContextRestored);
         destroyRenderTarget(gl, targetA);
         destroyRenderTarget(gl, targetB);
+        for (const entry of orbitTextureCache.values()) {
+          gl.deleteTexture(entry.tex);
+        }
+        orbitTextureCache.clear();
         for (const c of compositeCache.values()) {
           gl.deleteProgram(c.program);
         }

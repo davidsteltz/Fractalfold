@@ -86,7 +86,7 @@ test('stepMotionConductor mutates state in-place with smooth travel, elastic rib
   assert.ok(Math.abs(lightLen - 1.0) < 1e-5);
 });
 
-test('stepMotionConductor strictly clamps dive zoom within highp float32 bounds and respects layer toggles', () => {
+test('stepMotionConductor strictly clamps dive zoom within perturbation bounds and respects layer toggles', () => {
   const state = createMotionState('mandelbrot-dive');
 
   // Even if an oversized zoom is passed, conductor enforces MANDELBROT_MAX_SAFE_ZOOM
@@ -97,11 +97,11 @@ test('stepMotionConductor strictly clamps dive zoom within highp float32 bounds 
     'mandelbrot-dive',
     {field: false, ribbons: false, dust: false, lighting: false},
     false,
-    999_999,
+    1e20,
   );
   assert.equal(state.mode, 'dive');
   assert.equal(state.zoom, MANDELBROT_MAX_SAFE_ZOOM);
-  assert.ok(0.5 * state.scale >= 5e-5, 'scale must stay inside razor-sharp float32 envelope');
+  assert.ok(0.5 * state.scale >= 5e-18, 'scale must stay inside perturbation normal delta bounds');
 
   // After ~1s with toggles off, weights decay smoothly near 0 while Layer 2 Fractals stays 1.0
   for (let i = 0; i < 90; i++) {

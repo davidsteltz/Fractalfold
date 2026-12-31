@@ -52,17 +52,18 @@ test('all 14 shaders produce valid WebGL2 source code with 4-band and Motion Con
   }
 });
 
-test('Mandelbrot Infinite Dive uses explicit native highp float32, tightened DE hairline, and single-layer mist breath', () => {
+test('Mandelbrot Infinite Dive uses Perturbation Theory uOrbitTex lookup, scaled analytic DE hairline, and single-layer mist breath', () => {
   const src = getResonanceFragmentSource('mandelbrot-dive', 'auto');
-  assert.match(src, /uniform highp vec2 uDiveCenter;/);
-  assert.match(src, /uniform highp float uDiveZoom;/);
+  assert.match(src, /uniform highp sampler2D uOrbitTex;/);
+  assert.match(src, /uniform highp float uDiveScale;/);
   assert.match(src, /uniform highp float uDiveAngle;/);
   assert.match(src, /uniform highp float uDiveMist;/);
-  assert.doesNotMatch(src, /uDiveCenterB|uDiveBlend/);
-  assert.match(src, /highp float safeZoom = clamp\(zoom, 0\.25, 9800\.0\);/);
-  assert.match(src, /highp vec2 c = center \+ rotUv \/ safeZoom;/);
-  assert.match(src, /0\.5 \* rLen \* logR \/ dzLen/);
-  assert.match(src, /highp float dePx = de \* safeZoom \* minDim;/);
+  assert.match(src, /uniform int uOrbitLen;/);
+  assert.doesNotMatch(src, /uDiveCenter|uDiveBlend/);
+  assert.match(src, /texelFetch\(uOrbitTex, ivec2\(idx & 63, idx >> 6\), 0\)/);
+  assert.match(src, /highp float safeScale = clamp\(scale, 1e-18, 4\.0\);/);
+  assert.match(src, /highp vec2 dc = rotUv \* safeScale;/);
+  assert.match(src, /\(0\.5 \* rLen \* logR \/ dzHatLen\) \* minDim/);
   assert.match(src, /highp float pxScale = clamp\(minDim \/ 960\.0, 0\.88, 1\.22\);/);
   assert.match(src, /highp vec2 screenGrad =/);
   assert.match(src, /float pocketAO =/);
@@ -135,8 +136,8 @@ test('getQualityDefines sets higher budgets for crisp and compact D3D11-safe bud
 
   const diveCrisp = getQualityDefines('crisp', 'mandelbrot-dive');
   const diveLight = getQualityDefines('light', 'mandelbrot-dive');
-  assert.match(diveCrisp, /MAX_ITERS 152/);
-  assert.match(diveLight, /MAX_ITERS 88/);
+  assert.match(diveCrisp, /MAX_ITERS 1280/);
+  assert.match(diveLight, /MAX_ITERS 720/);
 });
 
 test('injects world-space micro-bump, unbiased curvature patina, and mineral translucency strictly into 3D raymarched Chamber shaders', () => {

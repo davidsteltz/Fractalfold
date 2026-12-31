@@ -264,10 +264,10 @@ export function getQualityDefines(tier: QualityTier, shaderId: ResonanceShaderId
 
     case 'mandelbrot-dive':
       return tier === 'crisp'
-        ? '#define MAX_ITERS 152\n'
+        ? '#define MAX_ITERS 1280\n'
         : tier === 'light'
-          ? '#define MAX_ITERS 88\n'
-          : '#define MAX_ITERS 120\n';
+          ? '#define MAX_ITERS 720\n'
+          : '#define MAX_ITERS 960\n';
   }
 }
 
@@ -1815,15 +1815,16 @@ void main() {
 }
 `;
 
-// Shader 14: Mandelbrot Infinite Dive (Heirloom Etched-Mineral Analytic DE Relief in Native highp float32)
+// Shader 14: Mandelbrot Infinite Dive (Perturbation Theory + Analytic DE Etched-Mineral Relief)
 export const MANDELBROT_DIVE_FRAGMENT_SOURCE = `
-// Mandelbrot Infinite Dive — Explicit native highp float32 precision (zoom capped strictly within
-// razor-sharp half-width >= 5e-5), scale-invariant analytic DE carved obsidian/lapis relief with
-// gold-leaf ridge inlay, restrained parallax dust, and harmonic ribbons.
-uniform highp vec2 uDiveCenter;
-uniform highp float uDiveZoom;
+// Mandelbrot Infinite Dive — Perturbation Theory (224-bit BigInt CPU reference orbit Z_n in uOrbitTex
+// paired with GPU highp float32 delta recurrence deltaZ_{n+1} = 2 * Z_n * deltaZ_n + deltaZ_n^2 + dc),
+// scale-invariant analytic DE carved obsidian/lapis relief, gold-leaf inlay, dust, and harmonic ribbons.
+uniform highp sampler2D uOrbitTex;
+uniform highp float uDiveScale;
 uniform highp float uDiveAngle;
 uniform highp float uDiveMist;
+uniform int uOrbitLen;
 
 float hash21(vec2 p) {
   p = fract(p * vec2(234.34, 435.345));
@@ -1831,12 +1832,15 @@ float hash21(vec2 p) {
   return fract(p.x * p.y);
 }
 
-// Evaluates one Mandelbrot landmark view with analytic DE carved obsidian/lapis relief & gold-leaf inlay
+highp vec4 fetchRefOrbit(int idx) {
+  return texelFetch(uOrbitTex, ivec2(idx & 63, idx >> 6), 0);
+}
+
+// Evaluates one deep Mandelbrot landmark view via perturbation around precomputed BigInt orbit Z_n
 vec3 evalMandelbrotView(
   highp vec2 uv,
   highp float minDim,
-  highp vec2 center,
-  highp float zoom,
+  highp float scale,
   highp float angle,
   vec3 keyDir,
   out float filamentMask
@@ -1844,30 +1848,59 @@ vec3 evalMandelbrotView(
   highp float ca = cos(angle);
   highp float sa = sin(angle);
   highp vec2 rotUv = mat2(ca, -sa, sa, ca) * uv;
-  highp float safeZoom = clamp(zoom, 0.25, 9800.0);
-  highp vec2 c = center + rotUv / safeZoom;
+  highp float safeScale = clamp(scale, 1e-18, 4.0);
+  highp vec2 dc = rotUv * safeScale;
 
-  highp vec2 z = vec2(0.0);
-  highp vec2 dz = vec2(0.0);
+  highp vec2 deltaZ = vec2(0.0);
+  highp vec2 dzHat = vec2(0.0);
+  highp vec2 escZ = vec2(0.0);
+  highp vec2 escDzHat = vec2(0.0);
 
   highp float escapedAt = -1.0;
   highp float r2 = 0.0;
   highp float orbitMin = 1e6;
 
-  for (int i = 0; i < MAX_ITERS; i++) {
-    dz = 2.0 * vec2(z.x * dz.x - z.y * dz.y, z.x * dz.y + z.y * dz.x) + vec2(1.0, 0.0);
-    z = vec2(z.x * z.x - z.y * z.y, 2.0 * z.x * z.y) + c;
+  highp vec4 refCurr = fetchRefOrbit(0);
+  int limit = min(MAX_ITERS, max(uOrbitLen - 1, 1));
 
-    r2 = dot(z, z);
+  for (int i = 0; i < MAX_ITERS; i++) {
+    if (i >= limit || refCurr.a < 0.5) {
+      break;
+    }
+
+    highp vec2 refZ = refCurr.xy;
+    highp vec2 zCurr = refZ + deltaZ;
+
+    // Scale-normalized analytic derivative: dzHat = scale * dz (stays O(1) at 1px boundaries past 10^17x)
+    dzHat = 2.0 * vec2(
+      zCurr.x * dzHat.x - zCurr.y * dzHat.y,
+      zCurr.x * dzHat.y + zCurr.y * dzHat.x
+    ) + vec2(safeScale, 0.0);
+
+    // Perturbation recurrence: delta_{n+1} = 2 * Z_n * delta_n + delta_n^2 + delta_c
+    deltaZ = 2.0 * vec2(
+      refZ.x * deltaZ.x - refZ.y * deltaZ.y,
+      refZ.x * deltaZ.y + refZ.y * deltaZ.x
+    ) + vec2(
+      deltaZ.x * deltaZ.x - deltaZ.y * deltaZ.y,
+      2.0 * deltaZ.x * deltaZ.y
+    ) + dc;
+
+    refCurr = fetchRefOrbit(i + 1);
+    highp vec2 zNext = refCurr.xy + deltaZ;
+
+    r2 = dot(zNext, zNext);
     orbitMin = min(orbitMin, abs(r2 - 0.65));
 
     if (r2 > 256.0) {
       escapedAt = float(i);
+      escZ = zNext;
+      escDzHat = dzHat;
       break;
     }
   }
 
-  // Interior pockets: recessed dark honed obsidian/basalt with subtle mineral texture
+  // Interior pockets (or rare bounded guard fallback): recessed honed obsidian with subtle mineral grain
   if (escapedAt < 0.0) {
     filamentMask = 0.15;
     float microGrain = (hash21(floor(gl_FragCoord.xy * 0.75)) - 0.5) * 0.018;
@@ -1881,23 +1914,23 @@ vec3 evalMandelbrotView(
   highp float nu = log(max(logR / log(2.0), 1e-4)) / log(2.0);
   highp float smoothIter = max(0.0, escapedAt + 1.0 - nu);
 
-  // True Analytic Distance Estimation: d = 0.5 * |z| * log(|z|) / |dz|
-  highp float dzLen = max(length(dz), 1e-12);
-  highp float de = 0.5 * rLen * logR / dzLen;
-  // Scale-invariant pixel distance to the exact Mandelbrot boundary
-  highp float dePx = de * safeZoom * minDim;
+  // Overflow-safe Analytic Distance Estimation: dePx = (0.5 * |z| * log(|z|) / |dzHat|) * minDim
+  highp float dzMax = max(abs(escDzHat.x), abs(escDzHat.y));
+  highp float dzHatLen = dzMax > 0.0 ? dzMax * length(escDzHat / dzMax) : 1e-24;
+  dzHatLen = max(dzHatLen, 1e-24);
+  highp float dePx = (0.5 * rLen * logR / dzHatLen) * minDim;
   highp float logDe = log(1.0 + dePx * 0.32);
 
   // Overflow-proof analytical outward normal rotated back into screen space so studio key light stays locked
-  highp vec2 zUnit = z / rLen;
-  highp vec2 dzUnit = dz / dzLen;
+  highp vec2 zUnit = escZ / rLen;
+  highp vec2 dzUnit = escDzHat / dzHatLen;
   highp vec2 uGrad = vec2(
     zUnit.x * dzUnit.x + zUnit.y * dzUnit.y,
     zUnit.y * dzUnit.x - zUnit.x * dzUnit.y
   );
   highp vec2 screenGrad = vec2(ca * uGrad.x + sa * uGrad.y, -sa * uGrad.x + ca * uGrad.y);
 
-  // Gentle screen-pixel normalization keeps gold-leaf hairlines ~0.8–1.4 px crisp across DPRs
+  // Gentle screen-pixel normalization keeps gold-leaf hairlines ~0.8-1.4 px crisp across DPRs
   highp float pxScale = clamp(minDim / 960.0, 0.88, 1.22);
 
   // Sculpted carved bevel slope: gentle honed stone in open basins, crisp chiseled ridges near filaments
@@ -1926,7 +1959,7 @@ vec3 evalMandelbrotView(
   float satinSpec = pow(max(0.0, dot(normal, halfVec)), 22.0) * (0.28 + 0.34 * uHigh);
   float fresnelRim = pow(1.0 - clamp(normal.z, 0.0, 1.0), 2.2);
 
-  // Razor-crisp etched gold-leaf hairline (~55% thinner) hugging the exact analytic DE boundary filaments
+  // Razor-crisp etched gold-leaf hairline (~0.8-1.4 px) hugging the exact analytic DE boundary filaments
   float hairline = smoothstep(1.06 * pxScale, 0.14 * pxScale, dePx);
   float ridgeHalo = exp(-dePx * 0.88 / pxScale) * smoothstep(0.0, 0.48 * pxScale, dePx);
   filamentMask = clamp(hairline * 0.92 + ridgeHalo * 0.28, 0.0, 1.0);
@@ -1964,8 +1997,7 @@ void main() {
   vec3 col = evalMandelbrotView(
     uv,
     minDim,
-    uDiveCenter,
-    uDiveZoom,
+    uDiveScale,
     uDiveAngle,
     keyDir,
     filamentMask
