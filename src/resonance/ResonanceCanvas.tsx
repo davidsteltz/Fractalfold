@@ -71,12 +71,10 @@ interface CompiledProgram {
   locSensitivity: WebGLUniformLocation | null;
   locReducedMotion: WebGLUniformLocation | null;
   // Mandelbrot Infinite Dive uniforms (null for non-dive shaders)
-  locDiveCenterAHi: WebGLUniformLocation | null;
-  locDiveCenterALo: WebGLUniformLocation | null;
+  locDiveCenterA: WebGLUniformLocation | null;
   locDiveZoomA: WebGLUniformLocation | null;
   locDiveAngleA: WebGLUniformLocation | null;
-  locDiveCenterBHi: WebGLUniformLocation | null;
-  locDiveCenterBLo: WebGLUniformLocation | null;
+  locDiveCenterB: WebGLUniformLocation | null;
   locDiveZoomB: WebGLUniformLocation | null;
   locDiveAngleB: WebGLUniformLocation | null;
   locDiveBlend: WebGLUniformLocation | null;
@@ -142,12 +140,10 @@ function buildCompiledProgram(
     locColorAccent: gl.getUniformLocation(program, 'uColorAccent'),
     locSensitivity: gl.getUniformLocation(program, 'uSensitivity'),
     locReducedMotion: gl.getUniformLocation(program, 'uReducedMotion'),
-    locDiveCenterAHi: gl.getUniformLocation(program, 'uDiveCenterAHi'),
-    locDiveCenterALo: gl.getUniformLocation(program, 'uDiveCenterALo'),
+    locDiveCenterA: gl.getUniformLocation(program, 'uDiveCenterA'),
     locDiveZoomA: gl.getUniformLocation(program, 'uDiveZoomA'),
     locDiveAngleA: gl.getUniformLocation(program, 'uDiveAngleA'),
-    locDiveCenterBHi: gl.getUniformLocation(program, 'uDiveCenterBHi'),
-    locDiveCenterBLo: gl.getUniformLocation(program, 'uDiveCenterBLo'),
+    locDiveCenterB: gl.getUniformLocation(program, 'uDiveCenterB'),
     locDiveZoomB: gl.getUniformLocation(program, 'uDiveZoomB'),
     locDiveAngleB: gl.getUniformLocation(program, 'uDiveAngleB'),
     locDiveBlend: gl.getUniformLocation(program, 'uDiveBlend'),
@@ -441,20 +437,14 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
           gl.uniform1f(prog.locReducedMotion, currentProps.reducedMotion ? 1.0 : 0.0);
         }
 
-        // Mandelbrot Infinite Dive double-single landmark uniforms (no-op for other shaders)
-        if (prog.locDiveCenterAHi) {
-          gl.uniform2f(prog.locDiveCenterAHi, mandelbrotTour.centerAHiX, mandelbrotTour.centerAHiY);
-        }
-        if (prog.locDiveCenterALo) {
-          gl.uniform2f(prog.locDiveCenterALo, mandelbrotTour.centerALoX, mandelbrotTour.centerALoY);
+        // Mandelbrot Infinite Dive native highp float32 landmark uniforms (no-op for other shaders)
+        if (prog.locDiveCenterA) {
+          gl.uniform2f(prog.locDiveCenterA, mandelbrotTour.centerAX, mandelbrotTour.centerAY);
         }
         if (prog.locDiveZoomA) gl.uniform1f(prog.locDiveZoomA, mandelbrotTour.zoomA);
         if (prog.locDiveAngleA) gl.uniform1f(prog.locDiveAngleA, mandelbrotTour.angleA);
-        if (prog.locDiveCenterBHi) {
-          gl.uniform2f(prog.locDiveCenterBHi, mandelbrotTour.centerBHiX, mandelbrotTour.centerBHiY);
-        }
-        if (prog.locDiveCenterBLo) {
-          gl.uniform2f(prog.locDiveCenterBLo, mandelbrotTour.centerBLoX, mandelbrotTour.centerBLoY);
+        if (prog.locDiveCenterB) {
+          gl.uniform2f(prog.locDiveCenterB, mandelbrotTour.centerBX, mandelbrotTour.centerBY);
         }
         if (prog.locDiveZoomB) gl.uniform1f(prog.locDiveZoomB, mandelbrotTour.zoomB);
         if (prog.locDiveAngleB) gl.uniform1f(prog.locDiveAngleB, mandelbrotTour.angleB);

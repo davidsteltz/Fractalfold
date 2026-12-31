@@ -47,21 +47,21 @@ test('all 14 shaders produce valid WebGL2 source code with 4-band uniforms and v
   }
 });
 
-test('Mandelbrot Infinite Dive uses double-single precision, analytic DE relief normals, gold-leaf inlay, dust, and ribbons', () => {
+test('Mandelbrot Infinite Dive uses explicit native highp float32, analytic DE relief normals, gold-leaf inlay, dust, and ribbons', () => {
   const src = getResonanceFragmentSource('mandelbrot-dive', 'auto');
-  assert.match(src, /vec2 dsAdd\(/);
-  assert.match(src, /vec2 dsMul\(/);
-  assert.match(src, /vec2 dsSqr\(/);
-  assert.match(src, /uniform vec2 uDiveCenterAHi;/);
-  assert.match(src, /uniform vec2 uDiveCenterALo;/);
-  assert.match(src, /uniform float uDiveBlend;/);
+  assert.match(src, /uniform highp vec2 uDiveCenterA;/);
+  assert.match(src, /uniform highp vec2 uDiveCenterB;/);
+  assert.match(src, /uniform highp float uDiveBlend;/);
+  assert.match(src, /highp float safeZoom = clamp\(zoom, 0\.25, 9800\.0\);/);
+  assert.match(src, /highp vec2 c = center \+ rotUv \/ safeZoom;/);
   assert.match(src, /0\.5 \* rLen \* logR \/ dzLen/);
-  assert.match(src, /float dePx = de \* zoom \* minDim;/);
-  assert.match(src, /vec2 screenGrad =/);
+  assert.match(src, /highp float dePx = de \* safeZoom \* minDim;/);
+  assert.match(src, /highp vec2 screenGrad =/);
   assert.match(src, /float pocketAO =/);
   assert.match(src, /float hairline =/);
   assert.match(src, /vec3 evalDustMotes\(/);
   assert.match(src, /vec3 evalHarmonicRibbons\(/);
+  assert.doesNotMatch(src, /dsAdd|dsMul|dsSqr/);
 });
 
 test('new tunnel, astrolabe, and toggleable Starfield overlay shaders have valid WebGL2 structure', () => {

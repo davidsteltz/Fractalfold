@@ -1508,67 +1508,18 @@ void main() {
 }
 `;
 
-// Shader 14: Mandelbrot Infinite Dive (Heirloom Etched-Mineral Analytic DE Relief + Double-Single Precision)
+// Shader 14: Mandelbrot Infinite Dive (Heirloom Etched-Mineral Analytic DE Relief in Native highp float32)
 export const MANDELBROT_DIVE_FRAGMENT_SOURCE = `
-// Mandelbrot Infinite Dive — Emulated double-single (hi/lo) precision, scale-invariant analytic DE
-// carved obsidian/lapis relief with gold-leaf ridge inlay, restrained parallax dust, and harmonic ribbons.
-uniform vec2 uDiveCenterAHi;
-uniform vec2 uDiveCenterALo;
-uniform float uDiveZoomA;
-uniform float uDiveAngleA;
-uniform vec2 uDiveCenterBHi;
-uniform vec2 uDiveCenterBLo;
-uniform float uDiveZoomB;
-uniform float uDiveAngleB;
-uniform float uDiveBlend;
-
-// Emulated double-single arithmetic (vec2(hi, lo)) for crisp deep zooms past float32 limits
-vec2 dsSet(float a) {
-  return vec2(a, 0.0);
-}
-
-vec2 dsAdd(vec2 a, vec2 b) {
-  float s = a.x + b.x;
-  float v = s - a.x;
-  float e = (a.x - (s - v)) + (b.x - v) + a.y + b.y;
-  float hi = s + e;
-  return vec2(hi, e - (hi - s));
-}
-
-vec2 dsSub(vec2 a, vec2 b) {
-  return dsAdd(a, -b);
-}
-
-vec2 dsMul(vec2 a, vec2 b) {
-  float p = a.x * b.x;
-  float cA = 4097.0 * a.x;
-  float aHi = cA - (cA - a.x);
-  float aLo = a.x - aHi;
-
-  float cB = 4097.0 * b.x;
-  float bHi = cB - (cB - b.x);
-  float bLo = b.x - bHi;
-
-  float err = ((aHi * bHi - p) + aHi * bLo + aLo * bHi) + aLo * bLo;
-  err += a.x * b.y + a.y * b.x;
-  float hi = p + err;
-  return vec2(hi, err - (hi - p));
-}
-
-vec2 dsSqr(vec2 a) {
-  float p = a.x * a.x;
-  float cA = 4097.0 * a.x;
-  float aHi = cA - (cA - a.x);
-  float aLo = a.x - aHi;
-  float err = ((aHi * aHi - p) + 2.0 * aHi * aLo) + aLo * aLo + 2.0 * a.x * a.y;
-  float hi = p + err;
-  return vec2(hi, err - (hi - p));
-}
-
-vec2 cdiv(vec2 a, vec2 b) {
-  float d = max(dot(b, b), 1e-12);
-  return vec2(a.x * b.x + a.y * b.y, a.y * b.x - a.x * b.y) / d;
-}
+// Mandelbrot Infinite Dive — Explicit native highp float32 precision (zoom capped strictly within
+// razor-sharp half-width >= 5e-5), scale-invariant analytic DE carved obsidian/lapis relief with
+// gold-leaf ridge inlay, restrained parallax dust, and harmonic ribbons.
+uniform highp vec2 uDiveCenterA;
+uniform highp float uDiveZoomA;
+uniform highp float uDiveAngleA;
+uniform highp vec2 uDiveCenterB;
+uniform highp float uDiveZoomB;
+uniform highp float uDiveAngleB;
+uniform highp float uDiveBlend;
 
 float hash21(vec2 p) {
   p = fract(p * vec2(234.34, 435.345));
@@ -1578,42 +1529,32 @@ float hash21(vec2 p) {
 
 // Evaluates one Mandelbrot landmark view with analytic DE carved obsidian/lapis relief & gold-leaf inlay
 vec3 evalMandelbrotView(
-  vec2 uv,
-  float minDim,
-  vec2 cHi,
-  vec2 cLo,
-  float zoom,
-  float angle,
+  highp vec2 uv,
+  highp float minDim,
+  highp vec2 center,
+  highp float zoom,
+  highp float angle,
   vec3 keyDir,
   out float filamentMask
 ) {
-  float ca = cos(angle), sa = sin(angle);
-  vec2 rotUv = mat2(ca, -sa, sa, ca) * uv;
-  vec2 delta = rotUv / max(zoom, 0.25);
+  highp float ca = cos(angle);
+  highp float sa = sin(angle);
+  highp vec2 rotUv = mat2(ca, -sa, sa, ca) * uv;
+  highp float safeZoom = clamp(zoom, 0.25, 9800.0);
+  highp vec2 c = center + rotUv / safeZoom;
 
-  vec2 cx = dsAdd(vec2(cHi.x, cLo.x), dsSet(delta.x));
-  vec2 cy = dsAdd(vec2(cHi.y, cLo.y), dsSet(delta.y));
+  highp vec2 z = vec2(0.0);
+  highp vec2 dz = vec2(0.0);
 
-  vec2 zx = vec2(0.0);
-  vec2 zy = vec2(0.0);
-  vec2 dz = vec2(0.0);
-
-  float escapedAt = -1.0;
-  float r2 = 0.0;
-  float orbitMin = 1e6;
+  highp float escapedAt = -1.0;
+  highp float r2 = 0.0;
+  highp float orbitMin = 1e6;
 
   for (int i = 0; i < MAX_ITERS; i++) {
-    vec2 zf = vec2(zx.x, zy.x);
-    dz = 2.0 * vec2(zf.x * dz.x - zf.y * dz.y, zf.x * dz.y + zf.y * dz.x) + vec2(1.0, 0.0);
+    dz = 2.0 * vec2(z.x * dz.x - z.y * dz.y, z.x * dz.y + z.y * dz.x) + vec2(1.0, 0.0);
+    z = vec2(z.x * z.x - z.y * z.y, 2.0 * z.x * z.y) + c;
 
-    vec2 zx2 = dsSqr(zx);
-    vec2 zy2 = dsSqr(zy);
-    vec2 zxy = dsMul(zx, zy);
-
-    zx = dsAdd(dsSub(zx2, zy2), cx);
-    zy = dsAdd(dsAdd(zxy, zxy), cy);
-
-    r2 = zx.x * zx.x + zy.x * zy.x;
+    r2 = dot(z, z);
     orbitMin = min(orbitMin, abs(r2 - 0.65));
 
     if (r2 > 256.0) {
@@ -1631,22 +1572,26 @@ vec3 evalMandelbrotView(
   }
 
   // Smooth continuous escape potential
-  float rLen = sqrt(max(r2, 1.0001));
-  float logR = log(rLen);
-  float nu = log(max(logR / log(2.0), 1e-4)) / log(2.0);
-  float smoothIter = max(0.0, escapedAt + 1.0 - nu);
+  highp float rLen = sqrt(max(r2, 1.0001));
+  highp float logR = log(rLen);
+  highp float nu = log(max(logR / log(2.0), 1e-4)) / log(2.0);
+  highp float smoothIter = max(0.0, escapedAt + 1.0 - nu);
 
   // True Analytic Distance Estimation: d = 0.5 * |z| * log(|z|) / |dz|
-  float dzLen = max(length(dz), 1e-12);
-  float de = 0.5 * rLen * logR / dzLen;
+  highp float dzLen = max(length(dz), 1e-12);
+  highp float de = 0.5 * rLen * logR / dzLen;
   // Scale-invariant pixel distance to the exact Mandelbrot boundary
-  float dePx = de * zoom * minDim;
-  float logDe = log(1.0 + dePx * 0.32);
+  highp float dePx = de * safeZoom * minDim;
+  highp float logDe = log(1.0 + dePx * 0.32);
 
-  // Analytical outward normal rotated back into screen space so studio key light stays locked
-  vec2 uGrad = cdiv(vec2(zx.x, zy.x), dz);
-  uGrad /= max(length(uGrad), 1e-8);
-  vec2 screenGrad = vec2(ca * uGrad.x + sa * uGrad.y, -sa * uGrad.x + ca * uGrad.y);
+  // Overflow-proof analytical outward normal rotated back into screen space so studio key light stays locked
+  highp vec2 zUnit = z / rLen;
+  highp vec2 dzUnit = dz / dzLen;
+  highp vec2 uGrad = vec2(
+    zUnit.x * dzUnit.x + zUnit.y * dzUnit.y,
+    zUnit.y * dzUnit.x - zUnit.x * dzUnit.y
+  );
+  highp vec2 screenGrad = vec2(ca * uGrad.x + sa * uGrad.y, -sa * uGrad.x + ca * uGrad.y);
 
   // Sculpted carved bevel slope: gentle honed stone in open basins, crisp chiseled ridges near filaments
   float bevelSlope = 0.24 + 0.96 * exp(-dePx * 0.055) * smoothstep(0.0, 1.25, dePx);
@@ -1780,8 +1725,8 @@ vec3 evalHarmonicRibbons(vec2 uv, float motion) {
 }
 
 void main() {
-  float minDim = min(uResolution.x, uResolution.y);
-  vec2 uv = (gl_FragCoord.xy - 0.5 * uResolution.xy) / minDim;
+  highp float minDim = min(uResolution.x, uResolution.y);
+  highp vec2 uv = (gl_FragCoord.xy - 0.5 * uResolution.xy) / minDim;
   float motion = (1.0 - uReducedMotion * 0.55);
 
   // Warm raking directional key light drifting slowly across the carved obsidian/lapis relief
@@ -1792,8 +1737,7 @@ void main() {
   vec3 col = evalMandelbrotView(
     uv,
     minDim,
-    uDiveCenterAHi,
-    uDiveCenterALo,
+    uDiveCenterA,
     uDiveZoomA,
     uDiveAngleA,
     keyDir,
@@ -1801,14 +1745,13 @@ void main() {
   );
   float filamentMask = filamentMaskA;
 
-  // Seamless overlapping cross-fade only active during the final handoff window (~22% of leg)
+  // Seamless overlapping optical dissolve over the final 38% of each landmark leg
   if (uDiveBlend > 0.001) {
     float filamentMaskB = 0.0;
     vec3 colB = evalMandelbrotView(
       uv,
       minDim,
-      uDiveCenterBHi,
-      uDiveCenterBLo,
+      uDiveCenterB,
       uDiveZoomB,
       uDiveAngleB,
       keyDir,
