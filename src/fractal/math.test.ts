@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   blendCameraTowards,
+  computeLandingDollyCamera,
   computeOrbitCamera,
   computeProximityVelocityScale,
   createCameraState,
@@ -9,6 +10,7 @@ import {
   estimateFractalDistance,
   formatCoord,
   getCameraBasis,
+  LANDING_TELEPHOTO_FOV,
   smoothSurfaceDistance,
   stepFlightCamera,
 } from './math';
@@ -196,4 +198,40 @@ test('formatCoord produces signed 2-decimal coordinates without -0.00', () => {
   assert.equal(formatCoord(-0.001), '+0.00');
   assert.equal(formatCoord(-2.346), '-2.35');
   assert.equal(formatCoord(1.2), '+1.20');
+});
+
+test('landing telephoto FOV and weighted dolly frame right-of-center on wide desktop and centered on mobile', () => {
+  const verticalFovDeg = (2 * Math.atan(0.5 / LANDING_TELEPHOTO_FOV) * 180) / Math.PI;
+  assert.ok(
+    verticalFovDeg >= 34 && verticalFovDeg <= 42,
+    `Expected telephoto FOV between 34 and 42 deg, got ${verticalFovDeg.toFixed(2)}`,
+  );
+
+  const realm = getRealmById('mandelbulb');
+  const desktop0 = computeLandingDollyCamera(0, realm.orbitRadius, realm.orbitHeight, realm.orbitTarget, 1.78);
+  const mobile0 = computeLandingDollyCamera(0, realm.orbitRadius, realm.orbitHeight, realm.orbitTarget, 0.56);
+  const desktop5 = computeLandingDollyCamera(5, realm.orbitRadius, realm.orbitHeight, realm.orbitTarget, 1.78);
+
+  // Positions match at t=0, while wide desktop offsets yaw negative so hero sits right of center
+  assert.ok(Math.abs(desktop0.pos.x - mobile0.pos.x) < 1e-6);
+  assert.ok(desktop0.yaw < mobile0.yaw - 0.12, 'Wide desktop should offset yaw left to place fractal right of center');
+
+  // Verify screen-space right projection of origin is clearly positive on desktop and ~0 on mobile
+  const deskBasis = getCameraBasis(desktop0.yaw, desktop0.pitch, desktop0.roll);
+  const mobBasis = getCameraBasis(mobile0.yaw, mobile0.pitch, mobile0.roll);
+  const dotDeskRight =
+    -desktop0.pos.x * deskBasis.right.x + -desktop0.pos.y * deskBasis.right.y + -desktop0.pos.z * deskBasis.right.z;
+  const dotMobRight =
+    -mobile0.pos.x * mobBasis.right.x + -mobile0.pos.y * mobBasis.right.y + -mobile0.pos.z * mobBasis.right.z;
+  assert.ok(dotDeskRight > 0.45, `Expected fractal right-of-center on desktop, got ${dotDeskRight}`);
+  assert.ok(Math.abs(dotMobRight) < 0.05, `Expected centered fractal on mobile, got ${dotMobRight}`);
+
+  // Weighted slow dolly moves gently without jittery swings
+  const driftDist = Math.hypot(
+    desktop5.pos.x - desktop0.pos.x,
+    desktop5.pos.y - desktop0.pos.y,
+    desktop5.pos.z - desktop0.pos.z,
+  );
+  assert.ok(driftDist > 0.01 && driftDist < 0.25, `Expected slow weighted dolly drift, got ${driftDist}`);
+  assert.ok(desktop0.focalDist > 1.5 && desktop0.focalDist < 3.2);
 });

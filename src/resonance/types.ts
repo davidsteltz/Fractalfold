@@ -2,6 +2,41 @@ export type AudioInputMode = 'silent' | 'mic' | 'file' | 'tab';
 
 export type QualityTier = 'auto' | 'crisp' | 'light';
 
+export type MotionMode = 'tunnel' | 'dive' | 'spiral' | 'orbit' | 'plate';
+
+export interface LayerWeights {
+  field: number;
+  fractals: number;
+  ribbons: number;
+  dust: number;
+  lighting: number;
+}
+
+export interface LayerVisibility {
+  field: boolean;
+  ribbons: boolean;
+  dust: boolean;
+  lighting: boolean;
+}
+
+export interface LayerParallax {
+  field: number;
+  ribbons: number;
+  dust: number;
+}
+
+export interface VisualizerMotionProfile {
+  mode: MotionMode;
+  baseSpeed: number;
+  curveAmp: readonly [number, number];
+  curveFreq: readonly [number, number];
+  rollSpeed: number;
+  bankStrength: number;
+  ribbonLag: number;
+  layers: LayerWeights;
+  parallax: LayerParallax;
+}
+
 export type ResonanceShaderId =
   | 'chladni'
   | 'apollonian'
@@ -229,7 +264,7 @@ export const RESONANCE_SHADERS: readonly ShaderDescriptor[] = [
     name: 'Mandelbrot Infinite Dive',
     shortName: 'Mandelbrot Dive',
     category: '2D + Pseudo-3D Dive',
-    formula: 'z_{k+1} = z_k² + c (analytic DE carved relief + double-single)',
+    formula: 'z_{k+1} = z_k² + c (highp analytic DE carved relief)',
     description: 'Heirloom etched-mineral deep-zoom tour through boundary-hugging Mandelbrot landmarks with gold-leaf ridge inlay.',
     reactiveDescription: 'Bass breathes dive cadence & rim gleam; Mids flow warm harmonic ribbons; Treble lifts raking speculars and dust.',
   },

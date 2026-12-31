@@ -215,5 +215,41 @@ describe('shader optimizations & algebraic math', () => {
     assert.match(src, /for\s*\(int\s+i\s*=\s*0;\s*i\s*<\s*16;\s*i\+\+\)/);
     assert.match(src, /for\s*\(int\s+i\s*=\s*0;\s*i\s*<\s*100;\s*i\+\+\)/);
   });
+
+  it('includes cinematic look-dev 3-point lighting, aerial charcoal haze, dust flecks, ACES champagne roll-off, and dual-IGN grain', () => {
+    const mainSrc = createFragmentShaderSource(0, 0, {
+      isSoftwareGl: false,
+      useHdrFallback: false,
+      pow8FastOnly: true,
+    });
+    assert.match(mainSrc, /vec3\s+coolSlateFill\s*=/);
+    assert.match(mainSrc, /float\s+rimEdgeMask\s*=/);
+    assert.match(mainSrc, /vec3\s+warmCharcoalHaze\s*=/);
+    assert.match(mainSrc, /sampleDustFlecks\(/);
+    assert.match(mainSrc, /for\s*\(int\s+layer\s*=\s*0;\s*layer\s*<\s*3;\s*layer\+\+\)/);
+
+    const presentSrc = createPresentShaderSource(false);
+    assert.match(presentSrc, /uniform\s+float\s+uLandingDof;/);
+    assert.match(presentSrc, /vec3\s+champagneTarget\s*=/);
+    assert.match(presentSrc, /smoothstep\(1\.38,\s*3\.25,\s*lum\)/);
+    assert.match(presentSrc, /float\s+cornerWeight\s*=/);
+    assert.match(presentSrc, /ign\(px\)\s*-\s*ign\(px\s*\+\s*vec2\(17\.0,\s*31\.0\)\)/);
+  });
+
+  it('adds world-space value-noise micro-bump, distance fade, curvature patina, and mineral translucency across Plate I materials', () => {
+    for (const matId of [0, 1, 2, 3]) {
+      const src = createFragmentShaderSource(0, matId, {
+        isSoftwareGl: false,
+        useHdrFallback: false,
+        pow8FastOnly: matId === 0,
+      });
+      assert.match(src, /float sampleMicroBumpScalar\(vec3 gp, float fineFade\)/);
+      assert.match(src, /float fineFade = \(1\.0 - smoothstep\(0\.55, 2\.35, t\)\)/);
+      assert.match(src, /float basePatinaAmt = clamp/);
+      assert.match(src, /vec3 burnishTint = mix/);
+      assert.match(src, /mat\.sssStrength =/);
+    }
+  });
 });
+
 

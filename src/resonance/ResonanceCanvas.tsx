@@ -21,14 +21,20 @@ import {
   createMandelbrotTourState,
   writeMandelbrotTourState,
 } from './mandelbrotTour';
+import {
+  createMotionState,
+  DEFAULT_LAYER_VISIBILITY,
+  stepMotionConductor,
+} from './motionConductor';
 import {getResonancePalette} from './palettes';
 import {
+  getComposite5LayerFragmentSource,
   getResonanceFragmentSource,
   RESONANCE_VERTEX_SHADER,
-  STARFIELD_OVERLAY_FRAGMENT_SOURCE,
 } from './shaders';
 import type {
   AudioBands,
+  LayerVisibility,
   QualityTier,
   ResonancePaletteId,
   ResonanceShaderId,
@@ -51,6 +57,7 @@ interface ResonanceCanvasProps {
   sensitivity: number;
   reducedMotion: boolean;
   starfieldOverlay: boolean;
+  layerVisibility?: LayerVisibility;
 }
 
 interface CompiledProgram {
@@ -70,6 +77,14 @@ interface CompiledProgram {
   locColorAccent: WebGLUniformLocation | null;
   locSensitivity: WebGLUniformLocation | null;
   locReducedMotion: WebGLUniformLocation | null;
+  // Shared Motion Conductor uniforms
+  locMotionPhase: WebGLUniformLocation | null;
+  locMotionTravel: WebGLUniformLocation | null;
+  locMotionCurve: WebGLUniformLocation | null;
+  locMotionRoll: WebGLUniformLocation | null;
+  locMotionRollVel: WebGLUniformLocation | null;
+  locMotionVelocity: WebGLUniformLocation | null;
+  locMotionLightDir: WebGLUniformLocation | null;
   // Mandelbrot Infinite Dive uniforms (null for non-dive shaders)
   locDiveCenterA: WebGLUniformLocation | null;
   locDiveZoomA: WebGLUniformLocation | null;
@@ -80,38 +95,42 @@ interface CompiledProgram {
   locDiveBlend: WebGLUniformLocation | null;
 }
 
-interface BlendProgram {
-  program: WebGLProgram;
-  locTexA: WebGLUniformLocation | null;
-  locTexB: WebGLUniformLocation | null;
-  locMix: WebGLUniformLocation | null;
-}
-
-interface OverlayProgram {
+interface CompositeProgram {
   program: WebGLProgram;
   locResolution: WebGLUniformLocation | null;
   locTime: WebGLUniformLocation | null;
-  locEnergy: WebGLUniformLocation | null;
+  locBass: WebGLUniformLocation | null;
+  locLowMid: WebGLUniformLocation | null;
+  locHighMid: WebGLUniformLocation | null;
+  locMid: WebGLUniformLocation | null;
   locHigh: WebGLUniformLocation | null;
-  locReducedMotion: WebGLUniformLocation | null;
+  locEnergy: WebGLUniformLocation | null;
+  locBeat: WebGLUniformLocation | null;
+  locColorGround: WebGLUniformLocation | null;
+  locColorMid: WebGLUniformLocation | null;
   locColorHighlight: WebGLUniformLocation | null;
   locColorAccent: WebGLUniformLocation | null;
+  locReducedMotion: WebGLUniformLocation | null;
+  // Shared Motion Conductor + 5-Layer Compositor uniforms
+  locTexA: WebGLUniformLocation | null;
+  locTexB: WebGLUniformLocation | null;
+  locCrossfadeMix: WebGLUniformLocation | null;
+  locMotionMode: WebGLUniformLocation | null;
+  locMotionPhase: WebGLUniformLocation | null;
+  locMotionTravel: WebGLUniformLocation | null;
+  locMotionCurve: WebGLUniformLocation | null;
+  locMotionRibbonLag: WebGLUniformLocation | null;
+  locMotionRoll: WebGLUniformLocation | null;
+  locMotionRollVel: WebGLUniformLocation | null;
+  locMotionRibbonRoll: WebGLUniformLocation | null;
+  locMotionZoom: WebGLUniformLocation | null;
+  locMotionVelocity: WebGLUniformLocation | null;
+  locMotionLightDir: WebGLUniformLocation | null;
+  locLayerWeights: WebGLUniformLocation | null;
+  locLightingWeight: WebGLUniformLocation | null;
+  locParallax: WebGLUniformLocation | null;
+  locStarfieldOn: WebGLUniformLocation | null;
 }
-
-const BLEND_FRAGMENT_SHADER = `#version 300 es
-precision highp float;
-in vec2 vUv;
-out vec4 fragColor;
-uniform sampler2D uTexA;
-uniform sampler2D uTexB;
-uniform float uMix;
-
-void main() {
-  vec4 a = texture(uTexA, vUv);
-  vec4 b = texture(uTexB, vUv);
-  fragColor = mix(a, b, uMix);
-}
-`;
 
 function buildCompiledProgram(
   gl: WebGL2RenderingContext,
@@ -140,6 +159,13 @@ function buildCompiledProgram(
     locColorAccent: gl.getUniformLocation(program, 'uColorAccent'),
     locSensitivity: gl.getUniformLocation(program, 'uSensitivity'),
     locReducedMotion: gl.getUniformLocation(program, 'uReducedMotion'),
+    locMotionPhase: gl.getUniformLocation(program, 'uMotionPhase'),
+    locMotionTravel: gl.getUniformLocation(program, 'uMotionTravel'),
+    locMotionCurve: gl.getUniformLocation(program, 'uMotionCurve'),
+    locMotionRoll: gl.getUniformLocation(program, 'uMotionRoll'),
+    locMotionRollVel: gl.getUniformLocation(program, 'uMotionRollVel'),
+    locMotionVelocity: gl.getUniformLocation(program, 'uMotionVelocity'),
+    locMotionLightDir: gl.getUniformLocation(program, 'uMotionLightDir'),
     locDiveCenterA: gl.getUniformLocation(program, 'uDiveCenterA'),
     locDiveZoomA: gl.getUniformLocation(program, 'uDiveZoomA'),
     locDiveAngleA: gl.getUniformLocation(program, 'uDiveAngleA'),
@@ -150,21 +176,49 @@ function buildCompiledProgram(
   };
 }
 
-function buildOverlayProgram(
+function buildCompositeProgram(
   gl: WebGL2RenderingContext,
   vertexShader: WebGLShader,
-): OverlayProgram | null {
-  const program = linkProgram(gl, vertexShader, STARFIELD_OVERLAY_FRAGMENT_SOURCE, 'StarfieldOverlay');
+  tier: QualityTier,
+): CompositeProgram | null {
+  const source = getComposite5LayerFragmentSource(tier);
+  const program = linkProgram(gl, vertexShader, source, 'Resonance5Layer');
   if (!program) return null;
+
   return {
     program,
     locResolution: gl.getUniformLocation(program, 'uResolution'),
     locTime: gl.getUniformLocation(program, 'uTime'),
-    locEnergy: gl.getUniformLocation(program, 'uEnergy'),
+    locBass: gl.getUniformLocation(program, 'uBass'),
+    locLowMid: gl.getUniformLocation(program, 'uLowMid'),
+    locHighMid: gl.getUniformLocation(program, 'uHighMid'),
+    locMid: gl.getUniformLocation(program, 'uMid'),
     locHigh: gl.getUniformLocation(program, 'uHigh'),
-    locReducedMotion: gl.getUniformLocation(program, 'uReducedMotion'),
+    locEnergy: gl.getUniformLocation(program, 'uEnergy'),
+    locBeat: gl.getUniformLocation(program, 'uBeat'),
+    locColorGround: gl.getUniformLocation(program, 'uColorGround'),
+    locColorMid: gl.getUniformLocation(program, 'uColorMid'),
     locColorHighlight: gl.getUniformLocation(program, 'uColorHighlight'),
     locColorAccent: gl.getUniformLocation(program, 'uColorAccent'),
+    locReducedMotion: gl.getUniformLocation(program, 'uReducedMotion'),
+    locTexA: gl.getUniformLocation(program, 'uTexA'),
+    locTexB: gl.getUniformLocation(program, 'uTexB'),
+    locCrossfadeMix: gl.getUniformLocation(program, 'uCrossfadeMix'),
+    locMotionMode: gl.getUniformLocation(program, 'uMotionMode'),
+    locMotionPhase: gl.getUniformLocation(program, 'uMotionPhase'),
+    locMotionTravel: gl.getUniformLocation(program, 'uMotionTravel'),
+    locMotionCurve: gl.getUniformLocation(program, 'uMotionCurve'),
+    locMotionRibbonLag: gl.getUniformLocation(program, 'uMotionRibbonLag'),
+    locMotionRoll: gl.getUniformLocation(program, 'uMotionRoll'),
+    locMotionRollVel: gl.getUniformLocation(program, 'uMotionRollVel'),
+    locMotionRibbonRoll: gl.getUniformLocation(program, 'uMotionRibbonRoll'),
+    locMotionZoom: gl.getUniformLocation(program, 'uMotionZoom'),
+    locMotionVelocity: gl.getUniformLocation(program, 'uMotionVelocity'),
+    locMotionLightDir: gl.getUniformLocation(program, 'uMotionLightDir'),
+    locLayerWeights: gl.getUniformLocation(program, 'uLayerWeights'),
+    locLightingWeight: gl.getUniformLocation(program, 'uLightingWeight'),
+    locParallax: gl.getUniformLocation(program, 'uParallax'),
+    locStarfieldOn: gl.getUniformLocation(program, 'uStarfieldOn'),
   };
 }
 
@@ -179,6 +233,7 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
       sensitivity,
       reducedMotion,
       starfieldOverlay,
+      layerVisibility = DEFAULT_LAYER_VISIBILITY,
     },
     ref,
   ) {
@@ -194,6 +249,7 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
       sensitivity,
       reducedMotion,
       starfieldOverlay,
+      layerVisibility,
     });
     propsRef.current = {
       shaderId,
@@ -202,6 +258,7 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
       sensitivity,
       reducedMotion,
       starfieldOverlay,
+      layerVisibility,
     };
 
     const sampleBandsRef = useRef(sampleBands);
@@ -265,18 +322,7 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
       gl.enableVertexAttribArray(0);
       gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
 
-      // Crossfade blend program
-      const blendProgramRaw = linkProgram(gl, sharedVs, BLEND_FRAGMENT_SHADER, 'ResonanceBlend');
-      const blendProgram: BlendProgram | null = blendProgramRaw
-        ? {
-            program: blendProgramRaw,
-            locTexA: gl.getUniformLocation(blendProgramRaw, 'uTexA'),
-            locTexB: gl.getUniformLocation(blendProgramRaw, 'uTexB'),
-            locMix: gl.getUniformLocation(blendProgramRaw, 'uMix'),
-          }
-        : null;
-
-      // Lazy cache for compiled shader + quality tier programs
+      // Lazy caches for Layer 2 Fractal shaders and the unified 5-Layer Stage Compositor
       const programCache = new Map<string, CompiledProgram>();
       const getProgram = (id: ResonanceShaderId, tier: QualityTier): CompiledProgram | null => {
         const key = `${id}_${tier}`;
@@ -287,15 +333,13 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
         return compiled;
       };
 
-      // Lazy Starfield overlay program: zero startup compile cost until toggled on
-      let starfieldProgram: OverlayProgram | null = null;
-      let starfieldCompileAttempted = false;
-      const getStarfieldProgram = (): OverlayProgram | null => {
-        if (!starfieldCompileAttempted) {
-          starfieldCompileAttempted = true;
-          starfieldProgram = buildOverlayProgram(gl, sharedVs);
-        }
-        return starfieldProgram;
+      const compositeCache = new Map<QualityTier, CompositeProgram>();
+      const getCompositeProgram = (tier: QualityTier): CompositeProgram | null => {
+        const cached = compositeCache.get(tier);
+        if (cached) return cached;
+        const compiled = buildCompositeProgram(gl, sharedVs, tier);
+        if (compiled) compositeCache.set(tier, compiled);
+        return compiled;
       };
 
       let targetA: RenderTarget | null = null;
@@ -370,7 +414,8 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
         }
       });
 
-      // Pre-allocated tour state (zero per-frame heap allocations)
+      // Pre-allocated Shared Motion Conductor & Mandelbrot Tour states (zero per-frame heap allocations)
+      const motionState = createMotionState(propsRef.current.shaderId);
       const mandelbrotTour = createMandelbrotTourState();
       let mandelbrotProgress = 0;
 
@@ -401,7 +446,8 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
       canvas.addEventListener('webglcontextlost', onContextLost, false);
       canvas.addEventListener('webglcontextrestored', onContextRestored, false);
 
-      const renderPass = (
+      // Layer 2 — Fractals pass (1.0x locked master path)
+      const renderFractalPass = (
         prog: CompiledProgram,
         targetFbo: WebGLFramebuffer | null,
         timeSec: number,
@@ -419,13 +465,13 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
 
         if (prog.locResolution) gl.uniform2f(prog.locResolution, w, h);
         if (prog.locTime) gl.uniform1f(prog.locTime, timeSec);
-        if (prog.locBass) gl.uniform1f(prog.locBass, bands.bass);
+        if (prog.locBass) gl.uniform1f(prog.locBass, motionState.bass);
         if (prog.locLowMid) gl.uniform1f(prog.locLowMid, bands.lowMid);
         if (prog.locHighMid) gl.uniform1f(prog.locHighMid, bands.highMid);
-        if (prog.locMid) gl.uniform1f(prog.locMid, bands.mid);
-        if (prog.locHigh) gl.uniform1f(prog.locHigh, bands.high);
-        if (prog.locEnergy) gl.uniform1f(prog.locEnergy, bands.energy);
-        if (prog.locBeat) gl.uniform1f(prog.locBeat, bands.beat);
+        if (prog.locMid) gl.uniform1f(prog.locMid, motionState.mid);
+        if (prog.locHigh) gl.uniform1f(prog.locHigh, motionState.treble);
+        if (prog.locEnergy) gl.uniform1f(prog.locEnergy, motionState.energy);
+        if (prog.locBeat) gl.uniform1f(prog.locBeat, motionState.beat);
 
         if (prog.locColorGround) gl.uniform3fv(prog.locColorGround, pal.groundRgb);
         if (prog.locColorMid) gl.uniform3fv(prog.locColorMid, pal.midRgb);
@@ -435,6 +481,24 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
         if (prog.locSensitivity) gl.uniform1f(prog.locSensitivity, currentProps.sensitivity);
         if (prog.locReducedMotion) {
           gl.uniform1f(prog.locReducedMotion, currentProps.reducedMotion ? 1.0 : 0.0);
+        }
+
+        // Shared Motion Conductor state
+        if (prog.locMotionPhase) gl.uniform1f(prog.locMotionPhase, motionState.phase);
+        if (prog.locMotionTravel) gl.uniform1f(prog.locMotionTravel, motionState.travel);
+        if (prog.locMotionCurve) {
+          gl.uniform2f(prog.locMotionCurve, motionState.curveOffsetX, motionState.curveOffsetY);
+        }
+        if (prog.locMotionRoll) gl.uniform1f(prog.locMotionRoll, motionState.roll);
+        if (prog.locMotionRollVel) gl.uniform1f(prog.locMotionRollVel, motionState.rollVel);
+        if (prog.locMotionVelocity) gl.uniform1f(prog.locMotionVelocity, motionState.velocity);
+        if (prog.locMotionLightDir) {
+          gl.uniform3f(
+            prog.locMotionLightDir,
+            motionState.lightDirX,
+            motionState.lightDirY,
+            motionState.lightDirZ,
+          );
         }
 
         // Mandelbrot Infinite Dive native highp float32 landmark uniforms (no-op for other shaders)
@@ -453,37 +517,100 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
         gl.drawArrays(gl.TRIANGLES, 0, 6);
       };
 
-      const renderStarfieldOverlay = (
+      // Unified 5-Layer Stage Compositor pass (Layers 1 Field, 2 Fractals, 3 Ribbons, 4 Dust, 5 Lighting)
+      const renderCompositePass = (
+        comp: CompositeProgram,
+        texA: WebGLTexture,
+        texB: WebGLTexture,
+        crossfadeMix: number,
         timeSec: number,
         w: number,
         h: number,
         bands: AudioBands,
       ) => {
-        if (!propsRef.current.starfieldOverlay) return;
-        const overlay = getStarfieldProgram();
-        if (!overlay) return;
+        const currentProps = propsRef.current;
+        const pal = getResonancePalette(currentProps.paletteId);
 
-        const pal = getResonancePalette(propsRef.current.paletteId);
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         gl.viewport(0, 0, w, h);
-        gl.useProgram(overlay.program);
+        gl.useProgram(comp.program);
         gl.bindVertexArray(vao);
 
-        if (overlay.locResolution) gl.uniform2f(overlay.locResolution, w, h);
-        if (overlay.locTime) gl.uniform1f(overlay.locTime, timeSec);
-        if (overlay.locEnergy) gl.uniform1f(overlay.locEnergy, bands.energy);
-        if (overlay.locHigh) gl.uniform1f(overlay.locHigh, bands.high);
-        if (overlay.locReducedMotion) {
-          gl.uniform1f(overlay.locReducedMotion, propsRef.current.reducedMotion ? 1.0 : 0.0);
-        }
-        if (overlay.locColorHighlight) gl.uniform3fv(overlay.locColorHighlight, pal.highlightRgb);
-        if (overlay.locColorAccent) gl.uniform3fv(overlay.locColorAccent, pal.accentRgb);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, texA);
+        if (comp.locTexA) gl.uniform1i(comp.locTexA, 0);
 
-        // Soft screen blend keeps foreground ridges crisp without clipping highlights
-        gl.enable(gl.BLEND);
-        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_COLOR);
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, texB);
+        if (comp.locTexB) gl.uniform1i(comp.locTexB, 1);
+
+        if (comp.locCrossfadeMix) gl.uniform1f(comp.locCrossfadeMix, crossfadeMix);
+        if (comp.locResolution) gl.uniform2f(comp.locResolution, w, h);
+        if (comp.locTime) gl.uniform1f(comp.locTime, timeSec);
+        if (comp.locBass) gl.uniform1f(comp.locBass, motionState.bass);
+        if (comp.locLowMid) gl.uniform1f(comp.locLowMid, bands.lowMid);
+        if (comp.locHighMid) gl.uniform1f(comp.locHighMid, bands.highMid);
+        if (comp.locMid) gl.uniform1f(comp.locMid, motionState.mid);
+        if (comp.locHigh) gl.uniform1f(comp.locHigh, motionState.treble);
+        if (comp.locEnergy) gl.uniform1f(comp.locEnergy, motionState.energy);
+        if (comp.locBeat) gl.uniform1f(comp.locBeat, motionState.beat);
+
+        if (comp.locColorGround) gl.uniform3fv(comp.locColorGround, pal.groundRgb);
+        if (comp.locColorMid) gl.uniform3fv(comp.locColorMid, pal.midRgb);
+        if (comp.locColorHighlight) gl.uniform3fv(comp.locColorHighlight, pal.highlightRgb);
+        if (comp.locColorAccent) gl.uniform3fv(comp.locColorAccent, pal.accentRgb);
+        if (comp.locReducedMotion) {
+          gl.uniform1f(comp.locReducedMotion, currentProps.reducedMotion ? 1.0 : 0.0);
+        }
+
+        if (comp.locMotionMode) gl.uniform1i(comp.locMotionMode, motionState.modeId);
+        if (comp.locMotionPhase) gl.uniform1f(comp.locMotionPhase, motionState.phase);
+        if (comp.locMotionTravel) gl.uniform1f(comp.locMotionTravel, motionState.travel);
+        if (comp.locMotionCurve) {
+          gl.uniform2f(comp.locMotionCurve, motionState.curveOffsetX, motionState.curveOffsetY);
+        }
+        if (comp.locMotionRibbonLag) {
+          gl.uniform2f(comp.locMotionRibbonLag, motionState.ribbonLagX, motionState.ribbonLagY);
+        }
+        if (comp.locMotionRoll) gl.uniform1f(comp.locMotionRoll, motionState.roll);
+        if (comp.locMotionRollVel) gl.uniform1f(comp.locMotionRollVel, motionState.rollVel);
+        if (comp.locMotionRibbonRoll) {
+          gl.uniform1f(comp.locMotionRibbonRoll, motionState.ribbonRoll);
+        }
+        if (comp.locMotionZoom) gl.uniform1f(comp.locMotionZoom, motionState.zoom);
+        if (comp.locMotionVelocity) gl.uniform1f(comp.locMotionVelocity, motionState.velocity);
+        if (comp.locMotionLightDir) {
+          gl.uniform3f(
+            comp.locMotionLightDir,
+            motionState.lightDirX,
+            motionState.lightDirY,
+            motionState.lightDirZ,
+          );
+        }
+
+        if (comp.locLayerWeights) {
+          gl.uniform4f(
+            comp.locLayerWeights,
+            motionState.wField,
+            motionState.wFractals,
+            motionState.wRibbons,
+            motionState.wDust,
+          );
+        }
+        if (comp.locLightingWeight) gl.uniform1f(comp.locLightingWeight, motionState.wLighting);
+        if (comp.locParallax) {
+          gl.uniform3f(
+            comp.locParallax,
+            motionState.parallaxField,
+            motionState.parallaxRibbons,
+            motionState.parallaxDust,
+          );
+        }
+        if (comp.locStarfieldOn) {
+          gl.uniform1f(comp.locStarfieldOn, currentProps.starfieldOverlay ? 1.0 : 0.0);
+        }
+
         gl.drawArrays(gl.TRIANGLES, 0, 6);
-        gl.disable(gl.BLEND);
       };
 
       loopPolicyFnRef.current = () =>
@@ -495,7 +622,7 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
           isSoftwareGl,
         });
 
-      // Safe on-demand PNG snapshot: draws fresh frame inside active turn so preserveDrawingBuffer stays false
+      // Safe on-demand PNG snapshot: draws complete 5-layer frame inside active turn so preserveDrawingBuffer stays false
       captureFnRef.current = () => {
         if (contextLost || gl.isContextLost() || !canvas) return null;
         const tier =
@@ -534,9 +661,23 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
 
         const snapCanvas = document.createElement('canvas');
         try {
-          // Render fresh frame directly to default framebuffer right before drawImage
-          renderPass(prog, null, effectiveTime, srcW, srcH, latestBands);
-          renderStarfieldOverlay(effectiveTime, srcW, srcH, latestBands);
+          const comp = getCompositeProgram(tier);
+          if (targetA && comp) {
+            renderFractalPass(prog, targetA.fbo, effectiveTime, srcW, srcH, latestBands);
+            renderCompositePass(
+              comp,
+              targetA.tex,
+              targetA.tex,
+              0.0,
+              effectiveTime,
+              srcW,
+              srcH,
+              latestBands,
+            );
+          } else {
+            renderFractalPass(prog, null, effectiveTime, srcW, srcH, latestBands);
+          }
+
           if (gl.getError() === gl.OUT_OF_MEMORY) {
             releaseCanvasMemory(snapCanvas);
             return null;
@@ -623,7 +764,20 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
           );
         }
 
-        if (isCrossfading && prevShaderId && targetA && targetB && blendProgram) {
+        // Step the single Shared Motion Conductor in-place for all 5 layers
+        stepMotionConductor(
+          motionState,
+          dt,
+          latestBands,
+          currentShaderId,
+          propsRef.current.layerVisibility,
+          reduced,
+          currentShaderId === 'mandelbrot-dive' ? mandelbrotTour.zoomA : undefined,
+        );
+
+        const comp = getCompositeProgram(tier);
+
+        if (isCrossfading && prevShaderId && targetA && targetB && comp) {
           const progress = Math.min(1.0, (now - crossfadeStart) / CROSSFADE_DURATION_MS);
           const mixFactor = progress * progress * (3.0 - 2.0 * progress);
 
@@ -631,27 +785,44 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
           const progCurrent = getProgram(currentShaderId, tier);
 
           if (progPrev && progCurrent) {
-            renderPass(progPrev, targetA.fbo, effectiveTime, targetW, targetH, latestBands);
-            renderPass(progCurrent, targetB.fbo, effectiveTime, targetW, targetH, latestBands);
-
-            gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-            gl.viewport(0, 0, targetW, targetH);
-            gl.useProgram(blendProgram.program);
-            gl.bindVertexArray(vao);
-
-            gl.activeTexture(gl.TEXTURE0);
-            gl.bindTexture(gl.TEXTURE_2D, targetA.tex);
-            if (blendProgram.locTexA) gl.uniform1i(blendProgram.locTexA, 0);
-
-            gl.activeTexture(gl.TEXTURE1);
-            gl.bindTexture(gl.TEXTURE_2D, targetB.tex);
-            if (blendProgram.locTexB) gl.uniform1i(blendProgram.locTexB, 1);
-
-            if (blendProgram.locMix) gl.uniform1f(blendProgram.locMix, mixFactor);
-            gl.drawArrays(gl.TRIANGLES, 0, 6);
-          } else {
-            const prog = getProgram(currentShaderId, tier);
-            if (prog) renderPass(prog, null, effectiveTime, targetW, targetH, latestBands);
+            renderFractalPass(progPrev, targetA.fbo, effectiveTime, targetW, targetH, latestBands);
+            renderFractalPass(
+              progCurrent,
+              targetB.fbo,
+              effectiveTime,
+              targetW,
+              targetH,
+              latestBands,
+            );
+            renderCompositePass(
+              comp,
+              targetA.tex,
+              targetB.tex,
+              mixFactor,
+              effectiveTime,
+              targetW,
+              targetH,
+              latestBands,
+            );
+          } else if (progCurrent) {
+            renderFractalPass(
+              progCurrent,
+              targetA.fbo,
+              effectiveTime,
+              targetW,
+              targetH,
+              latestBands,
+            );
+            renderCompositePass(
+              comp,
+              targetA.tex,
+              targetA.tex,
+              0.0,
+              effectiveTime,
+              targetW,
+              targetH,
+              latestBands,
+            );
           }
 
           if (progress >= 1.0) {
@@ -660,13 +831,22 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
         } else {
           prevShaderId = null;
           const prog = getProgram(currentShaderId, tier);
-          if (prog) {
-            renderPass(prog, null, effectiveTime, targetW, targetH, latestBands);
+          if (prog && targetA && comp) {
+            renderFractalPass(prog, targetA.fbo, effectiveTime, targetW, targetH, latestBands);
+            renderCompositePass(
+              comp,
+              targetA.tex,
+              targetA.tex,
+              0.0,
+              effectiveTime,
+              targetW,
+              targetH,
+              latestBands,
+            );
+          } else if (prog) {
+            renderFractalPass(prog, null, effectiveTime, targetW, targetH, latestBands);
           }
         }
-
-        // Layer restrained parallax starfield over any active preset when enabled
-        renderStarfieldOverlay(effectiveTime, targetW, targetH, latestBands);
 
         // Hot-frame tap for active WebM loop recording (no-op when idle)
         const loopTap = loopCaptureCallbackRef.current;
@@ -689,8 +869,10 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
         canvas.removeEventListener('webglcontextrestored', onContextRestored);
         destroyRenderTarget(gl, targetA);
         destroyRenderTarget(gl, targetB);
-        if (blendProgram) gl.deleteProgram(blendProgram.program);
-        if (starfieldProgram) gl.deleteProgram(starfieldProgram.program);
+        for (const c of compositeCache.values()) {
+          gl.deleteProgram(c.program);
+        }
+        compositeCache.clear();
         for (const p of programCache.values()) {
           gl.deleteProgram(p.program);
         }

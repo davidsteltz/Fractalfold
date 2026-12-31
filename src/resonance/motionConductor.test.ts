@@ -1,0 +1,123 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {MANDELBROT_MAX_SAFE_ZOOM} from './mandelbrotTour';
+import {
+  createMotionState,
+  DEFAULT_LAYER_VISIBILITY,
+  getMotionModeId,
+  getVisualizerMotionProfile,
+  stepMotionConductor,
+  VISUALIZER_MOTION_PROFILES,
+} from './motionConductor';
+import {RESONANCE_SHADERS, type AudioBands} from './types';
+
+const IDLE_BANDS: AudioBands = {
+  bass: 0.18,
+  lowMid: 0.16,
+  highMid: 0.14,
+  mid: 0.15,
+  high: 0.12,
+  energy: 0.16,
+  beat: 0.0,
+  rawRms: 0.16,
+};
+
+const ENERGETIC_BANDS: AudioBands = {
+  bass: 0.85,
+  lowMid: 0.72,
+  highMid: 0.68,
+  mid: 0.70,
+  high: 0.82,
+  energy: 0.78,
+  beat: 0.90,
+  rawRms: 0.80,
+};
+
+test('every Resonance Chamber preset declares a valid 5-layer profile and bounded parallax multipliers', () => {
+  for (const shader of RESONANCE_SHADERS) {
+    const profile = VISUALIZER_MOTION_PROFILES[shader.id];
+    assert.ok(profile, `missing motion profile for ${shader.id}`);
+
+    // Parallax hierarchy: Field (0.2–0.3x) < Fractals (1.0x) < Ribbons (1.1–1.2x) < Dust (1.35–1.6x)
+    assert.ok(profile.parallax.field >= 0.20 && profile.parallax.field <= 0.30);
+    assert.ok(profile.parallax.ribbons >= 1.10 && profile.parallax.ribbons <= 1.20);
+    assert.ok(profile.parallax.dust >= 1.35 && profile.parallax.dust <= 1.60);
+
+    // Layer weights in [0, 1] with locked 1.0 hero Fractals layer
+    assert.equal(profile.layers.fractals, 1.0);
+    assert.ok(profile.layers.field >= 0 && profile.layers.field <= 1);
+    assert.ok(profile.layers.ribbons >= 0 && profile.layers.ribbons <= 1);
+    assert.ok(profile.layers.dust >= 0 && profile.layers.dust <= 1);
+    assert.ok(profile.layers.lighting >= 0 && profile.layers.lighting <= 1);
+  }
+
+  // Chladni Plate stays crisp and stage-clean with restrained dust & ribbons
+  const chladni = getVisualizerMotionProfile('chladni');
+  assert.equal(chladni.mode, 'plate');
+  assert.ok(chladni.layers.ribbons <= 0.2);
+  assert.ok(chladni.layers.dust <= 0.2);
+});
+
+test('stepMotionConductor mutates state in-place with smooth travel, elastic ribbon lag, and sweeping key light', () => {
+  const state = createMotionState('gyroid-tunnel');
+  const originalRef = state;
+
+  for (let i = 0; i < 60; i++) {
+    const ret = stepMotionConductor(
+      state,
+      1 / 60,
+      i < 30 ? IDLE_BANDS : ENERGETIC_BANDS,
+      'gyroid-tunnel',
+      DEFAULT_LAYER_VISIBILITY,
+      false,
+    );
+    assert.equal(ret, originalRef, 'Motion Conductor must update in-place with zero allocations');
+  }
+
+  assert.equal(state.mode, 'tunnel');
+  assert.equal(state.modeId, getMotionModeId('tunnel'));
+  assert.ok(state.travel > 0.7, 'tunnel travel should advance smoothly');
+  assert.ok(state.phase > 0.7, 'phase should advance smoothly');
+  assert.ok(state.velocity > 0.8, 'velocity should lift with bass & beat');
+  assert.ok(Math.abs(state.curveOffsetX - state.ribbonLagX) > 1e-4, 'Layer 3 ribbons should trail curveOffset');
+
+  // Sweeping Layer 5 key light stays unit-normalized
+  const lightLen = Math.hypot(state.lightDirX, state.lightDirY, state.lightDirZ);
+  assert.ok(Math.abs(lightLen - 1.0) < 1e-5);
+});
+
+test('stepMotionConductor strictly clamps dive zoom within highp float32 bounds and respects layer toggles', () => {
+  const state = createMotionState('mandelbrot-dive');
+
+  // Even if an oversized zoom is passed, conductor enforces MANDELBROT_MAX_SAFE_ZOOM
+  stepMotionConductor(
+    state,
+    1 / 60,
+    ENERGETIC_BANDS,
+    'mandelbrot-dive',
+    {field: false, ribbons: false, dust: false, lighting: false},
+    false,
+    999_999,
+  );
+  assert.equal(state.mode, 'dive');
+  assert.equal(state.zoom, MANDELBROT_MAX_SAFE_ZOOM);
+  assert.ok(0.5 * state.scale >= 5e-5, 'scale must stay inside razor-sharp float32 envelope');
+
+  // After ~1s with toggles off, weights decay smoothly near 0 while Layer 2 Fractals stays 1.0
+  for (let i = 0; i < 90; i++) {
+    stepMotionConductor(
+      state,
+      1 / 60,
+      IDLE_BANDS,
+      'mandelbrot-dive',
+      {field: false, ribbons: false, dust: false, lighting: false},
+      false,
+      2500,
+    );
+  }
+  assert.equal(state.wFractals, 1.0);
+  assert.ok(state.wField < 0.01);
+  assert.ok(state.wRibbons < 0.01);
+  assert.ok(state.wDust < 0.01);
+  assert.ok(state.wLighting < 0.01);
+});

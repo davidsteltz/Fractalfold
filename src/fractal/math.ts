@@ -533,6 +533,65 @@ export function computeOrbitCamera(
   return {pos, yaw, pitch, roll, focalDist};
 }
 
+export const LANDING_TELEPHOTO_FOV = 1.56;
+
+export interface LandingDollyPose {
+  pos: Vec3;
+  yaw: number;
+  pitch: number;
+  roll: number;
+  focalDist: number;
+}
+
+/**
+ * Computes a monumental, weighted cinema dolly trajectory for the landing hero:
+ * - Slow, deliberate breathing dolly drift (never jittery orbiting)
+ * - Wide desktop viewports frame the fractal slightly right of center beside the left-aligned
+ *   Apeiron title & controls; narrow/mobile viewports stay balanced and centered.
+ */
+export function computeLandingDollyCamera(
+  timeSeconds: number,
+  radius: number,
+  height: number,
+  target: Vec3,
+  viewportAspect = 1.6,
+  reducedMotion = false,
+): LandingDollyPose {
+  const rmScale = reducedMotion ? 0.25 : 1.0;
+  const t = Math.max(0, timeSeconds);
+
+  const azimuth =
+    0.26 + (0.11 * Math.sin(t * 0.036) + 0.045 * Math.sin(t * 0.019 + 0.9)) * rmScale;
+  const dollyBreath =
+    1.16 + (0.045 * Math.sin(t * 0.044 + 0.4) - 0.02 * Math.cos(t * 0.027)) * rmScale;
+  const currentRadius = radius * dollyBreath;
+  const currentHeight =
+    height * 0.92 + (0.11 * Math.sin(t * 0.038 + 1.1) + 0.05 * Math.cos(t * 0.061)) * rmScale;
+
+  const pos: Vec3 = {
+    x: target.x + Math.sin(azimuth) * currentRadius,
+    y: target.y + currentHeight,
+    z: target.z + Math.cos(azimuth) * currentRadius,
+  };
+
+  const dx = target.x - pos.x;
+  const dy = target.y - pos.y;
+  const dz = target.z - pos.z;
+  const horiz = Math.hypot(dx, dz);
+
+  // Frame hero mass slightly right of center on wide desktop viewports (yaw < 0 shifts subject +X)
+  const desktopBias = clamp((viewportAspect - 1.18) / 0.45, 0, 1);
+  const framingYawOffset = -0.185 * desktopBias;
+  const yaw = Math.atan2(dx, -dz) + framingYawOffset;
+  const pitch = Math.atan2(dy, Math.max(horiz, 1e-5)) + 0.022;
+  const roll = (0.01 * Math.sin(t * 0.032) - 0.005 * Math.cos(t * 0.051)) * rmScale;
+
+  const trueDist = Math.hypot(dx, dy, dz);
+  const focalDist = Math.max(0.55, trueDist - 0.84);
+
+  return {pos, yaw, pitch, roll, focalDist};
+}
+
 export function formatCoord(value: number): string {
   const rounded = Math.abs(value) < 0.005 ? 0 : value;
   const sign = rounded < 0 ? '-' : '+';

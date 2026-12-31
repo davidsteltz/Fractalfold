@@ -25,10 +25,12 @@ import {
   blendCameraTowards,
   checkPrefersReducedMotion,
   clamp,
+  computeLandingDollyCamera,
   computeOrbitCamera,
   createCameraState,
   damp,
   getCameraBasis,
+  LANDING_TELEPHOTO_FOV,
   probeCenterCrossFocusDistance,
   raycastFractalSurface,
   smoothSurfaceDistance,
@@ -262,6 +264,7 @@ interface CompiledPresentProgram {
   locAccumUvScale: WebGLUniformLocation | null;
   locAccumUvMax: WebGLUniformLocation | null;
   locExposure: WebGLUniformLocation | null;
+  locLandingDof: WebGLUniformLocation | null;
 }
 
 interface AsyncProgramEntry<T> {
@@ -374,6 +377,7 @@ function extractPresentUniforms(
     locAccumUvScale: gl.getUniformLocation(program, 'uAccumUvScale'),
     locAccumUvMax: gl.getUniformLocation(program, 'uAccumUvMax'),
     locExposure: gl.getUniformLocation(program, 'uExposure'),
+    locLandingDof: gl.getUniformLocation(program, 'uLandingDof'),
   };
 }
 
@@ -479,14 +483,41 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
     };
 
     const initialRealm = getRealmById(realmId);
+    const initialAspect =
+      typeof window !== 'undefined' && window.innerHeight > 0
+        ? window.innerWidth / window.innerHeight
+        : 1.6;
+    const initialLanding =
+      !initialPose && mode === 'title'
+        ? computeLandingDollyCamera(
+            0,
+            initialRealm.orbitRadius,
+            initialRealm.orbitHeight,
+            initialRealm.orbitTarget,
+            initialAspect,
+            checkPrefersReducedMotion(),
+          )
+        : null;
     const cameraRef = useRef<CameraState>(
-      createCameraState(
-        initialPose?.pos ?? initialRealm.spawnPos,
-        initialPose?.yaw ?? initialRealm.spawnYaw,
-        initialPose?.pitch ?? initialRealm.spawnPitch,
-        initialPose?.roll ?? 0,
-      ),
+      initialLanding
+        ? createCameraState(
+            initialLanding.pos,
+            initialLanding.yaw,
+            initialLanding.pitch,
+            initialLanding.roll,
+          )
+        : createCameraState(
+            initialPose?.pos ?? initialRealm.spawnPos,
+            initialPose?.yaw ?? initialRealm.spawnYaw,
+            initialPose?.pitch ?? initialRealm.spawnPitch,
+            initialPose?.roll ?? 0,
+          ),
     );
+    const effectiveFovRef = useRef<number>(
+      mode === 'title' && !initialPose ? LANDING_TELEPHOTO_FOV : (fov ?? 1.25),
+    );
+    const landingDofWeightRef = useRef<number>(mode === 'title' && !initialPose ? 0.60 : 0.0);
+    const landingFocusDistRef = useRef<number>(initialLanding?.focalDist ?? 2.35);
     const lastRealmRef = useRef<RealmId>(realmId);
     const keysRef = useRef<Set<string>>(new Set());
     const activePointersRef = useRef<Map<number, TouchPoint>>(new Map());
@@ -550,6 +581,24 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
           );
           nextCam.roll = initialDive.pose.roll;
           cameraRef.current = nextCam;
+        } else if (propsRef.current.mode === 'title') {
+          diveTimeRef.current = 0;
+          diveMixRef.current = 0;
+          diveStateRef.current = INACTIVE_DIVE_STATE;
+          const aspect =
+            typeof window !== 'undefined' && window.innerHeight > 0
+              ? window.innerWidth / window.innerHeight
+              : 1.6;
+          const dolly = computeLandingDollyCamera(
+            0,
+            realm.orbitRadius,
+            realm.orbitHeight,
+            realm.orbitTarget,
+            aspect,
+            checkPrefersReducedMotion(),
+          );
+          cameraRef.current = createCameraState(dolly.pos, dolly.yaw, dolly.pitch, dolly.roll);
+          landingFocusDistRef.current = dolly.focalDist;
         } else {
           diveTimeRef.current = 0;
           diveMixRef.current = 0;
@@ -1408,6 +1457,9 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         gl.uniform2f(activePresent.locAccumUvScale, uvScaleX, uvScaleY);
         gl.uniform2f(activePresent.locAccumUvMax, uvMaxX, uvMaxY);
         gl.uniform1f(activePresent.locExposure, exposure);
+        if (activePresent.locLandingDof) {
+          gl.uniform1f(activePresent.locLandingDof, landingDofWeightRef.current);
+        }
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         gl.bindTexture(gl.TEXTURE_2D, null);
         // Copy hot WebGL backbuffer directly into lazy offscreen loop canvas only while recording
@@ -1487,11 +1539,14 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
 
         effectiveFocusScratch.mode = activeFocusMode;
         effectiveFocusScratch.locked = activeFocus.locked;
-        effectiveFocusScratch.focusDist = activeFocus.locked
-          ? rackedFocusDistRef.current
-          : afModeActive
-            ? afRuntime.currentDist
-            : activeFocus.focusDist;
+        effectiveFocusScratch.focusDist =
+          activeMode === 'title'
+            ? landingFocusDistRef.current
+            : activeFocus.locked
+              ? rackedFocusDistRef.current
+              : afModeActive
+                ? afRuntime.currentDist
+                : activeFocus.focusDist;
         effectiveFocusScratch.fStop = activeFocus.fStop;
 
         // Accumulate progressive samples according to hardware tier, DoF mode, and embedded profile
@@ -1548,7 +1603,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
             yaw: cam.yaw,
             pitch: cam.pitch,
             roll: cam.roll,
-            fov: propsRef.current.fov ?? 1.25,
+            fov: effectiveFovRef.current,
             power: renderPower,
             scale: activeParams.scale,
             fog: activeParams.fog,
@@ -1641,7 +1696,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
           gl.uniform3f(depthProg.locCamForward, basis.forward.x, basis.forward.y, basis.forward.z);
           gl.uniform3f(depthProg.locCamRight, basis.right.x, basis.right.y, basis.right.z);
           gl.uniform3f(depthProg.locCamUp, basis.up.x, basis.up.y, basis.up.z);
-          gl.uniform1f(depthProg.locFov, propsRef.current.fov ?? 1.25);
+          gl.uniform1f(depthProg.locFov, effectiveFovRef.current);
           gl.uniform1f(depthProg.locPower, renderPower);
           gl.uniform1f(depthProg.locScale, activeParams.scale);
           gl.uniform1i(
@@ -1774,7 +1829,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
           gl.uniform3f(compiled.locCamForward, basis.forward.x, basis.forward.y, basis.forward.z);
           gl.uniform3f(compiled.locCamRight, basis.right.x, basis.right.y, basis.right.z);
           gl.uniform3f(compiled.locCamUp, basis.up.x, basis.up.y, basis.up.z);
-          gl.uniform1f(compiled.locFov, propsRef.current.fov ?? 1.25);
+          gl.uniform1f(compiled.locFov, effectiveFovRef.current);
           gl.uniform1f(compiled.locPower, renderPower);
           gl.uniform1f(compiled.locScale, activeParams.scale);
           gl.uniform1f(compiled.locFog, activeParams.fog);
@@ -2072,30 +2127,83 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         if (!contextLost) {
           const realm = getRealmById(curRealmId);
 
+          const viewportAspect =
+            canvas.clientHeight > 0
+              ? canvas.clientWidth / canvas.clientHeight
+              : typeof window !== 'undefined' && window.innerHeight > 0
+                ? window.innerWidth / window.innerHeight
+                : 1.6;
+
           if (curMode === 'title') {
-            elapsedSim += dt;
-            isCameraMoving = true;
             diveMixRef.current = 0;
             diveStateRef.current = INACTIVE_DIVE_STATE;
             prevMotionModeRef.current = 'orbit';
-            const orbit = computeOrbitCamera(
-              elapsedSim,
-              realm.orbitRadius * 1.08,
-              realm.orbitHeight,
-              realm.orbitTarget,
-            );
-            cameraRef.current = blendCameraTowards(
-              cameraRef.current,
-              {
-                pos: orbit.pos,
-                yaw: orbit.yaw - 0.28,
-                pitch: orbit.pitch + 0.03,
-                roll: 0,
-              },
-              6.5,
-              dt,
-            );
+
+            if (glideTargetRef.current.active && glideTargetRef.current.target) {
+              isCameraMoving = true;
+              glideTargetRef.current.remaining -= realDt;
+              const target = glideTargetRef.current.target;
+              cameraRef.current = blendCameraTowards(
+                cameraRef.current,
+                {
+                  pos: target.pos,
+                  yaw: target.yaw,
+                  pitch: target.pitch,
+                  roll: 0,
+                },
+                5.4,
+                realDt,
+              );
+              effectiveFovRef.current = damp(
+                effectiveFovRef.current,
+                propsRef.current.fov ?? 1.25,
+                3.8,
+                realDt,
+              );
+              landingDofWeightRef.current = damp(landingDofWeightRef.current, 0.0, 5.5, realDt);
+              if (glideTargetRef.current.remaining <= 0) {
+                cameraRef.current = createCameraState(target.pos, target.yaw, target.pitch);
+                glideTargetRef.current.active = false;
+              }
+            } else {
+              elapsedSim += dt;
+              isCameraMoving = true;
+              const dolly = computeLandingDollyCamera(
+                elapsedSim,
+                realm.orbitRadius,
+                realm.orbitHeight,
+                realm.orbitTarget,
+                viewportAspect,
+                cachedReducedMotion,
+              );
+              cameraRef.current = blendCameraTowards(
+                cameraRef.current,
+                {
+                  pos: dolly.pos,
+                  yaw: dolly.yaw,
+                  pitch: dolly.pitch,
+                  roll: dolly.roll,
+                },
+                8.0,
+                dt,
+              );
+              effectiveFovRef.current = damp(
+                effectiveFovRef.current,
+                LANDING_TELEPHOTO_FOV,
+                4.5,
+                realDt,
+              );
+              landingDofWeightRef.current = damp(landingDofWeightRef.current, 0.60, 4.5, realDt);
+              landingFocusDistRef.current = dolly.focalDist;
+            }
           } else if (curMode === 'playing') {
+            effectiveFovRef.current = damp(
+              effectiveFovRef.current,
+              propsRef.current.fov ?? 1.25,
+              3.8,
+              realDt,
+            );
+            landingDofWeightRef.current = damp(landingDofWeightRef.current, 0.0, 5.5, realDt);
             elapsedSim += dt;
             const keys = keysRef.current;
             const hasKeyMove =
@@ -2441,7 +2549,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
                   canvas.clientHeight || 720,
                   curRealmId,
                   afParamsScratch,
-                  propsRef.current.fov ?? 1.25,
+                  effectiveFovRef.current,
                 );
                 if (probe.hit) {
                   setAutofocusTarget(af, probe.focusDist);

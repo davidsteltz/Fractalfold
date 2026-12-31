@@ -31,6 +31,7 @@ import {
 import {startCanvasLoopRecording, type LoopRecorderController} from '../fractal/loopRecorder';
 import {isEmbeddedPreviewContext} from '../fractal/previewSafety';
 import {AudioReactiveEngine} from './audioAnalyzer';
+import {DEFAULT_LAYER_VISIBILITY, getVisualizerMotionProfile} from './motionConductor';
 import {RESONANCE_PALETTES} from './palettes';
 import {ResonanceCanvas, type ResonanceCanvasHandle} from './ResonanceCanvas';
 import {
@@ -38,6 +39,7 @@ import {
   type AudioBands,
   type AudioInputMode,
   type AudioInputStatus,
+  type LayerVisibility,
   type QualityTier,
   type ResonancePaletteId,
   type ResonanceShaderId,
@@ -97,6 +99,9 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
     return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   });
   const [starfieldOverlay, setStarfieldOverlay] = useState<boolean>(false);
+  const [layerVisibility, setLayerVisibility] = useState<LayerVisibility>(() => ({
+    ...DEFAULT_LAYER_VISIBILITY,
+  }));
 
   // Stay tucked away by default for clean gallery viewing (opened via Controls toggle or 'H')
   const [hudCollapsed, setHudCollapsed] = useState<boolean>(true);
@@ -134,6 +139,7 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
   const micLevelBarRef = useRef<HTMLDivElement | null>(null);
 
   const activeShaderMeta = RESONANCE_SHADERS.find((s) => s.id === shaderId) ?? RESONANCE_SHADERS[0];
+  const activeMotionProfile = getVisualizerMotionProfile(shaderId);
   const activePalette =
     RESONANCE_PALETTES.find((p) => p.id === paletteId) ?? RESONANCE_PALETTES[0];
   const accentHex = activePalette.accent;
@@ -660,6 +666,7 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
           sensitivity={sensitivity}
           reducedMotion={reducedMotion}
           starfieldOverlay={starfieldOverlay}
+          layerVisibility={layerVisibility}
         />
       </div>
 
@@ -1378,6 +1385,59 @@ export function ResonanceWing({onNavigateToFlight}: ResonanceWingProps) {
                           </button>
                         ))}
                       </div>
+                    </div>
+                  </div>
+
+                  {/* Quiet 5-Layer Presence Row (curated defaults per preset; zero mixer clutter) */}
+                  <div className="pt-2 border-t border-white/6">
+                    <div className="flex items-center justify-between mb-1.5">
+                      <span className="text-[11px] font-mono-tabular text-[#8e9ab0]">
+                        Stage Layers
+                      </span>
+                      <span className="text-[10.5px] font-mono-tabular text-[#7a869c] capitalize">
+                        {activeMotionProfile.mode} motion
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {(
+                        [
+                          {key: 'field', label: 'Field'},
+                          {key: 'ribbons', label: 'Ribbons'},
+                          {key: 'dust', label: 'Dust'},
+                          {key: 'lighting', label: 'Light'},
+                        ] as const
+                      ).map((item) => {
+                        const enabled = layerVisibility[item.key];
+                        return (
+                          <button
+                            key={item.key}
+                            type="button"
+                            role="switch"
+                            aria-checked={enabled}
+                            onClick={() =>
+                              setLayerVisibility((prev) => ({
+                                ...prev,
+                                [item.key]: !prev[item.key],
+                              }))
+                            }
+                            className={`flex items-center justify-center gap-1.5 py-1 text-[11px] font-mono-tabular rounded-xs border transition-colors cursor-pointer ${
+                              enabled
+                                ? 'bg-white/10 border-white/22 text-[#eef2f8]'
+                                : 'bg-black/20 border-white/6 text-[#738096] hover:text-[#a8b4c9]'
+                            }`}
+                          >
+                            <span
+                              aria-hidden="true"
+                              className="h-1.5 w-1.5 rounded-full transition-opacity"
+                              style={{
+                                backgroundColor: enabled ? accentHex : '#5a667a',
+                                opacity: enabled ? 1 : 0.45,
+                              }}
+                            />
+                            <span>{item.label}</span>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
 

@@ -32,7 +32,141 @@ uniform vec3 uColorHighlight;
 uniform vec3 uColorAccent;
 uniform float uSensitivity;
 uniform float uReducedMotion;
+uniform float uMotionPhase;
+uniform float uMotionTravel;
+uniform vec2 uMotionCurve;
+uniform float uMotionRoll;
+uniform float uMotionRollVel;
+uniform float uMotionVelocity;
+uniform vec3 uMotionLightDir;
 `;
+
+// Shared World-Space Surface Texture, Curvature Patina & Mineral Translucency
+// (Injected strictly into 3D raymarched Chamber geometries; never added to 2D plates, Astrolabe, or Mandelbrot Dive)
+export const RESONANCE_SURFACE_PATINA_GLSL = `
+float gHitDist = 0.0;
+float gSurfCurvature = 0.0;
+
+float resHash31(vec3 p) {
+  p = fract(p * 0.1031);
+  p += dot(p, p.yzx + 33.33);
+  return fract((p.x + p.y) * p.z);
+}
+
+float resValueNoise3D(vec3 p) {
+  vec3 i = floor(p);
+  vec3 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(
+      mix(resHash31(i + vec3(0.0, 0.0, 0.0)), resHash31(i + vec3(1.0, 0.0, 0.0)), f.x),
+      mix(resHash31(i + vec3(0.0, 1.0, 0.0)), resHash31(i + vec3(1.0, 1.0, 0.0)), f.x),
+      f.y
+    ),
+    mix(
+      mix(resHash31(i + vec3(0.0, 0.0, 1.0)), resHash31(i + vec3(1.0, 0.0, 1.0)), f.x),
+      mix(resHash31(i + vec3(0.0, 1.0, 1.0)), resHash31(i + vec3(1.0, 1.0, 1.0)), f.x),
+      f.y
+    ),
+    f.z
+  );
+}
+
+// Compact 2+1 octave world-space value noise with distance-faded fine detail
+float resSampleBump(vec3 gp, float fineFade) {
+  float o1 = resValueNoise3D(gp);
+  float o2 = resValueNoise3D(gp * 2.13 + vec3(7.3, 13.1, 5.7));
+  float o3 = fineFade > 0.005 ? resValueNoise3D(gp * 4.47 - vec3(11.9, 3.7, 19.3)) * fineFade : 0.0;
+  return o1 * 0.56 + o2 * 0.29 + o3 * 0.15;
+}
+
+struct ResSurfaceResponse {
+  vec3 normal;
+  vec3 albedo;
+  float roughness;
+  float specPow;
+  float ao;
+  vec3 sssGlow;
+};
+
+ResSurfaceResponse resSurfaceMaterial(
+  vec3 p,
+  float t,
+  vec3 geomN,
+  vec3 rd,
+  vec3 keyDir,
+  float baseAo,
+  float texScale,
+  float bumpStrength,
+  vec3 baseAlbedo,
+  float baseRoughness,
+  float baseSpecPow
+) {
+  ResSurfaceResponse res;
+  res.normal = geomN;
+  res.albedo = baseAlbedo;
+  res.roughness = clamp(baseRoughness, 0.18, 0.96);
+  res.specPow = baseSpecPow;
+  res.ao = baseAo;
+  res.sssGlow = vec3(0.0);
+
+  float minDim = max(min(uResolution.x, uResolution.y), 1.0);
+  float pxCone = 1.0 / minDim;
+  float rayFootprint = t * pxCone * 2.0;
+
+  // Anti-shimmer distance & ray-footprint attenuation
+  float macroFade = (1.0 / (1.0 + t * t * 0.075)) * (1.0 - smoothstep(0.0028, 0.0110, rayFootprint));
+  float fineFade = (1.0 - smoothstep(0.85, 3.40, t)) * (1.0 - smoothstep(0.0009, 0.0044, rayFootprint));
+
+  // Tangent-projected world-space micro-bump normal (zero UV stretching)
+  if (macroFade > 0.005 && bumpStrength > 0.0005) {
+    vec3 gp = p * texScale;
+    const float e = 0.065;
+    float h0 = resSampleBump(gp, fineFade);
+    float hx = resSampleBump(gp + vec3(e, 0.0, 0.0), fineFade);
+    float hy = resSampleBump(gp + vec3(0.0, e, 0.0), fineFade);
+    float hz = resSampleBump(gp + vec3(0.0, 0.0, e), fineFade);
+    vec3 grad = vec3(hx - h0, hy - h0, hz - h0) / e;
+    vec3 tangentGrad = grad - geomN * dot(grad, geomN);
+    res.normal = normalize(geomN - tangentGrad * (bumpStrength * macroFade));
+  }
+
+  // Curvature-driven patina & edge wear from unbiased tetrahedral SDF average
+  float edgeWear = smoothstep(0.020, 0.320, gSurfCurvature);
+  float crevice = smoothstep(-0.015, -0.260, gSurfCurvature);
+  float grainVar = resValueNoise3D(p * (texScale * 0.52) + vec3(4.1, 9.7, 2.3));
+
+  // Exposed ridges: soft satin gleam, marginally brighter & warmly burnished
+  vec3 burnishTint = mix(uColorHighlight, vec3(0.95, 0.80, 0.54), 0.28);
+  vec3 wornAlbedo = mix(baseAlbedo, max(baseAlbedo * 1.12, burnishTint), edgeWear * (0.24 + 0.12 * grainVar));
+
+  // Recessed crevices: deepened cavity occlusion + chalky matte patina/verdigris/dust from active palette
+  vec3 patinaTint = mix(uColorGround * 1.15, mix(uColorMid, uColorAccent, 0.32) * 0.62, 0.35 + 0.45 * grainVar);
+  float patinaMix = crevice * (0.30 + 0.24 * grainVar);
+  res.albedo = mix(wornAlbedo, patinaTint, patinaMix);
+  res.ao = clamp(baseAo * mix(1.0, 0.54, crevice), 0.04, 1.0);
+
+  // Roughness modulation + specular AA distance lift so distant ridges never sparkle
+  float r = clamp(res.roughness - edgeWear * 0.14 + crevice * 0.18 + (grainVar - 0.5) * 0.06, 0.16, 0.96);
+  float pixelCurv = clamp(abs(gSurfCurvature) * rayFootprint * 12.0, 0.0, 0.42);
+  float distLift = smoothstep(1.8, 9.5, t) * 0.14;
+  res.roughness = clamp(sqrt(r * r + pixelCurv * pixelCurv) + distLift, 0.18, 0.96);
+
+  float glossRatio = clamp((1.0 - res.roughness) / max(1.0 - clamp(baseRoughness, 0.18, 0.92), 0.08), 0.35, 1.45);
+  res.specPow = clamp(baseSpecPow * glossRatio, 5.0, 36.0);
+
+  // Subtle mineral translucency along thin backlit ridges & grazing edges
+  float thinRidge = smoothstep(0.015, 0.340, gSurfCurvature) * clamp(res.ao * 0.85 + 0.20, 0.25, 1.0);
+  float viewBack = pow(clamp(dot(rd, keyDir) * 0.5 + 0.5, 0.0, 1.0), 2.4);
+  float grazing = pow(1.0 - max(0.0, dot(-rd, res.normal)), 2.2);
+  float sssFactor = thinRidge * (0.35 * viewBack + 0.65 * grazing) * clamp(dot(res.normal, keyDir) * 0.5 + 0.55, 0.18, 1.0);
+  vec3 sssTint = mix(uColorMid, mix(uColorHighlight, uColorAccent, 0.42), 0.62);
+  res.sssGlow = sssTint * (sssFactor * 0.16);
+
+  return res;
+}
+`;
+
 
 // Quality configuration defines based on QualityTier (compact, ANGLE/D3D11-safe step bounds)
 export function getQualityDefines(tier: QualityTier, shaderId: ResonanceShaderId): string {
@@ -130,10 +264,10 @@ export function getQualityDefines(tier: QualityTier, shaderId: ResonanceShaderId
 
     case 'mandelbrot-dive':
       return tier === 'crisp'
-        ? '#define MAX_ITERS 152\n#define DUST_LAYERS 3\n'
+        ? '#define MAX_ITERS 152\n'
         : tier === 'light'
-          ? '#define MAX_ITERS 88\n#define DUST_LAYERS 2\n'
-          : '#define MAX_ITERS 120\n#define DUST_LAYERS 3\n';
+          ? '#define MAX_ITERS 88\n'
+          : '#define MAX_ITERS 120\n';
   }
 }
 
@@ -348,12 +482,12 @@ float mandelbulbSDF(vec3 pos, float power, out float trap) {
 vec3 calcNormal(vec3 pos, float power) {
   float dummy;
   vec2 e = vec2(0.0015, -0.0015);
-  return normalize(
-    e.xyy * mandelbulbSDF(pos + e.xyy, power, dummy) +
-    e.yyx * mandelbulbSDF(pos + e.yyx, power, dummy) +
-    e.yxy * mandelbulbSDF(pos + e.yxy, power, dummy) +
-    e.xxx * mandelbulbSDF(pos + e.xxx, power, dummy)
-  );
+  float d1 = mandelbulbSDF(pos + e.xyy, power, dummy);
+  float d2 = mandelbulbSDF(pos + e.yyx, power, dummy);
+  float d3 = mandelbulbSDF(pos + e.yxy, power, dummy);
+  float d4 = mandelbulbSDF(pos + e.xxx, power, dummy);
+  gSurfCurvature = clamp(((d1 + d2 + d3 + d4) - 4.0 * gHitDist) / (4.0 * 0.0015), -1.4, 1.4);
+  return normalize(e.xyy * d1 + e.yyx * d2 + e.yxy * d3 + e.xxx * d4);
 }
 
 void main() {
@@ -385,6 +519,7 @@ void main() {
     if (d < MARCH_EPS) {
       hit = true;
       hitPos = p;
+      gHitDist = d;
       break;
     }
     if (t > 5.0) break;
@@ -394,18 +529,23 @@ void main() {
   vec3 col = uColorGround;
 
   if (hit) {
-    vec3 n = calcNormal(hitPos, power);
+    vec3 geomN = calcNormal(hitPos, power);
     vec3 keyDir = normalize(vec3(0.55, 0.82, -0.48));
     vec3 fillDir = normalize(vec3(-0.65, -0.25, 0.65));
+    float baseAo = clamp(pow(trap, 0.25) * 1.25, 0.05, 1.0);
+    ResSurfaceResponse surf = resSurfaceMaterial(
+      hitPos, t, geomN, rd, keyDir, baseAo, 14.0, 0.068, uColorMid, 0.48, 16.0
+    );
+    vec3 n = surf.normal;
     float keyDiff = max(0.0, dot(n, keyDir));
     float fillDiff = max(0.0, dot(n, fillDir)) * 0.28;
     float rim = pow(1.0 - max(0.0, dot(-rd, n)), 3.2);
-    float spec = pow(max(0.0, dot(reflect(-keyDir, n), -rd)), 16.0) * 0.42;
-    float ao = clamp(pow(trap, 0.25) * 1.25, 0.05, 1.0);
+    float spec = pow(max(0.0, dot(reflect(-keyDir, n), -rd)), surf.specPow) * (0.30 + 0.34 * (1.0 - surf.roughness));
 
-    col = mix(uColorGround, uColorMid, (keyDiff + fillDiff) * ao);
+    col = mix(uColorGround, surf.albedo, (keyDiff + fillDiff) * surf.ao);
     col += uColorHighlight * (rim * (0.75 + 0.55 * uHigh) + spec);
     col += uColorAccent * (pow(rim, 2.2) * (0.35 + 0.75 * uBeat));
+    col += surf.sssGlow * (0.75 + 0.35 * uEnergy);
   } else {
     float glow = exp(-minD * 12.0) * (0.2 + 0.4 * uEnergy);
     col += uColorMid * glow;
@@ -450,12 +590,12 @@ float mengerArchesSDF(vec3 p, float dilation) {
 
 vec3 calcMengerNormal(vec3 pos, float dilation) {
   vec2 e = vec2(0.002, -0.002);
-  return normalize(
-    e.xyy * mengerArchesSDF(pos + e.xyy, dilation) +
-    e.yyx * mengerArchesSDF(pos + e.yyx, dilation) +
-    e.yxy * mengerArchesSDF(pos + e.yxy, dilation) +
-    e.xxx * mengerArchesSDF(pos + e.xxx, dilation)
-  );
+  float d1 = mengerArchesSDF(pos + e.xyy, dilation);
+  float d2 = mengerArchesSDF(pos + e.yyx, dilation);
+  float d3 = mengerArchesSDF(pos + e.yxy, dilation);
+  float d4 = mengerArchesSDF(pos + e.xxx, dilation);
+  gSurfCurvature = clamp(((d1 + d2 + d3 + d4) - 4.0 * gHitDist) / (4.0 * 0.002), -1.4, 1.4);
+  return normalize(e.xyy * d1 + e.yyx * d2 + e.yxy * d3 + e.xxx * d4);
 }
 
 void main() {
@@ -478,6 +618,7 @@ void main() {
     if (d < MARCH_EPS) {
       hit = true;
       hitPos = p;
+      gHitDist = d;
       break;
     }
     if (t > 14.0) break;
@@ -487,17 +628,21 @@ void main() {
   vec3 col = uColorGround;
 
   if (hit) {
-    vec3 n = calcMengerNormal(hitPos, dilation);
+    vec3 geomN = calcMengerNormal(hitPos, dilation);
     vec3 keyDir = normalize(vec3(0.45, 0.88, -0.35));
     vec3 fillDir = normalize(vec3(-0.6, -0.2, 0.7));
+    ResSurfaceResponse surf = resSurfaceMaterial(
+      hitPos, t, geomN, rd, keyDir, 1.0, 8.5, 0.082, uColorMid, 0.64, 14.0
+    );
+    vec3 n = surf.normal;
     float keyDiff = max(0.0, dot(n, keyDir));
     float fillDiff = max(0.0, dot(n, fillDir)) * 0.25;
     float rim = pow(1.0 - max(0.0, dot(-rd, n)), 3.0);
-    float spec = pow(max(0.0, dot(reflect(-keyDir, n), -rd)), 14.0) * 0.35;
+    float spec = pow(max(0.0, dot(reflect(-keyDir, n), -rd)), surf.specPow) * (0.24 + 0.28 * (1.0 - surf.roughness));
 
     float fog = exp(-t * 0.20);
-    vec3 surface = mix(uColorGround, uColorMid, keyDiff + fillDiff);
-    surface += uColorHighlight * (rim * (0.65 + 0.55 * uHigh) + spec);
+    vec3 surface = mix(uColorGround, surf.albedo, (keyDiff + fillDiff) * surf.ao);
+    surface += uColorHighlight * (rim * (0.65 + 0.55 * uHigh) + spec) + surf.sssGlow * 0.75;
     surface += uColorAccent * (pow(rim, 2.8) * (uBeat * 0.75));
 
     col = mix(uColorGround, surface, fog);
@@ -545,12 +690,12 @@ float kalisetSDF(vec3 p, float offset, float twist, out float trap) {
 vec3 calcKalisetNormal(vec3 pos, float offset, float twist) {
   float dummy;
   vec2 e = vec2(0.0022, -0.0022);
-  return normalize(
-    e.xyy * kalisetSDF(pos + e.xyy, offset, twist, dummy) +
-    e.yyx * kalisetSDF(pos + e.yyx, offset, twist, dummy) +
-    e.yxy * kalisetSDF(pos + e.yxy, offset, twist, dummy) +
-    e.xxx * kalisetSDF(pos + e.xxx, offset, twist, dummy)
-  );
+  float d1 = kalisetSDF(pos + e.xyy, offset, twist, dummy);
+  float d2 = kalisetSDF(pos + e.yyx, offset, twist, dummy);
+  float d3 = kalisetSDF(pos + e.yxy, offset, twist, dummy);
+  float d4 = kalisetSDF(pos + e.xxx, offset, twist, dummy);
+  gSurfCurvature = clamp(((d1 + d2 + d3 + d4) - 4.0 * gHitDist) / (4.0 * 0.0022), -1.4, 1.4);
+  return normalize(e.xyy * d1 + e.yyx * d2 + e.yxy * d3 + e.xxx * d4);
 }
 
 void main() {
@@ -584,6 +729,7 @@ void main() {
     if (d < MARCH_EPS) {
       hit = true;
       hitPos = p;
+      gHitDist = d;
       break;
     }
     if (t > 5.5) break;
@@ -593,17 +739,21 @@ void main() {
   vec3 col = uColorGround;
 
   if (hit) {
-    vec3 n = calcKalisetNormal(hitPos, offset, twist);
+    vec3 geomN = calcKalisetNormal(hitPos, offset, twist);
     vec3 lightDir = normalize(vec3(0.55, 0.85, -0.55));
     vec3 fillDir = normalize(vec3(-0.7, 0.2, 0.6));
+    float cavity = clamp(0.28 + trap * 1.4, 0.0, 1.0);
+    ResSurfaceResponse surf = resSurfaceMaterial(
+      hitPos, t, geomN, rd, lightDir, cavity, 15.0, 0.062, uColorMid, 0.42, 18.0
+    );
+    vec3 n = surf.normal;
     float diff = max(0.0, dot(n, lightDir));
     float fillDiff = max(0.0, dot(n, fillDir)) * 0.35;
     float rim = pow(1.0 - max(0.0, dot(-rd, n)), 2.8);
-    float spec = pow(max(0.0, dot(reflect(-lightDir, n), -rd)), 18.0);
-    float cavity = clamp(0.28 + trap * 1.4, 0.0, 1.0);
+    float spec = pow(max(0.0, dot(reflect(-lightDir, n), -rd)), surf.specPow) * (0.34 + 0.34 * (1.0 - surf.roughness));
 
-    col = mix(uColorGround, uColorMid, (diff + fillDiff) * cavity);
-    col += uColorHighlight * (rim * (0.72 + 0.58 * uHigh) + spec * 0.45);
+    col = mix(uColorGround, surf.albedo, (diff + fillDiff) * surf.ao);
+    col += uColorHighlight * (rim * (0.72 + 0.58 * uHigh) + spec) + surf.sssGlow * 1.15;
     col += uColorAccent * (pow(rim, 2.2) * (0.42 + 0.85 * uBeat));
   } else {
     float aura = exp(-minD * 14.0) * (0.16 + 0.32 * uEnergy);
@@ -652,12 +802,12 @@ float mandelboxSDF(vec3 pos, float scaleVal, float foldLimit, out float trap) {
 vec3 calcMandelboxNormal(vec3 pos, float scaleVal, float foldLimit) {
   float dummy;
   vec2 e = vec2(0.0020, -0.0020);
-  return normalize(
-    e.xyy * mandelboxSDF(pos + e.xyy, scaleVal, foldLimit, dummy) +
-    e.yyx * mandelboxSDF(pos + e.yyx, scaleVal, foldLimit, dummy) +
-    e.yxy * mandelboxSDF(pos + e.yxy, scaleVal, foldLimit, dummy) +
-    e.xxx * mandelboxSDF(pos + e.xxx, scaleVal, foldLimit, dummy)
-  );
+  float d1 = mandelboxSDF(pos + e.xyy, scaleVal, foldLimit, dummy);
+  float d2 = mandelboxSDF(pos + e.yyx, scaleVal, foldLimit, dummy);
+  float d3 = mandelboxSDF(pos + e.yxy, scaleVal, foldLimit, dummy);
+  float d4 = mandelboxSDF(pos + e.xxx, scaleVal, foldLimit, dummy);
+  gSurfCurvature = clamp(((d1 + d2 + d3 + d4) - 4.0 * gHitDist) / (4.0 * 0.0020), -1.4, 1.4);
+  return normalize(e.xyy * d1 + e.yyx * d2 + e.yxy * d3 + e.xxx * d4);
 }
 
 void main() {
@@ -693,6 +843,7 @@ void main() {
     if (d < MARCH_EPS * (1.0 + t * 0.25)) {
       hit = true;
       hitPos = p;
+      gHitDist = d;
       break;
     }
     if (t > 12.0) break;
@@ -702,27 +853,33 @@ void main() {
   vec3 col = uColorGround;
 
   if (hit) {
-    vec3 n = calcMandelboxNormal(hitPos, scaleVal, foldLimit);
+    vec3 geomN = calcMandelboxNormal(hitPos, scaleVal, foldLimit);
     vec3 keyDir = normalize(vec3(0.54, 0.80, -0.38));
     vec3 fillDir = normalize(vec3(-0.62, -0.18, 0.68));
+    float baseAo = clamp(pow(clamp(trap, 0.03, 1.4), 0.38) * 1.12, 0.12, 1.0);
+
+    // Brushed architectural grain & bevel mask preserved in world space
+    float brushed = 0.90 + 0.10 * sin(hitPos.x * 26.0 + hitPos.z * 26.0);
+    float bevelMask = smoothstep(0.18, 0.88, 1.0 - abs(dot(geomN, vec3(0.0, 1.0, 0.0))) * 0.55);
+    vec3 vaultMat = mix(uColorMid, uColorHighlight, 0.22 * bevelMask) * brushed;
+
+    ResSurfaceResponse surf = resSurfaceMaterial(
+      hitPos, t, geomN, rd, keyDir, baseAo, 7.4, 0.078, vaultMat, mix(0.64, 0.44, bevelMask), 12.0
+    );
+    vec3 n = surf.normal;
     vec3 halfVec = normalize(keyDir - rd);
 
-    // Matte carved stone + brushed bevel satin response
     float keyWrap = clamp((dot(n, keyDir) + 0.28) / 1.28, 0.0, 1.0);
     float fillDiff = max(0.0, dot(n, fillDir)) * 0.26;
-    float ao = clamp(pow(clamp(trap, 0.03, 1.4), 0.38) * 1.12, 0.12, 1.0);
-
-    // Brushed architectural grain modulation
-    float brushed = 0.90 + 0.10 * sin(hitPos.x * 26.0 + hitPos.z * 26.0);
-    float bevelMask = smoothstep(0.18, 0.88, 1.0 - abs(dot(n, vec3(0.0, 1.0, 0.0))) * 0.55);
-    float satinSpec = pow(max(0.0, dot(n, halfVec)), 12.0) * (0.22 + 0.28 * uHigh) * bevelMask;
+    float satinSpec = pow(max(0.0, dot(n, halfVec)), surf.specPow) * (0.20 + 0.28 * uHigh) * bevelMask * (0.55 + 0.65 * (1.0 - surf.roughness));
     float rim = pow(1.0 - max(0.0, dot(-rd, n)), 2.8);
 
-    vec3 baseStone = mix(uColorGround, uColorMid, (keyWrap * 0.82 + fillDiff) * ao * brushed);
-    baseStone = mix(baseStone, uColorHighlight, keyWrap * ao * 0.34 * bevelMask);
+    vec3 baseStone = mix(uColorGround, surf.albedo, (keyWrap * 0.82 + fillDiff) * surf.ao);
+    baseStone = mix(baseStone, uColorHighlight, keyWrap * surf.ao * 0.30 * bevelMask);
     vec3 surface = baseStone
       + uColorHighlight * (satinSpec * 0.72 + rim * (0.34 + 0.32 * uHigh))
-      + uColorAccent * (pow(rim, 2.1) * (0.24 + 0.42 * uBeat + 0.22 * uHigh) + satinSpec * 0.35);
+      + uColorAccent * (pow(rim, 2.1) * (0.24 + 0.42 * uBeat + 0.22 * uHigh) + satinSpec * 0.35)
+      + surf.sssGlow * 0.85;
 
     float fog = exp(-t * 0.14);
     col = mix(uColorGround, surface, fog);
@@ -782,12 +939,12 @@ float kifsCathedralSDF(vec3 pos, float foldAngleA, float foldAngleB, float lift,
 vec3 calcCathedralNormal(vec3 pos, float foldA, float foldB, float lift) {
   float dummy;
   vec2 e = vec2(0.0020, -0.0020);
-  return normalize(
-    e.xyy * kifsCathedralSDF(pos + e.xyy, foldA, foldB, lift, dummy) +
-    e.yyx * kifsCathedralSDF(pos + e.yyx, foldA, foldB, lift, dummy) +
-    e.yxy * kifsCathedralSDF(pos + e.yxy, foldA, foldB, lift, dummy) +
-    e.xxx * kifsCathedralSDF(pos + e.xxx, foldA, foldB, lift, dummy)
-  );
+  float d1 = kifsCathedralSDF(pos + e.xyy, foldA, foldB, lift, dummy);
+  float d2 = kifsCathedralSDF(pos + e.yyx, foldA, foldB, lift, dummy);
+  float d3 = kifsCathedralSDF(pos + e.yxy, foldA, foldB, lift, dummy);
+  float d4 = kifsCathedralSDF(pos + e.xxx, foldA, foldB, lift, dummy);
+  gSurfCurvature = clamp(((d1 + d2 + d3 + d4) - 4.0 * gHitDist) / (4.0 * 0.0020), -1.4, 1.4);
+  return normalize(e.xyy * d1 + e.yyx * d2 + e.yxy * d3 + e.xxx * d4);
 }
 
 void main() {
@@ -822,6 +979,7 @@ void main() {
     if (d < MARCH_EPS * (1.0 + t * 0.22)) {
       hit = true;
       hitPos = p;
+      gHitDist = d;
       break;
     }
     if (t > 13.5) break;
@@ -831,22 +989,29 @@ void main() {
   vec3 col = uColorGround;
 
   if (hit) {
-    vec3 n = calcCathedralNormal(hitPos, foldA, foldB, lift);
+    vec3 geomN = calcCathedralNormal(hitPos, foldA, foldB, lift);
     vec3 keyDir = normalize(vec3(0.38, 0.90, -0.25));
     vec3 fillDir = normalize(vec3(-0.68, 0.12, 0.72));
+    float baseAo = clamp(pow(clamp(trap * 0.55, 0.03, 1.2), 0.34), 0.14, 1.0);
+    float creaseHighlight = smoothstep(0.65, 1.0, abs(geomN.x) + abs(geomN.y) * 0.45);
+    vec3 stoneBase = mix(uColorMid, uColorHighlight, 0.28 * creaseHighlight);
+
+    ResSurfaceResponse surf = resSurfaceMaterial(
+      hitPos, t, geomN, rd, keyDir, baseAo, 7.0, 0.074, stoneBase, 0.54, 14.0
+    );
+    vec3 n = surf.normal;
     vec3 halfVec = normalize(keyDir - rd);
 
     float keyWrap = clamp((dot(n, keyDir) + 0.25) / 1.25, 0.0, 1.0);
     float fillDiff = max(0.0, dot(n, fillDir)) * 0.28;
-    float ao = clamp(pow(clamp(trap * 0.55, 0.03, 1.2), 0.34), 0.14, 1.0);
     float rim = pow(1.0 - max(0.0, dot(-rd, n)), 2.9);
-    float satinSpec = pow(max(0.0, dot(n, halfVec)), 14.0) * (0.24 + 0.32 * uHigh);
-    float creaseHighlight = smoothstep(0.65, 1.0, abs(n.x) + abs(n.y) * 0.45);
+    float satinSpec = pow(max(0.0, dot(n, halfVec)), surf.specPow) * (0.22 + 0.30 * uHigh) * (0.55 + 0.65 * (1.0 - surf.roughness));
 
-    vec3 surface = mix(uColorGround, uColorMid, (keyWrap * 0.80 + fillDiff) * ao);
-    surface = mix(surface, uColorHighlight, keyWrap * ao * 0.38 * creaseHighlight);
+    vec3 surface = mix(uColorGround, surf.albedo, (keyWrap * 0.80 + fillDiff) * surf.ao);
+    surface = mix(surface, uColorHighlight, keyWrap * surf.ao * 0.32 * creaseHighlight);
     surface += uColorHighlight * (rim * (0.42 + 0.38 * uHigh) + satinSpec * 0.65);
     surface += uColorAccent * (pow(rim, 2.2) * (0.24 + 0.46 * uBeat + 0.20 * uHighMid));
+    surface += surf.sssGlow * 1.10;
 
     float fog = exp(-t * 0.16);
     col = mix(uColorGround, surface, fog);
@@ -889,14 +1054,14 @@ float apollonianSpheresSDF(vec3 pos, float curvo, out float trap, out float band
 }
 
 vec3 calcApollonian3DNormal(vec3 pos, float curvo) {
-  float d1, d2;
+  float m1, m2;
   vec2 e = vec2(0.0020, -0.0020);
-  return normalize(
-    e.xyy * apollonianSpheresSDF(pos + e.xyy, curvo, d1, d2) +
-    e.yyx * apollonianSpheresSDF(pos + e.yyx, curvo, d1, d2) +
-    e.yxy * apollonianSpheresSDF(pos + e.yxy, curvo, d1, d2) +
-    e.xxx * apollonianSpheresSDF(pos + e.xxx, curvo, d1, d2)
-  );
+  float d1 = apollonianSpheresSDF(pos + e.xyy, curvo, m1, m2);
+  float d2 = apollonianSpheresSDF(pos + e.yyx, curvo, m1, m2);
+  float d3 = apollonianSpheresSDF(pos + e.yxy, curvo, m1, m2);
+  float d4 = apollonianSpheresSDF(pos + e.xxx, curvo, m1, m2);
+  gSurfCurvature = clamp(((d1 + d2 + d3 + d4) - 4.0 * gHitDist) / (4.0 * 0.0020), -1.4, 1.4);
+  return normalize(e.xyy * d1 + e.yyx * d2 + e.yxy * d3 + e.xxx * d4);
 }
 
 void main() {
@@ -933,6 +1098,7 @@ void main() {
     if (d < MARCH_EPS * (1.0 + t * 0.25)) {
       hit = true;
       hitPos = p;
+      gHitDist = d;
       break;
     }
     if (t > 10.5) break;
@@ -942,25 +1108,42 @@ void main() {
   vec3 col = uColorGround;
 
   if (hit) {
-    vec3 n = calcApollonian3DNormal(hitPos, curvo);
+    vec3 geomN = calcApollonian3DNormal(hitPos, curvo);
     vec3 keyDir = normalize(vec3(0.58, 0.76, -0.34));
     vec3 fillDir = normalize(vec3(-0.62, -0.28, 0.70));
+    float baseAo = clamp(pow(clamp(trap * 1.15, 0.04, 1.2), 0.36), 0.14, 1.0);
+
+    vec3 sphereBody = mix(uColorMid, uColorHighlight, 0.34);
+    ResSurfaceResponse surf = resSurfaceMaterial(
+      hitPos,
+      t,
+      geomN,
+      rd,
+      keyDir,
+      baseAo,
+      10.5,
+      mix(0.054, 0.022, bandMask),
+      sphereBody,
+      mix(0.56, 0.32, bandMask),
+      mix(10.0, 22.0, bandMask)
+    );
+    vec3 n = surf.normal;
     vec3 halfVec = normalize(keyDir - rd);
 
     float keyWrap = clamp((dot(n, keyDir) + 0.26) / 1.26, 0.0, 1.0);
     float fillDiff = max(0.0, dot(n, fillDir)) * 0.28;
-    float ao = clamp(pow(clamp(trap * 1.15, 0.04, 1.2), 0.36), 0.14, 1.0);
     float rim = pow(1.0 - max(0.0, dot(-rd, n)), 2.7);
-    float satinSpec = pow(max(0.0, dot(n, halfVec)), mix(10.0, 22.0, bandMask)) * (0.24 + 0.34 * uHigh);
+    float satinSpec = pow(max(0.0, dot(n, halfVec)), surf.specPow) * (0.22 + 0.34 * uHigh) * (0.55 + 0.65 * (1.0 - surf.roughness));
 
     // Ivory/matte mineral sphere body + bronze meridian bands
-    vec3 sphereMat = mix(uColorMid, uColorHighlight, 0.42 * keyWrap + 0.16);
-    vec3 baseCol = mix(uColorGround, sphereMat, (keyWrap * 0.82 + fillDiff) * ao);
+    vec3 sphereMat = mix(surf.albedo, uColorHighlight, 0.22 * keyWrap);
+    vec3 baseCol = mix(uColorGround, sphereMat, (keyWrap * 0.82 + fillDiff) * surf.ao);
     baseCol = mix(baseCol, uColorAccent, bandMask * (0.42 + 0.28 * keyWrap));
 
     vec3 surface = baseCol
       + uColorHighlight * (rim * (0.38 + 0.32 * uHigh) + satinSpec * (0.48 + 0.32 * bandMask))
-      + uColorAccent * (pow(rim, 2.2) * (0.26 + 0.42 * uBeat) + satinSpec * bandMask * 0.42);
+      + uColorAccent * (pow(rim, 2.2) * (0.26 + 0.42 * uBeat) + satinSpec * bandMask * 0.42)
+      + surf.sssGlow * (1.0 - bandMask * 0.75);
 
     float fog = exp(-t * 0.22);
     col = mix(uColorGround, surface, fog);
@@ -1021,21 +1204,21 @@ float gyroidTunnelSDF(vec3 pos, float morph, float breath, out float ribVal) {
 vec3 calcGyroidNormal(vec3 pos, float morph, float breath) {
   float dummy;
   vec2 e = vec2(0.0024, -0.0024);
-  return normalize(
-    e.xyy * gyroidTunnelSDF(pos + e.xyy, morph, breath, dummy) +
-    e.yyx * gyroidTunnelSDF(pos + e.yyx, morph, breath, dummy) +
-    e.yxy * gyroidTunnelSDF(pos + e.yxy, morph, breath, dummy) +
-    e.xxx * gyroidTunnelSDF(pos + e.xxx, morph, breath, dummy)
-  );
+  float d1 = gyroidTunnelSDF(pos + e.xyy, morph, breath, dummy);
+  float d2 = gyroidTunnelSDF(pos + e.yyx, morph, breath, dummy);
+  float d3 = gyroidTunnelSDF(pos + e.yxy, morph, breath, dummy);
+  float d4 = gyroidTunnelSDF(pos + e.xxx, morph, breath, dummy);
+  gSurfCurvature = clamp(((d1 + d2 + d3 + d4) - 4.0 * gHitDist) / (4.0 * 0.0024), -1.4, 1.4);
+  return normalize(e.xyy * d1 + e.yyx * d2 + e.yxy * d3 + e.xxx * d4);
 }
 
 void main() {
   vec2 uv = (gl_FragCoord.xy - 0.5 * uResolution.xy) / min(uResolution.x, uResolution.y);
   float motion = (1.0 - uReducedMotion * 0.55);
 
-  // Forward glide propelled smoothly by time + gentle bass/beat cadence
-  float camZ = uTime * 0.92 * motion + (uBass * 0.45 + uBeat * 0.28) * motion;
-  float morph = clamp(0.32 + 0.36 * uLowMid + 0.24 * sin(uTime * 0.18 + uHighMid * 1.2), 0.0, 1.0);
+  // Forward glide & subtle banking driven by the Shared Motion Conductor
+  float camZ = uMotionTravel;
+  float morph = clamp(0.32 + 0.36 * uLowMid + 0.24 * sin(uMotionPhase * 0.24 + uHighMid * 1.2), 0.0, 1.0);
   float breath = uBass * motion;
 
   vec2 cNow = tunnelCenter(camZ);
@@ -1043,8 +1226,10 @@ void main() {
   vec3 ro = vec3(cNow, camZ);
   vec3 ta = vec3(cAhead, camZ + 1.45);
 
+  float bank = clamp(uMotionRoll * 0.22, -0.35, 0.35);
+  vec3 upVec = normalize(vec3(sin(bank), cos(bank), 0.0));
   vec3 ww = normalize(ta - ro);
-  vec3 uu = normalize(cross(ww, vec3(0.0, 1.0, 0.0)));
+  vec3 uu = normalize(cross(ww, upVec));
   vec3 vv = cross(uu, ww);
   vec3 rd = normalize(uv.x * uu + uv.y * vv + 1.38 * ww);
 
@@ -1059,6 +1244,7 @@ void main() {
     if (d < MARCH_EPS * (1.0 + t * 0.20)) {
       hit = true;
       hitPos = p;
+      gHitDist = d;
       break;
     }
     if (t > 14.0) break;
@@ -1068,25 +1254,33 @@ void main() {
   vec3 col = uColorGround;
 
   if (hit) {
-    vec3 n = calcGyroidNormal(hitPos, morph, breath);
+    vec3 geomN = calcGyroidNormal(hitPos, morph, breath);
     // Soft chamber key light slightly ahead in the tunnel
     vec3 keyPos = vec3(tunnelCenter(camZ + 2.2), camZ + 2.2);
     vec3 keyDir = normalize(keyPos - hitPos);
     vec3 fillDir = normalize(vec3(-0.55, 0.72, -0.42));
+
+    float contourLines = smoothstep(0.12, 0.0, abs(fract(ribVal * 5.0) - 0.5));
+    vec3 ceramicBase = mix(uColorMid, uColorHighlight, 0.22 + 0.18 * ribVal);
+    ceramicBase = mix(ceramicBase, uColorAccent, contourLines * 0.20);
+
+    ResSurfaceResponse surf = resSurfaceMaterial(
+      hitPos, t, geomN, rd, keyDir, 1.0, 6.4, 0.062, ceramicBase, 0.44, 16.0
+    );
+    vec3 n = surf.normal;
     vec3 halfVec = normalize(keyDir - rd);
 
     float keyWrap = clamp((dot(n, keyDir) + 0.30) / 1.30, 0.0, 1.0);
     float fillDiff = max(0.0, dot(n, fillDir)) * 0.28;
     float rim = pow(1.0 - max(0.0, dot(-rd, n)), 2.6);
     // Kiln-glazed ceramic satin highlight driven softly by treble
-    float glazeSpec = pow(max(0.0, dot(n, halfVec)), 16.0) * (0.28 + 0.34 * uHigh);
-    float contourLines = smoothstep(0.12, 0.0, abs(fract(ribVal * 5.0) - 0.5));
+    float glazeSpec = pow(max(0.0, dot(n, halfVec)), surf.specPow) * (0.26 + 0.34 * uHigh) * (0.55 + 0.65 * (1.0 - surf.roughness));
 
-    vec3 boneCeramic = mix(uColorMid, uColorHighlight, 0.38 * keyWrap + 0.18 * ribVal);
-    vec3 surface = mix(uColorGround, boneCeramic, keyWrap * 0.82 + fillDiff);
-    surface = mix(surface, uColorAccent, contourLines * 0.20);
+    vec3 boneCeramic = mix(surf.albedo, uColorHighlight, 0.22 * keyWrap);
+    vec3 surface = mix(uColorGround, boneCeramic, (keyWrap * 0.82 + fillDiff) * surf.ao);
     surface += uColorHighlight * (rim * (0.36 + 0.34 * uHigh) + glazeSpec * 0.78);
     surface += uColorAccent * (pow(rim, 2.3) * (0.22 + 0.44 * uBeat));
+    surface += surf.sssGlow * 1.15;
 
     float fog = exp(-t * 0.19);
     col = mix(uColorGround, surface, fog);
@@ -1137,22 +1331,22 @@ float schwarzPTunnelSDF(vec3 pos, float neoviusMix, float breath, out float corn
 }
 
 vec3 calcSchwarzPNormal(vec3 pos, float neoviusMix, float breath) {
-  float d1, d2;
+  float m1, m2;
   vec2 e = vec2(0.0024, -0.0024);
-  return normalize(
-    e.xyy * schwarzPTunnelSDF(pos + e.xyy, neoviusMix, breath, d1, d2) +
-    e.yyx * schwarzPTunnelSDF(pos + e.yyx, neoviusMix, breath, d1, d2) +
-    e.yxy * schwarzPTunnelSDF(pos + e.yxy, neoviusMix, breath, d1, d2) +
-    e.xxx * schwarzPTunnelSDF(pos + e.xxx, neoviusMix, breath, d1, d2)
-  );
+  float d1 = schwarzPTunnelSDF(pos + e.xyy, neoviusMix, breath, m1, m2);
+  float d2 = schwarzPTunnelSDF(pos + e.yyx, neoviusMix, breath, m1, m2);
+  float d3 = schwarzPTunnelSDF(pos + e.yxy, neoviusMix, breath, m1, m2);
+  float d4 = schwarzPTunnelSDF(pos + e.xxx, neoviusMix, breath, m1, m2);
+  gSurfCurvature = clamp(((d1 + d2 + d3 + d4) - 4.0 * gHitDist) / (4.0 * 0.0024), -1.4, 1.4);
+  return normalize(e.xyy * d1 + e.yyx * d2 + e.yxy * d3 + e.xxx * d4);
 }
 
 void main() {
   vec2 uv = (gl_FragCoord.xy - 0.5 * uResolution.xy) / min(uResolution.x, uResolution.y);
   float motion = (1.0 - uReducedMotion * 0.55);
 
-  float camZ = uTime * 0.86 * motion + (uBass * 0.38 + uBeat * 0.22) * motion;
-  float neoviusMix = clamp(0.30 + 0.38 * uLowMid + 0.24 * sin(uTime * 0.17 + uHighMid * 1.1), 0.0, 1.0);
+  float camZ = uMotionTravel;
+  float neoviusMix = clamp(0.30 + 0.38 * uLowMid + 0.24 * sin(uMotionPhase * 0.22 + uHighMid * 1.1), 0.0, 1.0);
   float breath = uBass * motion;
 
   vec2 cNow = schwarzTunnelCenter(camZ);
@@ -1160,8 +1354,10 @@ void main() {
   vec3 ro = vec3(cNow, camZ);
   vec3 ta = vec3(cAhead, camZ + 1.65);
 
+  float bank = clamp(uMotionRoll * 0.20, -0.32, 0.32);
+  vec3 upVec = normalize(vec3(sin(bank), cos(bank), 0.0));
   vec3 ww = normalize(ta - ro);
-  vec3 uu = normalize(cross(ww, vec3(0.0, 1.0, 0.0)));
+  vec3 uu = normalize(cross(ww, upVec));
   vec3 vv = cross(uu, ww);
   vec3 rd = normalize(uv.x * uu + uv.y * vv + 1.42 * ww);
 
@@ -1177,6 +1373,7 @@ void main() {
     if (d < MARCH_EPS * (1.0 + t * 0.22)) {
       hit = true;
       hitPos = p;
+      gHitDist = d;
       break;
     }
     if (t > 14.5) break;
@@ -1186,23 +1383,40 @@ void main() {
   vec3 col = uColorGround;
 
   if (hit) {
-    vec3 n = calcSchwarzPNormal(hitPos, neoviusMix, breath);
+    vec3 geomN = calcSchwarzPNormal(hitPos, neoviusMix, breath);
     vec3 lanternPos = vec3(schwarzTunnelCenter(camZ + 2.5), camZ + 2.5);
     vec3 keyDir = normalize(lanternPos - hitPos);
     vec3 fillDir = normalize(vec3(-0.55, 0.78, -0.35));
+
+    // Carved mineral stone arches inlaid with brushed brass cornice collars
+    vec3 stoneMat = mix(uColorMid, uColorHighlight, 0.20 + 0.16 * archVal);
+    ResSurfaceResponse surf = resSurfaceMaterial(
+      hitPos,
+      t,
+      geomN,
+      rd,
+      keyDir,
+      1.0,
+      5.8,
+      mix(0.080, 0.032, corniceMask),
+      stoneMat,
+      mix(0.60, 0.30, corniceMask),
+      mix(12.0, 24.0, corniceMask)
+    );
+    vec3 n = surf.normal;
     vec3 halfVec = normalize(keyDir - rd);
 
     float keyWrap = clamp((dot(n, keyDir) + 0.28) / 1.28, 0.0, 1.0);
     float fillDiff = max(0.0, dot(n, fillDir)) * 0.28;
     float rim = pow(1.0 - max(0.0, dot(-rd, n)), 2.8);
-    float satinSpec = pow(max(0.0, dot(n, halfVec)), mix(12.0, 24.0, corniceMask)) * (0.26 + 0.36 * uHigh);
+    float satinSpec = pow(max(0.0, dot(n, halfVec)), surf.specPow) * (0.24 + 0.36 * uHigh) * (0.55 + 0.65 * (1.0 - surf.roughness));
 
-    // Carved mineral stone arches inlaid with brushed brass cornice collars
-    vec3 stone = mix(uColorMid, uColorHighlight, 0.32 * keyWrap + 0.16 * archVal);
-    vec3 surface = mix(uColorGround, stone, keyWrap * 0.82 + fillDiff);
+    vec3 stone = mix(surf.albedo, uColorHighlight, 0.18 * keyWrap);
+    vec3 surface = mix(uColorGround, stone, (keyWrap * 0.82 + fillDiff) * surf.ao);
     surface = mix(surface, uColorAccent, corniceMask * (0.34 + 0.32 * keyWrap + 0.18 * uBeat));
     surface += uColorHighlight * (rim * (0.38 + 0.34 * uHigh) + satinSpec * 0.62);
     surface += uColorAccent * (pow(rim, 2.2) * (0.24 + 0.44 * uBeat) + satinSpec * corniceMask * 0.48);
+    surface += surf.sssGlow * (1.0 - corniceMask * 0.70);
 
     float fog = exp(-t * 0.17);
     col = mix(uColorGround, surface, fog);
@@ -1303,11 +1517,11 @@ void main() {
   // Deep obsidian celestial ground with subtle radial instrument glow
   vec3 col = uColorGround * (0.94 + 0.14 * exp(-length(uv) * 2.1));
 
-  // Gentle cosmic roll & forward starfield warp cadence
-  float roll = uTime * 0.045 * motion + uLowMid * 0.18 * motion;
+  // Gentle cosmic roll & forward starfield warp synchronized to the Shared Motion Conductor
+  float roll = uMotionRoll * 0.65 + uLowMid * 0.14 * motion;
   float cr = cos(roll), sr = sin(roll);
   vec2 starUv = mat2(cr, -sr, sr, cr) * uv;
-  float flightSpeed = uTime * (0.34 + 0.14 * uEnergy) * motion + uBass * 0.12 * motion;
+  float flightSpeed = uMotionTravel * 0.56 + uBass * 0.10 * motion;
 
   // Multi-layer parallax starfield rushing forward smoothly in 3D perspective
   for (int layer = 0; layer < STAR_LAYERS; layer++) {
@@ -1423,22 +1637,22 @@ float kaleidoTorusSDF(
 }
 
 vec3 calcKaleidoTorusNormal(vec3 pos, float foldPhase, float ringFreq, float breath) {
-  float d1, d2;
+  float m1, m2;
   vec2 e = vec2(0.0022, -0.0022);
-  return normalize(
-    e.xyy * kaleidoTorusSDF(pos + e.xyy, foldPhase, ringFreq, breath, d1, d2) +
-    e.yyx * kaleidoTorusSDF(pos + e.yyx, foldPhase, ringFreq, breath, d1, d2) +
-    e.yxy * kaleidoTorusSDF(pos + e.yxy, foldPhase, ringFreq, breath, d1, d2) +
-    e.xxx * kaleidoTorusSDF(pos + e.xxx, foldPhase, ringFreq, breath, d1, d2)
-  );
+  float d1 = kaleidoTorusSDF(pos + e.xyy, foldPhase, ringFreq, breath, m1, m2);
+  float d2 = kaleidoTorusSDF(pos + e.yyx, foldPhase, ringFreq, breath, m1, m2);
+  float d3 = kaleidoTorusSDF(pos + e.yxy, foldPhase, ringFreq, breath, m1, m2);
+  float d4 = kaleidoTorusSDF(pos + e.xxx, foldPhase, ringFreq, breath, m1, m2);
+  gSurfCurvature = clamp(((d1 + d2 + d3 + d4) - 4.0 * gHitDist) / (4.0 * 0.0022), -1.4, 1.4);
+  return normalize(e.xyy * d1 + e.yyx * d2 + e.yxy * d3 + e.xxx * d4);
 }
 
 void main() {
   vec2 uv = (gl_FragCoord.xy - 0.5 * uResolution.xy) / min(uResolution.x, uResolution.y);
   float motion = (1.0 - uReducedMotion * 0.55);
 
-  float camZ = uTime * 1.18 * motion + (uBass * 0.35 + uBeat * 0.25) * motion;
-  float foldPhase = uTime * 0.14 * motion + uLowMid * 0.52 * motion;
+  float camZ = uMotionTravel;
+  float foldPhase = uMotionPhase * 0.16 + uLowMid * 0.52 * motion;
   float ringFreq = 2.4 + 1.1 * uHighMid * motion;
   float breath = uBass * motion;
 
@@ -1447,9 +1661,9 @@ void main() {
   vec3 ro = vec3(cNow, camZ);
   vec3 ta = vec3(cAhead, camZ + 1.85);
 
-  // Subtle camera banking into the curve
+  // Subtle camera banking coupled to curve & Shared Motion Conductor roll
   vec2 curveSlope = cAhead - cNow;
-  float bank = clamp(-curveSlope.x * 0.35, -0.35, 0.35);
+  float bank = clamp(-curveSlope.x * 0.35 + uMotionRoll * 0.16, -0.40, 0.40);
   vec3 upVec = normalize(vec3(sin(bank), cos(bank), 0.0));
 
   vec3 ww = normalize(ta - ro);
@@ -1469,6 +1683,7 @@ void main() {
     if (d < MARCH_EPS * (1.0 + t * 0.18)) {
       hit = true;
       hitPos = p;
+      gHitDist = d;
       break;
     }
     if (t > 16.0) break;
@@ -1478,24 +1693,41 @@ void main() {
   vec3 col = uColorGround;
 
   if (hit) {
-    vec3 n = calcKaleidoTorusNormal(hitPos, foldPhase, ringFreq, breath);
+    vec3 geomN = calcKaleidoTorusNormal(hitPos, foldPhase, ringFreq, breath);
     vec3 lightPos = vec3(conduitCenter(camZ + 2.8), camZ + 2.8);
     vec3 keyDir = normalize(lightPos - hitPos);
+
+    vec3 baseWall = mix(uColorMid, uColorHighlight, chladniCrest * (0.30 + 0.28 * uHighMid));
+    ResSurfaceResponse surf = resSurfaceMaterial(
+      hitPos,
+      t,
+      geomN,
+      rd,
+      keyDir,
+      1.0,
+      6.6,
+      mix(0.064, 0.024, ribMask),
+      baseWall,
+      mix(0.56, 0.28, ribMask),
+      mix(14.0, 28.0, ribMask)
+    );
+    vec3 n = surf.normal;
     vec3 halfVec = normalize(keyDir - rd);
 
     float keyDiff = clamp((dot(n, keyDir) + 0.22) / 1.22, 0.0, 1.0);
     float rim = pow(1.0 - max(0.0, dot(-rd, n)), 2.6);
-    float spec = pow(max(0.0, dot(n, halfVec)), mix(14.0, 28.0, ribMask)) * (0.28 + 0.42 * uHigh);
+    float spec = pow(max(0.0, dot(n, halfVec)), surf.specPow) * (0.26 + 0.42 * uHigh) * (0.55 + 0.65 * (1.0 - surf.roughness));
 
     // Beat-driven luminous pulse wave sweeping down the Chladni ribbed rings into deep shadow
     float travelWave = pow(0.5 + 0.5 * sin(hitPos.z * 0.95 - uTime * 3.8 * motion), 4.0);
     float ringPulse = ribMask * (0.35 + 0.65 * travelWave * (0.45 + 0.75 * uBeat + 0.35 * uBass));
 
-    vec3 wallMat = mix(uColorGround, uColorMid, keyDiff * 0.85 + 0.12);
-    wallMat = mix(wallMat, uColorHighlight, chladniCrest * (0.36 + 0.34 * uHighMid));
+    vec3 wallMat = mix(uColorGround, surf.albedo, (keyDiff * 0.85 + 0.12) * surf.ao);
+    wallMat = mix(wallMat, uColorHighlight, chladniCrest * (0.22 + 0.22 * uHighMid));
     vec3 surface = wallMat
       + uColorHighlight * (ringPulse * 0.52 + rim * (0.34 + 0.32 * uHigh) + spec * 0.68)
-      + uColorAccent * (ringPulse * (0.45 + 0.55 * uBeat) + chladniCrest * 0.24 * uHigh);
+      + uColorAccent * (ringPulse * (0.45 + 0.55 * uBeat) + chladniCrest * 0.24 * uHigh)
+      + surf.sssGlow * (1.0 - ribMask * 0.65);
 
     // Deep obsidian depth falloff so the curved conduit sweeps cleanly into shadow
     float fog = exp(-t * 0.175);
@@ -1644,94 +1876,14 @@ vec3 evalMandelbrotView(
   return col;
 }
 
-// Restrained Layer 1: Warm slow-drifting parallax dust motes
-vec3 evalDustMotes(vec2 uv, float motion) {
-  vec3 dust = vec3(0.0);
-  float trebleDrift = 1.0 + uHigh * 0.72 * motion + uEnergy * 0.28 * motion;
-
-  for (int layer = 0; layer < DUST_LAYERS; layer++) {
-    float fl = float(layer);
-    float depth = 1.0 + fl * 0.7;
-    float gridScale = 4.6 + fl * 3.5;
-
-    vec2 driftOffset = vec2(
-      uTime * (0.036 / depth) * motion + fl * 1.37,
-      uTime * (0.024 / depth) * motion - fl * 2.13
-    );
-    vec2 p = uv * gridScale * (1.0 - 0.045 * uBass * motion / depth) + driftOffset;
-    vec2 id = floor(p);
-    vec2 gv = fract(p) - 0.5;
-
-    float h1 = hash21(id + fl * 19.31);
-    float h2 = hash21(id * 1.37 + fl * 41.7);
-    if (h1 > 0.58) {
-      vec2 motePos = vec2(
-        (h1 - 0.79) * 1.38 + 0.08 * sin(uTime * 0.42 * trebleDrift + h2 * 6.2831),
-        (h2 - 0.5) * 0.64 + 0.08 * cos(uTime * 0.35 * trebleDrift + h1 * 6.2831)
-      );
-      float d = length(gv - motePos);
-      float radius = mix(0.040, 0.095, fract(h1 * 17.3)) / (0.85 + fl * 0.2);
-      float bokeh = smoothstep(radius, radius * 0.14, d);
-      float twinkle = 0.60 + 0.40 * sin(uTime * (0.85 + h2 * 1.2) * motion + h1 * 25.0);
-      float intensity = bokeh * twinkle * (0.09 + 0.16 * uHigh + 0.06 * uEnergy) / depth;
-      vec3 tint = mix(uColorHighlight, uColorAccent, fract(h2 * 13.7));
-      dust += tint * intensity;
-    }
-  }
-  return dust;
-}
-
-// Restrained Layer 2: Delicate audio-reactive brass-and-silk harmonic ribbon arcs
-vec3 evalHarmonicRibbons(vec2 uv, float motion) {
-  float r = length(uv);
-  float theta = atan(uv.y, uv.x);
-  vec3 ribbons = vec3(0.0);
-
-  float tFlow = uTime * 0.24 * motion;
-  float lowMod = 0.018 + 0.058 * uLowMid * motion + 0.026 * uBass * motion;
-  float highMod = 0.014 + 0.048 * uHighMid * motion + 0.020 * uHigh * motion;
-
-  // Arc 1: Inner fine brass harmonic filament
-  float r1 = 0.26 + 0.032 * uBass * motion
-    + lowMod * sin(2.0 * theta + tFlow * 1.1)
-    + highMod * 0.42 * cos(5.0 * theta - tFlow * 1.55);
-  float d1 = abs(r - r1);
-  float arcFade1 = 0.40 + 0.60 * smoothstep(-0.35, 0.85, sin(theta - tFlow * 0.62));
-  float core1 = smoothstep(0.0042, 0.0006, d1);
-  float veil1 = exp(-d1 * 56.0) * (0.11 + 0.16 * uLowMid + 0.10 * uBeat);
-  ribbons += mix(uColorAccent, uColorHighlight, 0.35) * (core1 * 0.32 + veil1) * arcFade1;
-
-  // Arc 2: Mid silk-vellum harmonic wave
-  float r2 = 0.37 + 0.028 * uLowMid * motion
-    + highMod * sin(3.0 * theta - tFlow * 0.88 + 1.1)
-    + lowMod * 0.46 * sin(6.0 * theta + tFlow * 1.28);
-  float d2 = abs(r - r2);
-  float arcFade2 = 0.32 + 0.68 * smoothstep(-0.25, 0.90, cos(theta + tFlow * 0.46));
-  float core2 = smoothstep(0.0046, 0.0007, d2);
-  float veil2 = exp(-d2 * 44.0) * (0.09 + 0.15 * uHighMid + 0.08 * uEnergy);
-  ribbons += mix(uColorHighlight, uColorAccent, 0.45) * (core2 * 0.26 + veil2) * arcFade2;
-
-  // Arc 3: Outer whisper glass-and-brass halo
-  float r3 = 0.47 + 0.024 * uEnergy * motion
-    + (lowMod * 0.55 + highMod * 0.55) * cos(4.0 * theta + tFlow * 0.68 - 0.6);
-  float d3 = abs(r - r3);
-  float arcFade3 = 0.28 + 0.72 * smoothstep(-0.20, 0.85, sin(theta * 2.0 - tFlow * 0.50));
-  float core3 = smoothstep(0.0034, 0.0005, d3);
-  float veil3 = exp(-d3 * 58.0) * (0.07 + 0.13 * uHigh);
-  ribbons += uColorHighlight * (core3 * 0.20 + veil3) * arcFade3;
-
-  float radialMask = smoothstep(0.10, 0.20, r) * smoothstep(0.74, 0.44, r);
-  return ribbons * radialMask;
-}
-
 void main() {
   highp float minDim = min(uResolution.x, uResolution.y);
   highp vec2 uv = (gl_FragCoord.xy - 0.5 * uResolution.xy) / minDim;
-  float motion = (1.0 - uReducedMotion * 0.55);
 
-  // Warm raking directional key light drifting slowly across the carved obsidian/lapis relief
-  float lightTheta = uTime * 0.12 * motion + uEnergy * 0.32 * motion;
-  vec3 keyDir = normalize(vec3(0.68 * cos(lightTheta), 0.44 + 0.26 * sin(lightTheta), 0.46));
+  // Sweeping warm raking key light driven by the Shared Motion Conductor
+  vec3 keyDir = length(uMotionLightDir) > 0.1
+    ? normalize(uMotionLightDir)
+    : normalize(vec3(0.62, 0.48, 0.52));
 
   float filamentMaskA = 0.0;
   vec3 col = evalMandelbrotView(
@@ -1761,25 +1913,217 @@ void main() {
     filamentMask = mix(filamentMaskA, filamentMaskB, uDiveBlend);
   }
 
-  // Balance restrained warm dust & harmonic ribbons behind/around the crisp gold-leaf edges
+  // Soft heirloom filmic shoulder; encode edge-guard in alpha so unified Layer 3 Ribbons & Layer 4 Dust
+  // keep gold-leaf boundary ridges razor-crisp without clutter
+  col = col / (1.0 + col * 0.14);
   float edgeGuard = mix(1.0, 0.34, filamentMask);
-  col += (evalDustMotes(uv, motion) + evalHarmonicRibbons(uv, motion)) * edgeGuard;
 
-  // Soft heirloom filmic shoulder & quiet optical vignette
-  col = col / (1.0 + col * 0.16);
-  col *= smoothstep(1.34, 0.34, length(uv));
-
-  fragColor = vec4(col, 1.0);
+  fragColor = vec4(col, edgeGuard);
 }
 `;
 
-// Dedicated lightweight toggleable Starfield & Cosmic Dust overlay pass (layers over ANY preset)
-export const STARFIELD_OVERLAY_FRAGMENT_SOURCE = `#version 300 es
-${COMMON_UNIFORMS_HEADER}
-float ovHash21(vec2 p) {
+// Unified 5-Layer Stage Compositor driven by the Shared Motion Conductor:
+// Layer 1 (Field 0.2–0.3x) + Layer 2 (Fractals 1.0x) + Layer 3 (Ribbons 1.1–1.2x elastic/trailing)
+// + Layer 4 (Dust 1.35–1.6x brisk foreground with velocity stretch) + Layer 5 (Sweeping Lighting)
+export const COMPOSITE_5_LAYER_FRAGMENT_SOURCE = `
+uniform sampler2D uTexA;
+uniform sampler2D uTexB;
+uniform float uCrossfadeMix;
+uniform int uMotionMode;
+uniform vec2 uMotionRibbonLag;
+uniform float uMotionRibbonRoll;
+uniform float uMotionZoom;
+uniform vec4 uLayerWeights;
+uniform float uLightingWeight;
+uniform vec3 uParallax;
+uniform float uStarfieldOn;
+
+float compHash21(vec2 p) {
   p = fract(p * vec2(127.1, 311.7));
   p += dot(p, p + 45.32);
   return fract(p.x * p.y);
+}
+
+vec2 compRot(vec2 p, float a) {
+  float c = cos(a), s = sin(a);
+  return vec2(c * p.x - s * p.y, s * p.x + c * p.y);
+}
+
+// Layer 1 — Field (0.2x–0.3x parallax, heavy & damped): atmospheric gradient, subtle volumetric haze & distant starfield
+void evalLayer1Field(vec2 uv, float motion, out vec3 fieldHaze, out vec3 distantStars) {
+  vec2 fieldUv = compRot(uv - uMotionCurve * (uParallax.x * 0.45), uMotionRoll * 0.22);
+  float r = length(fieldUv);
+
+  // Deep atmospheric gradient + gentle undulating volumetric haze
+  float hazeWave = 0.5 + 0.5 * sin(fieldUv.x * 2.4 + uMotionPhase * 0.24) * cos(fieldUv.y * 2.1 - uMotionPhase * 0.19);
+  float depthHalo = exp(-r * 1.75) * (0.22 + 0.20 * uBass + 0.14 * uEnergy);
+  float roomVeil = smoothstep(1.25, 0.12, r) * (0.08 + 0.08 * hazeWave + 0.06 * uEnergy);
+  fieldHaze = mix(uColorGround, uColorMid, 0.55 + 0.35 * hazeWave) * (depthHalo + roomVeil);
+
+  // Distant multi-plane parallax starfield (strictly honors the Starfield overlay toggle)
+  distantStars = vec3(0.0);
+  if (uStarfieldOn > 0.5) {
+    float starTravel = uMotionTravel * (0.16 + 0.05 * uParallax.x);
+    for (int layer = 0; layer < FIELD_STAR_LAYERS; layer++) {
+      float fl = float(layer);
+      vec2 p;
+      float alpha = 1.0;
+
+      if (uMotionMode == 0 || uMotionMode == 1) {
+        // Tunnel / Dive: slow distant forward warp anchored to the room
+        float zCycle = fract(starTravel * (0.24 + fl * 0.07) + fl * 0.371);
+        float depth = mix(5.2, 0.52, zCycle);
+        alpha = smoothstep(0.0, 0.22, zCycle) * smoothstep(1.0, 0.78, zCycle);
+        p = fieldUv * depth * (3.6 + fl * 1.5) + vec2(fl * 9.31, fl * 5.17);
+      } else if (uMotionMode == 2) {
+        // Spiral: gentle celestial swirl
+        vec2 sw = compRot(fieldUv, uMotionPhase * (0.04 + fl * 0.015) * motion);
+        p = sw * (4.4 + fl * 2.2) + vec2(fl * 8.13, -fl * 6.41);
+      } else {
+        // Orbit / Plate: calm heavy parallax pan
+        vec2 drift = vec2(uMotionPhase * 0.018 * (fl + 1.0), -uMotionPhase * 0.012 * (fl + 1.0));
+        p = fieldUv * (4.6 + fl * 2.1) + drift + vec2(fl * 11.7, fl * 4.9);
+      }
+
+      vec2 cell = floor(p);
+      vec2 gv = fract(p) - 0.5;
+      float h1 = compHash21(cell + fl * 29.1);
+      float h2 = compHash21(cell * 1.61 + fl * 13.7);
+      if (h1 > 0.52) {
+        vec2 starOff = vec2(h1 - 0.76, h2 - 0.5) * 0.64;
+        float d = length(gv - starOff);
+        float pinpoint = smoothstep(0.046, 0.006, d);
+        float dustHalo = exp(-d * 18.0) * (0.12 + 0.16 * uHigh);
+        float twinkle = 0.62 + 0.38 * sin(uTime * (1.2 + h2 * 1.8) * motion + h1 * 33.0);
+        vec3 tint = mix(uColorHighlight, uColorAccent, smoothstep(0.45, 0.92, h2));
+        distantStars += tint * (pinpoint * 0.68 + dustHalo) * twinkle * alpha * (0.58 + 0.34 * uHigh);
+      }
+    }
+    distantStars *= smoothstep(1.38, 0.28, length(uv));
+  }
+}
+
+// Layer 3 — Ribbons (1.1x–1.2x parallax, elastic/trailing): delicate brass-and-silk arcs banking into curveOffset & rollVel
+vec3 evalLayer3Ribbons(vec2 uv, float motion) {
+  // Trailing lag delta + banking tilt coupled directly to the Motion Conductor
+  vec2 lagDelta = (uMotionCurve - uMotionRibbonLag) * (uParallax.y * 0.62);
+  float bankTilt = uMotionRibbonRoll * 0.32 + clamp(uMotionRollVel * 0.16, -0.34, 0.34);
+  vec2 ribUv = compRot(uv - uMotionCurve * (uParallax.y * 0.20) + lagDelta, bankTilt);
+
+  float r = length(ribUv);
+  float theta = atan(ribUv.y, ribUv.x);
+  vec3 ribbons = vec3(0.0);
+
+  float tFlow = uMotionPhase * 0.34 * motion;
+  float lowMod = 0.016 + 0.056 * uLowMid * motion + 0.024 * uBass * motion;
+  float highMod = 0.013 + 0.046 * uHighMid * motion + 0.018 * uHigh * motion;
+  float bankWarp = clamp(uMotionRollVel * 0.04, -0.025, 0.025);
+
+  // Arc 1: Inner fine brass harmonic filament
+  float r1 = 0.26 + 0.030 * uBass * motion
+    + lowMod * sin(2.0 * theta + tFlow * 1.1)
+    + highMod * 0.42 * cos(5.0 * theta - tFlow * 1.55)
+    + bankWarp * sin(theta);
+  float d1 = abs(r - r1);
+  float arcFade1 = 0.38 + 0.62 * smoothstep(-0.35, 0.85, sin(theta - tFlow * 0.62));
+  float core1 = smoothstep(0.0040, 0.0006, d1);
+  float veil1 = exp(-d1 * 56.0) * (0.10 + 0.15 * uLowMid + 0.10 * uBeat);
+  ribbons += mix(uColorAccent, uColorHighlight, 0.35) * (core1 * 0.30 + veil1) * arcFade1;
+
+  // Arc 2: Mid silk-vellum harmonic wave
+  float r2 = 0.37 + 0.026 * uMid * motion
+    + highMod * sin(3.0 * theta - tFlow * 0.88 + 1.1)
+    + lowMod * 0.46 * sin(6.0 * theta + tFlow * 1.28)
+    - bankWarp * cos(theta);
+  float d2 = abs(r - r2);
+  float arcFade2 = 0.30 + 0.70 * smoothstep(-0.25, 0.90, cos(theta + tFlow * 0.46));
+  float core2 = smoothstep(0.0044, 0.0007, d2);
+  float veil2 = exp(-d2 * 44.0) * (0.08 + 0.14 * uHighMid + 0.08 * uEnergy);
+  ribbons += mix(uColorHighlight, uColorAccent, 0.45) * (core2 * 0.24 + veil2) * arcFade2;
+
+  // Arc 3: Outer whisper glass-and-brass halo
+  float r3 = 0.48 + 0.022 * uEnergy * motion
+    + (lowMod * 0.52 + highMod * 0.52) * cos(4.0 * theta + tFlow * 0.68 - 0.6);
+  float d3 = abs(r - r3);
+  float arcFade3 = 0.26 + 0.74 * smoothstep(-0.20, 0.85, sin(theta * 2.0 - tFlow * 0.50));
+  float core3 = smoothstep(0.0032, 0.0005, d3);
+  float veil3 = exp(-d3 * 58.0) * (0.06 + 0.12 * uHigh);
+  ribbons += uColorHighlight * (core3 * 0.18 + veil3) * arcFade3;
+
+  float radialMask = smoothstep(0.10, 0.20, r) * smoothstep(0.76, 0.44, r);
+  return ribbons * radialMask;
+}
+
+// Layer 4 — Dust (1.35x–1.6x parallax, brisk foreground): motes moving along the shared travel/spiral/dive vector with velocity stretch
+vec3 evalLayer4Dust(vec2 uv, float motion) {
+  vec3 dust = vec3(0.0);
+  vec2 shiftedUv = compRot(uv - uMotionCurve * (uParallax.z * 0.30), uMotionRoll * 0.45);
+  float stretch = 1.0 + clamp(uMotionVelocity * 0.38, 0.0, 0.58) * motion;
+  float rShift = max(length(shiftedUv), 0.001);
+
+  // Local kinetic flow unit vector matching the active motion mode
+  vec2 flowDir;
+  if (uMotionMode == 0 || uMotionMode == 1) {
+    flowDir = shiftedUv / rShift;
+  } else if (uMotionMode == 2) {
+    flowDir = vec2(-shiftedUv.y, shiftedUv.x) / rShift;
+  } else {
+    flowDir = normalize(vec2(0.82, -0.45) + uMotionCurve * 0.5);
+  }
+  vec2 perpDir = vec2(-flowDir.y, flowDir.x);
+
+  for (int layer = 0; layer < DUST_LAYERS; layer++) {
+    float fl = float(layer);
+    float depth = 1.0 + fl * 0.65;
+    vec2 p;
+    float alpha = 1.0;
+
+    if (uMotionMode == 0 || uMotionMode == 1) {
+      // Tunnel / Dive: brisk forward Z-depth planes rushing toward viewer
+      float zCycle = fract(uMotionTravel * (0.20 + fl * 0.06) * (uParallax.z * 0.65) + fl * 0.337);
+      float zScale = mix(5.8, 1.35, zCycle);
+      alpha = smoothstep(0.0, 0.24, zCycle) * smoothstep(1.0, 0.72, zCycle);
+      p = shiftedUv * zScale + vec2(fl * 4.13, -fl * 3.71);
+    } else if (uMotionMode == 2) {
+      // Spiral: rotating multi-depth vortex dust
+      vec2 sp = compRot(shiftedUv, uMotionPhase * (0.11 + fl * 0.03) * motion);
+      p = sp * (4.4 + fl * 3.2) + vec2(fl * 3.17, fl * 5.29);
+    } else {
+      // Orbit / Plate: brisk lateral foreground drift coupled to motion travel
+      float gridScale = 4.6 + fl * 3.4;
+      vec2 drift = vec2(
+        uMotionTravel * (0.12 * uParallax.z / depth) + fl * 1.37,
+        -uMotionTravel * (0.07 * uParallax.z / depth) - fl * 2.13
+      );
+      p = shiftedUv * gridScale * (1.0 - 0.04 * uBass * motion / depth) + drift;
+    }
+
+    vec2 id = floor(p);
+    vec2 gv = fract(p) - 0.5;
+    float h1 = compHash21(id + fl * 19.31);
+    float h2 = compHash21(id * 1.37 + fl * 41.7);
+
+    if (h1 > 0.58) {
+      vec2 motePos = vec2(
+        (h1 - 0.79) * 1.36 + 0.07 * sin(uMotionPhase * 0.55 + h2 * 6.2831),
+        (h2 - 0.5) * 0.64 + 0.07 * cos(uMotionPhase * 0.48 + h1 * 6.2831)
+      );
+      vec2 delta = gv - motePos;
+      // Subtle velocity stretch along flowDir (brisk foreground motion cue without harsh streaks)
+      float along = dot(delta, flowDir) / stretch;
+      float across = dot(delta, perpDir);
+      float d = length(vec2(along, across));
+
+      float radius = mix(0.038, 0.088, fract(h1 * 17.3)) / (0.85 + fl * 0.2);
+      float bokeh = smoothstep(radius, radius * 0.14, d);
+      float glint = smoothstep(radius * 0.42, 0.0, d) * (0.28 + 0.55 * uHigh);
+      float twinkle = 0.58 + 0.42 * sin(uTime * (0.95 + h2 * 1.35) * motion + h1 * 25.0);
+      float intensity = (bokeh + glint * 0.45) * twinkle * alpha * (0.09 + 0.17 * uHigh + 0.06 * uEnergy) / depth;
+      vec3 tint = mix(uColorHighlight, uColorAccent, fract(h2 * 13.7));
+      dust += tint * intensity;
+    }
+  }
+  return dust;
 }
 
 void main() {
@@ -1787,39 +2131,82 @@ void main() {
   vec2 uv = (gl_FragCoord.xy - 0.5 * uResolution.xy) / minDim;
   float motion = (1.0 - uReducedMotion * 0.55);
 
-  vec3 stars = vec3(0.0);
-  float flight = uTime * (0.20 + 0.09 * uEnergy) * motion;
+  // Layer 2 — Fractals (1.0x locked master path, with smooth 450ms preset crossfade)
+  vec4 heroSample = texture(uTexA, vUv);
+  if (uCrossfadeMix > 0.001) {
+    vec4 heroB = texture(uTexB, vUv);
+    heroSample = mix(heroSample, heroB, uCrossfadeMix);
+  }
+  vec3 col = heroSample.rgb * uLayerWeights.y;
+  float edgeGuard = clamp(heroSample.a, 0.28, 1.0);
+  float heroLuma = dot(col, vec3(0.299, 0.587, 0.114));
 
-  // 3 restrained multi-depth parallax star & cosmic dust planes
-  for (int layer = 0; layer < 3; layer++) {
-    float fl = float(layer);
-    float zCycle = fract(flight * (0.22 + fl * 0.08) + fl * 0.371);
-    float depth = mix(4.6, 0.42, zCycle);
-    float alpha = smoothstep(0.0, 0.22, zCycle) * smoothstep(1.0, 0.78, zCycle);
-
-    vec2 drift = vec2(uTime * 0.012 * (fl + 1.0) * motion, -uTime * 0.008 * (fl + 1.0) * motion);
-    vec2 p = uv * depth * (3.8 + fl * 1.6) + drift + vec2(fl * 9.31, fl * 5.17);
-    vec2 cell = floor(p);
-    vec2 gv = fract(p) - 0.5;
-
-    float h1 = ovHash21(cell + fl * 29.1);
-    float h2 = ovHash21(cell * 1.61 + fl * 13.7);
-    if (h1 > 0.52) {
-      vec2 starOff = vec2(h1 - 0.76, h2 - 0.5) * 0.64;
-      float d = length(gv - starOff);
-      float pinpoint = smoothstep(0.048, 0.006, d);
-      float dustHalo = exp(-d * 18.0) * (0.14 + 0.16 * uHigh);
-      float twinkle = 0.62 + 0.38 * sin(uTime * (1.3 + h2 * 1.9) * motion + h1 * 33.0);
-      vec3 tint = mix(uColorHighlight, uColorAccent, smoothstep(0.45, 0.92, h2));
-      stars += tint * (pinpoint * 0.68 + dustHalo) * twinkle * alpha * (0.58 + 0.34 * uHigh);
+  // Layer 1 — Field (0.2x–0.3x parallax): atmospheric haze sits in deep shadow pockets; stars screen-blend cleanly
+  if (uLayerWeights.x > 0.005 || uStarfieldOn > 0.5) {
+    vec3 fieldHaze, distantStars;
+    evalLayer1Field(uv, motion, fieldHaze, distantStars);
+    float shadowPocket = exp(-heroLuma * 4.4);
+    col += fieldHaze * shadowPocket * uLayerWeights.x;
+    if (uStarfieldOn > 0.5) {
+      vec3 starLayer = distantStars * (0.65 + 0.35 * uLayerWeights.x);
+      // Soft screen blend keeps foreground ridges crisp without clipping highlights
+      col = col + starLayer * (1.0 - clamp(col, 0.0, 1.0));
     }
   }
 
-  // Gentle periphery framing so center focal geometry stays crystalline
-  float edgeMask = smoothstep(1.38, 0.28, length(uv));
-  fragColor = vec4(stars * edgeMask, 1.0);
+  // Layer 3 — Ribbons (1.1x–1.2x parallax, elastic/trailing)
+  if (uLayerWeights.z > 0.005) {
+    vec3 ribbons = evalLayer3Ribbons(uv, motion) * uLayerWeights.z * edgeGuard;
+    col += ribbons;
+  }
+
+  // Layer 4 — Dust (1.35x–1.6x brisk foreground parallax with velocity stretch & treble glint)
+  if (uLayerWeights.w > 0.005) {
+    vec3 dust = evalLayer4Dust(uv, motion) * uLayerWeights.w * edgeGuard;
+    col += dust;
+  }
+
+  // Layer 5 — Lighting (reactive envelope sweeping with curveOffset, roll, bass & treble)
+  if (uLightingWeight > 0.005) {
+    vec3 keyDir = length(uMotionLightDir) > 0.1
+      ? normalize(uMotionLightDir)
+      : normalize(vec3(0.62, 0.48, 0.52));
+
+    // Sweeping raking key sheen across the viewport
+    float keySweep = clamp(dot(uv, keyDir.xy) * 0.65 + 0.45, 0.0, 1.0);
+    float rakingWash = pow(keySweep, 2.2) * (0.042 + 0.048 * uHigh + 0.025 * uBass);
+    col += mix(uColorHighlight, uColorAccent, 0.32) * (rakingWash * uLightingWeight * (0.45 + 0.55 * heroLuma));
+
+    // Soft directional Fresnel rim glow along screen periphery catching beat & treble
+    float edgeDist = length(uv - uMotionCurve * 0.12);
+    float rimBand = smoothstep(0.32, 0.88, edgeDist) * smoothstep(1.36, 0.72, edgeDist);
+    float rimDir = 0.45 + 0.55 * keySweep;
+    col += mix(uColorAccent, uColorHighlight, 0.50) * (rimBand * rimDir * (0.040 + 0.055 * uHigh + 0.045 * uBeat) * uLightingWeight);
+
+    // Gentle volumetric depth fog anchored at the active motion vanishing point
+    float vpGlow = exp(-length(uv - uMotionCurve * 0.28) * 2.3) * (0.035 + 0.045 * uBass + 0.035 * uEnergy);
+    col += mix(uColorMid, uColorHighlight, 0.38) * (vpGlow * uLightingWeight * exp(-heroLuma * 2.2));
+
+    // Curve-coupled optical vignette framing the chamber
+    float vignette = mix(1.0, smoothstep(1.48, 0.40, edgeDist), 0.34 * uLightingWeight);
+    col *= vignette;
+  }
+
+  // Soft heirloom shoulder prevents clipping when all 5 layers sing together
+  col = col / (1.0 + col * 0.07);
+  fragColor = vec4(col, 1.0);
 }
 `;
+
+export function getComposite5LayerFragmentSource(tier: QualityTier): string {
+  const defines =
+    tier === 'crisp'
+      ? '#define FIELD_STAR_LAYERS 3\n#define DUST_LAYERS 3\n'
+      : tier === 'light'
+        ? '#define FIELD_STAR_LAYERS 2\n#define DUST_LAYERS 2\n'
+        : '#define FIELD_STAR_LAYERS 3\n#define DUST_LAYERS 3\n';
+  return `#version 300 es\n${defines}${COMMON_UNIFORMS_HEADER}\n${COMPOSITE_5_LAYER_FRAGMENT_SOURCE}`;
+}
 
 // Helper returning complete fragment source with quality defines and common header
 export function getResonanceFragmentSource(
@@ -1874,5 +2261,17 @@ export function getResonanceFragmentSource(
       break;
   }
 
-  return `#version 300 es\n${qualityDefines}${COMMON_UNIFORMS_HEADER}\n${body}`;
+  const use3dPatina =
+    shaderId === 'mandelbulb' ||
+    shaderId === 'menger' ||
+    shaderId === 'kaliset' ||
+    shaderId === 'mandelbox' ||
+    shaderId === 'kifs-cathedral' ||
+    shaderId === 'apollonian-spheres' ||
+    shaderId === 'gyroid-tunnel' ||
+    shaderId === 'schwarz-p-tunnel' ||
+    shaderId === 'kaleido-torus';
+  const patinaHeader = use3dPatina ? `${RESONANCE_SURFACE_PATINA_GLSL}\n` : '';
+
+  return `#version 300 es\n${qualityDefines}${COMMON_UNIFORMS_HEADER}\n${patinaHeader}${body}`;
 }
