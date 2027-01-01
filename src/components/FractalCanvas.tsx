@@ -1474,6 +1474,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         isMoving: boolean,
         overrideSample?: {sampleIndex: number; blendWeight: number},
         forceFullRes = false,
+        presentToScreen = true,
       ): boolean => {
         if (disposed || contextLost) return false;
         const writeIdx = 1 - accumReadIdx;
@@ -1950,7 +1951,9 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         }
 
         // Pass 3: Present Converged Linear HDR Buffer with Micro-Bloom + ACES + IGN Dither
-        presentAccumToScreen(renderExposure, renderW, renderH);
+        if (presentToScreen) {
+          presentAccumToScreen(renderExposure, renderW, renderH);
+        }
 
         if (!bootWarmedUp) {
           bootWarmupFrames += 1;
@@ -2028,11 +2031,28 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
             }
             scaleState.scale = 1.0;
             for (let s = 0; s < policy.sampleCount; s++) {
-              const drew = drawFrame(false, {sampleIndex: s, blendWeight: 1 / (s + 1)}, true);
+              const drew = drawFrame(
+                false,
+                {sampleIndex: s, blendWeight: 1 / (s + 1)},
+                true,
+                false,
+              );
               if (!drew || gl.isContextLost()) {
                 return null;
               }
+              if ((s + 1) % 4 === 0 || s === policy.sampleCount - 1) {
+                const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+                gl.flush();
+                if (sync) {
+                  gl.deleteSync(sync);
+                }
+              }
             }
+            presentAccumToScreen(
+              propsRef.current.environment.exposure,
+              policy.targetWidth,
+              policy.targetHeight,
+            );
           }
 
           gl.finish();

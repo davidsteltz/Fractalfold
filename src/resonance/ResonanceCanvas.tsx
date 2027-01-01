@@ -12,8 +12,11 @@ import {
   createWebGL2Context,
   destroyRenderTarget,
   detectSoftwareGl,
-  linkProgram,
+  getParallelShaderCompileExtension,
   observeCanvasResize,
+  startAsyncProgramCompile,
+  type AsyncProgramHandle,
+  type ParallelShaderCompileExt,
   type RenderTarget,
 } from '../fractal/webgl';
 import {
@@ -142,103 +145,7 @@ interface CompositeProgram {
   locStarfieldOn: WebGLUniformLocation | null;
 }
 
-function buildCompiledProgram(
-  gl: WebGL2RenderingContext,
-  vertexShader: WebGLShader,
-  shaderId: ResonanceShaderId,
-  tier: QualityTier,
-): CompiledProgram | null {
-  const source = getResonanceFragmentSource(shaderId, tier);
-  const program = linkProgram(gl, vertexShader, source, 'Resonance');
-  if (!program) return null;
 
-  return {
-    program,
-    locResolution: gl.getUniformLocation(program, 'uResolution'),
-    locTime: gl.getUniformLocation(program, 'uTime'),
-    locBass: gl.getUniformLocation(program, 'uBass'),
-    locLowMid: gl.getUniformLocation(program, 'uLowMid'),
-    locHighMid: gl.getUniformLocation(program, 'uHighMid'),
-    locMid: gl.getUniformLocation(program, 'uMid'),
-    locHigh: gl.getUniformLocation(program, 'uHigh'),
-    locEnergy: gl.getUniformLocation(program, 'uEnergy'),
-    locBeat: gl.getUniformLocation(program, 'uBeat'),
-    locColorGround: gl.getUniformLocation(program, 'uColorGround'),
-    locColorMid: gl.getUniformLocation(program, 'uColorMid'),
-    locColorHighlight: gl.getUniformLocation(program, 'uColorHighlight'),
-    locColorAccent: gl.getUniformLocation(program, 'uColorAccent'),
-    locSensitivity: gl.getUniformLocation(program, 'uSensitivity'),
-    locReducedMotion: gl.getUniformLocation(program, 'uReducedMotion'),
-    locMotionPhase: gl.getUniformLocation(program, 'uMotionPhase'),
-    locMotionTravel: gl.getUniformLocation(program, 'uMotionTravel'),
-    locMotionCurve: gl.getUniformLocation(program, 'uMotionCurve'),
-    locMotionRoll: gl.getUniformLocation(program, 'uMotionRoll'),
-    locMotionRollVel: gl.getUniformLocation(program, 'uMotionRollVel'),
-    locMotionVelocity: gl.getUniformLocation(program, 'uMotionVelocity'),
-    locMotionLightDir: gl.getUniformLocation(program, 'uMotionLightDir'),
-    locMotionFov: gl.getUniformLocation(program, 'uMotionFov'),
-    locMotionGeoBloom: gl.getUniformLocation(program, 'uMotionGeoBloom'),
-    locMotionTension: gl.getUniformLocation(program, 'uMotionTension'),
-    locOrbitTex: gl.getUniformLocation(program, 'uOrbitTex'),
-    locOrbitLen: gl.getUniformLocation(program, 'uOrbitLen'),
-    locDiveScale: gl.getUniformLocation(program, 'uDiveScale'),
-    locDiveAngle: gl.getUniformLocation(program, 'uDiveAngle'),
-    locDiveMist: gl.getUniformLocation(program, 'uDiveMist'),
-  };
-}
-
-function buildCompositeProgram(
-  gl: WebGL2RenderingContext,
-  vertexShader: WebGLShader,
-  tier: QualityTier,
-): CompositeProgram | null {
-  const source = getComposite5LayerFragmentSource(tier);
-  const program = linkProgram(gl, vertexShader, source, 'Resonance5Layer');
-  if (!program) return null;
-
-  return {
-    program,
-    locResolution: gl.getUniformLocation(program, 'uResolution'),
-    locTime: gl.getUniformLocation(program, 'uTime'),
-    locBass: gl.getUniformLocation(program, 'uBass'),
-    locLowMid: gl.getUniformLocation(program, 'uLowMid'),
-    locHighMid: gl.getUniformLocation(program, 'uHighMid'),
-    locMid: gl.getUniformLocation(program, 'uMid'),
-    locHigh: gl.getUniformLocation(program, 'uHigh'),
-    locEnergy: gl.getUniformLocation(program, 'uEnergy'),
-    locBeat: gl.getUniformLocation(program, 'uBeat'),
-    locColorGround: gl.getUniformLocation(program, 'uColorGround'),
-    locColorMid: gl.getUniformLocation(program, 'uColorMid'),
-    locColorHighlight: gl.getUniformLocation(program, 'uColorHighlight'),
-    locColorAccent: gl.getUniformLocation(program, 'uColorAccent'),
-    locReducedMotion: gl.getUniformLocation(program, 'uReducedMotion'),
-    locTexA: gl.getUniformLocation(program, 'uTexA'),
-    locTexB: gl.getUniformLocation(program, 'uTexB'),
-    locCrossfadeMix: gl.getUniformLocation(program, 'uCrossfadeMix'),
-    locMotionMode: gl.getUniformLocation(program, 'uMotionMode'),
-    locMotionPhase: gl.getUniformLocation(program, 'uMotionPhase'),
-    locMotionTravel: gl.getUniformLocation(program, 'uMotionTravel'),
-    locMotionCurve: gl.getUniformLocation(program, 'uMotionCurve'),
-    locMotionRibbonLag: gl.getUniformLocation(program, 'uMotionRibbonLag'),
-    locMotionRoll: gl.getUniformLocation(program, 'uMotionRoll'),
-    locMotionRollVel: gl.getUniformLocation(program, 'uMotionRollVel'),
-    locMotionRibbonRoll: gl.getUniformLocation(program, 'uMotionRibbonRoll'),
-    locMotionZoom: gl.getUniformLocation(program, 'uMotionZoom'),
-    locMotionVelocity: gl.getUniformLocation(program, 'uMotionVelocity'),
-    locMotionLightDir: gl.getUniformLocation(program, 'uMotionLightDir'),
-    locMotionFov: gl.getUniformLocation(program, 'uMotionFov'),
-    locMotionGeoBloom: gl.getUniformLocation(program, 'uMotionGeoBloom'),
-    locMotionLightBurst: gl.getUniformLocation(program, 'uMotionLightBurst'),
-    locMotionSparkle: gl.getUniformLocation(program, 'uMotionSparkle'),
-    locMotionTension: gl.getUniformLocation(program, 'uMotionTension'),
-    locMotionExposure: gl.getUniformLocation(program, 'uMotionExposure'),
-    locMotionVignettePull: gl.getUniformLocation(program, 'uMotionVignettePull'),
-    locLayerWeights: gl.getUniformLocation(program, 'uLayerWeights'),
-    locLightingWeight: gl.getUniformLocation(program, 'uLightingWeight'),
-    locParallax: gl.getUniformLocation(program, 'uParallax'),
-    locStarfieldOn: gl.getUniformLocation(program, 'uStarfieldOn'),
-  };
-}
 
 export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvasProps>(
   function ResonanceCanvas(
@@ -340,24 +247,157 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
       gl.enableVertexAttribArray(0);
       gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
 
-      // Lazy caches for Layer 2 Fractal shaders and the unified 5-Layer Stage Compositor
-      const programCache = new Map<string, CompiledProgram>();
-      const getProgram = (id: ResonanceShaderId, tier: QualityTier): CompiledProgram | null => {
+      // Non-blocking KHR_parallel_shader_compile caches and polling
+      const parallelExt = getParallelShaderCompileExtension(gl);
+
+      interface ProgramEntry {
+        handle: AsyncProgramHandle;
+        compiled: CompiledProgram | null;
+        failed: boolean;
+      }
+
+      interface CompositeEntry {
+        handle: AsyncProgramHandle;
+        compiled: CompositeProgram | null;
+        failed: boolean;
+      }
+
+      const programCache = new Map<string, ProgramEntry>();
+      const compositeCache = new Map<QualityTier, CompositeEntry>();
+
+      let lastReadyProgram: CompiledProgram | null = null;
+      let lastReadyComposite: CompositeProgram | null = null;
+
+      const pollProgram = (id: ResonanceShaderId, tier: QualityTier): CompiledProgram | null => {
         const key = `${id}_${tier}`;
-        const cached = programCache.get(key);
-        if (cached) return cached;
-        const compiled = buildCompiledProgram(gl, sharedVs, id, tier);
-        if (compiled) programCache.set(key, compiled);
-        return compiled;
+        let entry = programCache.get(key);
+        if (!entry) {
+          const source = getResonanceFragmentSource(id, tier);
+          const handle = startAsyncProgramCompile(gl, sharedVs, source, `Resonance_${id}_${tier}`, parallelExt);
+          if (!handle) {
+            programCache.set(key, { handle: {} as any, compiled: null, failed: true });
+            return null;
+          }
+          entry = { handle, compiled: null, failed: false };
+          programCache.set(key, entry);
+        }
+        if (entry.failed) return lastReadyProgram;
+        const status = entry.handle.poll();
+        if (status === 'ready') {
+          if (!entry.compiled) {
+            const program = entry.handle.program;
+            entry.compiled = {
+              program,
+              locResolution: gl.getUniformLocation(program, 'uResolution'),
+              locTime: gl.getUniformLocation(program, 'uTime'),
+              locBass: gl.getUniformLocation(program, 'uBass'),
+              locLowMid: gl.getUniformLocation(program, 'uLowMid'),
+              locHighMid: gl.getUniformLocation(program, 'uHighMid'),
+              locMid: gl.getUniformLocation(program, 'uMid'),
+              locHigh: gl.getUniformLocation(program, 'uHigh'),
+              locEnergy: gl.getUniformLocation(program, 'uEnergy'),
+              locBeat: gl.getUniformLocation(program, 'uBeat'),
+              locColorGround: gl.getUniformLocation(program, 'uColorGround'),
+              locColorMid: gl.getUniformLocation(program, 'uColorMid'),
+              locColorHighlight: gl.getUniformLocation(program, 'uColorHighlight'),
+              locColorAccent: gl.getUniformLocation(program, 'uColorAccent'),
+              locSensitivity: gl.getUniformLocation(program, 'uSensitivity'),
+              locReducedMotion: gl.getUniformLocation(program, 'uReducedMotion'),
+              locMotionPhase: gl.getUniformLocation(program, 'uMotionPhase'),
+              locMotionTravel: gl.getUniformLocation(program, 'uMotionTravel'),
+              locMotionCurve: gl.getUniformLocation(program, 'uMotionCurve'),
+              locMotionRoll: gl.getUniformLocation(program, 'uMotionRoll'),
+              locMotionRollVel: gl.getUniformLocation(program, 'uMotionRollVel'),
+              locMotionVelocity: gl.getUniformLocation(program, 'uMotionVelocity'),
+              locMotionLightDir: gl.getUniformLocation(program, 'uMotionLightDir'),
+              locMotionFov: gl.getUniformLocation(program, 'uMotionFov'),
+              locMotionGeoBloom: gl.getUniformLocation(program, 'uMotionGeoBloom'),
+              locMotionTension: gl.getUniformLocation(program, 'uMotionTension'),
+              locOrbitTex: gl.getUniformLocation(program, 'uOrbitTex'),
+              locOrbitLen: gl.getUniformLocation(program, 'uOrbitLen'),
+              locDiveScale: gl.getUniformLocation(program, 'uDiveScale'),
+              locDiveAngle: gl.getUniformLocation(program, 'uDiveAngle'),
+              locDiveMist: gl.getUniformLocation(program, 'uDiveMist'),
+            };
+          }
+          lastReadyProgram = entry.compiled;
+          return entry.compiled;
+        }
+        if (status === 'error') {
+          entry.failed = true;
+          return lastReadyProgram;
+        }
+        return lastReadyProgram;
       };
 
-      const compositeCache = new Map<QualityTier, CompositeProgram>();
-      const getCompositeProgram = (tier: QualityTier): CompositeProgram | null => {
-        const cached = compositeCache.get(tier);
-        if (cached) return cached;
-        const compiled = buildCompositeProgram(gl, sharedVs, tier);
-        if (compiled) compositeCache.set(tier, compiled);
-        return compiled;
+      const pollCompositeProgram = (tier: QualityTier): CompositeProgram | null => {
+        let entry = compositeCache.get(tier);
+        if (!entry) {
+          const source = getComposite5LayerFragmentSource(tier);
+          const handle = startAsyncProgramCompile(gl, sharedVs, source, `Resonance5Layer_${tier}`, parallelExt);
+          if (!handle) {
+            compositeCache.set(tier, { handle: {} as any, compiled: null, failed: true });
+            return null;
+          }
+          entry = { handle, compiled: null, failed: false };
+          compositeCache.set(tier, entry);
+        }
+        if (entry.failed) return lastReadyComposite;
+        const status = entry.handle.poll();
+        if (status === 'ready') {
+          if (!entry.compiled) {
+            const program = entry.handle.program;
+            entry.compiled = {
+              program,
+              locResolution: gl.getUniformLocation(program, 'uResolution'),
+              locTime: gl.getUniformLocation(program, 'uTime'),
+              locBass: gl.getUniformLocation(program, 'uBass'),
+              locLowMid: gl.getUniformLocation(program, 'uLowMid'),
+              locHighMid: gl.getUniformLocation(program, 'uHighMid'),
+              locMid: gl.getUniformLocation(program, 'uMid'),
+              locHigh: gl.getUniformLocation(program, 'uHigh'),
+              locEnergy: gl.getUniformLocation(program, 'uEnergy'),
+              locBeat: gl.getUniformLocation(program, 'uBeat'),
+              locColorGround: gl.getUniformLocation(program, 'uColorGround'),
+              locColorMid: gl.getUniformLocation(program, 'uColorMid'),
+              locColorHighlight: gl.getUniformLocation(program, 'uColorHighlight'),
+              locColorAccent: gl.getUniformLocation(program, 'uColorAccent'),
+              locReducedMotion: gl.getUniformLocation(program, 'uReducedMotion'),
+              locTexA: gl.getUniformLocation(program, 'uTexA'),
+              locTexB: gl.getUniformLocation(program, 'uTexB'),
+              locCrossfadeMix: gl.getUniformLocation(program, 'uCrossfadeMix'),
+              locMotionMode: gl.getUniformLocation(program, 'uMotionMode'),
+              locMotionPhase: gl.getUniformLocation(program, 'uMotionPhase'),
+              locMotionTravel: gl.getUniformLocation(program, 'uMotionTravel'),
+              locMotionCurve: gl.getUniformLocation(program, 'uMotionCurve'),
+              locMotionRibbonLag: gl.getUniformLocation(program, 'uMotionRibbonLag'),
+              locMotionRoll: gl.getUniformLocation(program, 'uMotionRoll'),
+              locMotionRollVel: gl.getUniformLocation(program, 'uMotionRollVel'),
+              locMotionRibbonRoll: gl.getUniformLocation(program, 'uMotionRibbonRoll'),
+              locMotionZoom: gl.getUniformLocation(program, 'uMotionZoom'),
+              locMotionVelocity: gl.getUniformLocation(program, 'uMotionVelocity'),
+              locMotionLightDir: gl.getUniformLocation(program, 'uMotionLightDir'),
+              locMotionFov: gl.getUniformLocation(program, 'uMotionFov'),
+              locMotionGeoBloom: gl.getUniformLocation(program, 'uMotionGeoBloom'),
+              locMotionLightBurst: gl.getUniformLocation(program, 'uMotionLightBurst'),
+              locMotionSparkle: gl.getUniformLocation(program, 'uMotionSparkle'),
+              locMotionTension: gl.getUniformLocation(program, 'uMotionTension'),
+              locMotionExposure: gl.getUniformLocation(program, 'uMotionExposure'),
+              locMotionVignettePull: gl.getUniformLocation(program, 'uMotionVignettePull'),
+              locLayerWeights: gl.getUniformLocation(program, 'uLayerWeights'),
+              locLightingWeight: gl.getUniformLocation(program, 'uLightingWeight'),
+              locParallax: gl.getUniformLocation(program, 'uParallax'),
+              locStarfieldOn: gl.getUniformLocation(program, 'uStarfieldOn'),
+            };
+          }
+          lastReadyComposite = entry.compiled;
+          return entry.compiled;
+        }
+        if (status === 'error') {
+          entry.failed = true;
+          return lastReadyComposite;
+        }
+        return lastReadyComposite;
       };
 
       // Lazy RGBA32F reference orbit texture cache (computed once per landmark switch; zero per-frame BigInt)
@@ -473,6 +513,7 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
 
       let currentShaderId = propsRef.current.shaderId;
       let prevShaderId: ResonanceShaderId | null = null;
+      let pendingShaderId: ResonanceShaderId | null = null;
       let crossfadeStart = 0;
       const CROSSFADE_DURATION_MS = 450;
 
@@ -692,7 +733,7 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
           isEmbedded && propsRef.current.qualityTier === 'auto'
             ? 'light'
             : propsRef.current.qualityTier;
-        const prog = getProgram(propsRef.current.shaderId, tier);
+        const prog = pollProgram(propsRef.current.shaderId, tier);
         if (!prog) return null;
 
         const maxLong = isSoftwareGl
@@ -724,7 +765,7 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
 
         const snapCanvas = document.createElement('canvas');
         try {
-          const comp = getCompositeProgram(tier);
+          const comp = pollCompositeProgram(tier);
           if (targetA && comp) {
             renderFractalPass(prog, targetA.fbo, effectiveTime, srcW, srcH, latestBands);
             renderCompositePass(
@@ -764,6 +805,7 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
       };
 
       let animId = 0;
+
       const loop = (now: number) => {
         if (contextLost) {
           animId = requestAnimationFrame(loop);
@@ -806,10 +848,22 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
             : propsRef.current.qualityTier;
 
         const activeShader = propsRef.current.shaderId;
-        if (activeShader !== currentShaderId) {
-          prevShaderId = currentShaderId;
-          currentShaderId = activeShader;
-          crossfadeStart = now;
+        if (activeShader !== currentShaderId && pendingShaderId === null && prevShaderId === null) {
+          pendingShaderId = activeShader;
+        }
+
+        if (pendingShaderId !== null) {
+          const pendingProg = pollProgram(pendingShaderId, tier);
+          const currentProg = pollProgram(currentShaderId, tier);
+          if (pendingProg && currentProg) {
+            prevShaderId = currentShaderId;
+            currentShaderId = pendingShaderId;
+            pendingShaderId = null;
+            crossfadeStart = now;
+          } else if (pendingProg && !currentProg) {
+            currentShaderId = pendingShaderId;
+            pendingShaderId = null;
+          }
         }
 
         const isCrossfading =
@@ -844,14 +898,14 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
           currentShaderId === 'mandelbrot-dive' ? mandelbrotTour.zoom : undefined,
         );
 
-        const comp = getCompositeProgram(tier);
+        const comp = pollCompositeProgram(tier);
 
         if (isCrossfading && prevShaderId && targetA && targetB && comp) {
           const progress = Math.min(1.0, (now - crossfadeStart) / CROSSFADE_DURATION_MS);
           const mixFactor = progress * progress * (3.0 - 2.0 * progress);
 
-          const progPrev = getProgram(prevShaderId, tier);
-          const progCurrent = getProgram(currentShaderId, tier);
+          const progPrev = pollProgram(prevShaderId, tier);
+          const progCurrent = pollProgram(currentShaderId, tier);
 
           if (progPrev && progCurrent) {
             renderFractalPass(progPrev, targetA.fbo, effectiveTime, targetW, targetH, latestBands);
@@ -899,7 +953,7 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
           }
         } else {
           prevShaderId = null;
-          const prog = getProgram(currentShaderId, tier);
+          const prog = pollProgram(currentShaderId, tier);
           if (prog && targetA && comp) {
             renderFractalPass(prog, targetA.fbo, effectiveTime, targetW, targetH, latestBands);
             renderCompositePass(
@@ -942,12 +996,12 @@ export const ResonanceCanvas = forwardRef<ResonanceCanvasHandle, ResonanceCanvas
           gl.deleteTexture(entry.tex);
         }
         orbitTextureCache.clear();
-        for (const c of compositeCache.values()) {
-          gl.deleteProgram(c.program);
+        for (const entry of compositeCache.values()) {
+          entry.handle?.dispose?.();
         }
         compositeCache.clear();
-        for (const p of programCache.values()) {
-          gl.deleteProgram(p.program);
+        for (const entry of programCache.values()) {
+          entry.handle?.dispose?.();
         }
         programCache.clear();
         gl.deleteShader(sharedVs);
