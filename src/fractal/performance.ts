@@ -188,7 +188,6 @@ export function buildRenderSignature(input: RenderSignatureInput): string {
     input.keyIntensity.toFixed(3),
     input.ambientOcclusion.toFixed(3),
     input.specular.toFixed(3),
-    input.exposure.toFixed(3),
     input.materialIndex,
     input.textureStrength.toFixed(3),
     input.patina !== undefined ? input.patina.toFixed(3) : '0',

@@ -738,6 +738,8 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         let completedSamples = 0;
         let accumReadIdx = 0;
         let useHdrFallback = false;
+        let lastReadyProgram: CompiledMainProgram | null = null;
+        let lastRenderExposure = NaN;
         let rawDepthTarget: RenderTarget | null = null;
         let dilatedDepthTarget: RenderTarget | null = null;
         let accumTargets: [RenderTarget | null, RenderTarget | null] = [null, null];
@@ -1651,7 +1653,18 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         );
         const compiled = pollMainProgram(realm.shaderIndex, materialIndex, useHdrFallback, pow8Fast);
         const activePresentReady = pollPresentProgram(useHdrFallback);
-        if (!compiled || !activePresentReady) return false;
+        if (!compiled || !activePresentReady) {
+          if (accumTargets[accumReadIdx]) {
+            presentAccumToScreen(renderExposure, activeRenderW, activeRenderH);
+          }
+          return false;
+        }
+
+        if (compiled !== lastReadyProgram) {
+          lastReadyProgram = compiled;
+          completedSamples = 0;
+          lastSceneSignature = '';
+        }
 
         // Pass 1a & 1b: Conservative Quarter-Resolution Depth Pre-Pass + 3x3 Minimum Dilation (sample 0 only).
         // Start compiling depth shaders only after Frame 1 has painted so cold-start boot prioritizes Frame 1.
@@ -2086,11 +2099,34 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
           mode: curMode,
           realmId: curRealmId,
           params: curParams,
+          environment: curEnv,
           flightSettings: curFlight,
           motionMode: curMotionMode,
+          livingDrift: isDrift,
           onTelemetry: telemetryCb,
           onGamepadAction: actionCb,
         } = propsRef.current;
+
+        let currentExposure = curEnv.exposure;
+        const realm = getRealmById(curRealmId);
+        if (isDrift && curMode === 'playing') {
+          const drifted = computeLivingDrift(
+            driftTimeRef.current,
+            curEnv.sunAzimuth,
+            curEnv.sunElevation,
+            curParams.power,
+            realm.paramLabels.powerMin,
+            realm.paramLabels.powerMax,
+            cachedReducedMotion,
+          );
+          currentExposure = curEnv.exposure + drifted.exposureOffset;
+        }
+        if (Number.isNaN(lastRenderExposure) || Math.abs(currentExposure - lastRenderExposure) > 1e-4) {
+          lastRenderExposure = currentExposure;
+          if (accumTargets[accumReadIdx]) {
+            presentAccumToScreen(currentExposure, activeRenderW, activeRenderH);
+          }
+        }
 
         const activePad = selectActiveGamepad(readBrowserGamepads());
         const padSample = sampleGamepadState(activePad, prevGamepadMask, {
@@ -2626,7 +2662,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
           if (didDraw) {
             afterDraw(tick);
           } else {
-            timerId = window.setTimeout(tick, 90);
+            timerId = window.setTimeout(tick, 16);
           }
         } else {
           frameId = requestAnimationFrame(tick);

@@ -90,6 +90,10 @@ test('buildRenderSignature stays identical when stationary and changes on any vi
   };
 
   assert.equal(buildRenderSignature(base), buildRenderSignature({...base}));
+  assert.equal(
+    buildRenderSignature(base),
+    buildRenderSignature({...base, exposure: 1.65}),
+  );
   assert.notEqual(
     buildRenderSignature(base),
     buildRenderSignature({...base, camZ: 2.74}),
